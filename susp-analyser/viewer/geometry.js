@@ -124,11 +124,123 @@ window.GEO = {
   ],
   "tyre_radius_mm": 384.4,
   "shock_closed_mm": 513.34,
-  "spec": {
-    "sai_deg": 12.3,
-    "caster_deg": 4.0,
-    "ride_offset_mm": 46.5
+  "vehicle": {
+    "model": "坦克300",
+    "years": [
+      {
+        "id": "2021",
+        "name": "2021款 燃油"
+      }
+    ]
   },
+  "align": {
+    "sai_deg": {
+      "target_deg": 12.3,
+      "tol_deg": 0.5,
+      "as_minutes": false,
+      "scan_deg": 12.6067,
+      "fit_deg": 12.2507
+    },
+    "caster_deg": {
+      "target_deg": 4.0,
+      "tol_deg": 0.5,
+      "as_minutes": false,
+      "scan_deg": 5.5708,
+      "fit_deg": 3.9887
+    },
+    "camber_deg": {
+      "target_deg": 0.183333,
+      "tol_deg": 0.5,
+      "as_minutes": true,
+      "scan_deg": -0.2693,
+      "fit_deg": 0.0916
+    },
+    "toe_deg": {
+      "target_deg": 0.083333,
+      "tol_deg": 0.083333,
+      "as_minutes": true,
+      "scan_deg": 0.424,
+      "fit_deg": 0.1232
+    }
+  },
+  "factory_travel_mm": -46.75,
+  "lift_range_mm": [
+    -273.1,
+    105.6
+  ],
+  "lifts": {
+    "0.0": {
+      "inch": 0.0,
+      "lift_mm": 0.0,
+      "sai_deg": 12.2507,
+      "caster_deg": 3.9887,
+      "camber_deg": 0.0916,
+      "toe_deg": 0.1232,
+      "shock_length": 538.07,
+      "track_mm": 1597.31
+    },
+    "0.5": {
+      "inch": 0.5,
+      "lift_mm": 12.7,
+      "sai_deg": 12.2691,
+      "caster_deg": 3.5306,
+      "camber_deg": 0.0738,
+      "toe_deg": 0.0247,
+      "shock_length": 544.91,
+      "track_mm": 1591.23
+    },
+    "1.0": {
+      "inch": 1.0,
+      "lift_mm": 25.4,
+      "sai_deg": 12.3517,
+      "caster_deg": 3.057,
+      "camber_deg": -0.0085,
+      "toe_deg": -0.0816,
+      "shock_length": 551.81,
+      "track_mm": 1583.88
+    },
+    "1.5": {
+      "inch": 1.5,
+      "lift_mm": 38.1,
+      "sai_deg": 12.5125,
+      "caster_deg": 2.5649,
+      "camber_deg": -0.1699,
+      "toe_deg": -0.1967,
+      "shock_length": 558.79,
+      "track_mm": 1575.14
+    },
+    "2.0": {
+      "inch": 2.0,
+      "lift_mm": 50.8,
+      "sai_deg": 12.7739,
+      "caster_deg": 2.0493,
+      "camber_deg": -0.4328,
+      "toe_deg": -0.3216,
+      "shock_length": 565.86,
+      "track_mm": 1564.84
+    },
+    "2.5": {
+      "inch": 2.5,
+      "lift_mm": 63.5,
+      "sai_deg": 13.1729,
+      "caster_deg": 1.5024,
+      "camber_deg": -0.8347,
+      "toe_deg": -0.4588,
+      "shock_length": 573.07,
+      "track_mm": 1552.72
+    },
+    "3.0": {
+      "inch": 3.0,
+      "lift_mm": 76.2,
+      "sai_deg": 13.7787,
+      "caster_deg": 0.9094,
+      "camber_deg": -1.445,
+      "toe_deg": -0.6125,
+      "shock_length": 580.45,
+      "track_mm": 1538.3
+    }
+  },
+  "caster_gradient_deg_per_25mm": 0.792,
   "reference": {
     "theta_l_deg": 0.0,
     "ball_lower": [
@@ -174,18 +286,17 @@ window.GEO = {
     -34.38,
     26.77
   ],
-  "caster_gradient_deg_per_25mm": 0.792,
   "spec_pose": {
-    "theta_l_deg": 7.2099,
+    "theta_l_deg": 7.2494,
     "ball_lower": [
       -11.48,
-      -717.59,
-      -129.11
+      -717.53,
+      -129.36
     ],
     "ball_upper": [
-      22.38,
-      -612.36,
-      355.51
+      22.31,
+      -612.31,
+      355.26
     ],
     "kingpin": [
       0.07,
@@ -193,9 +304,9 @@ window.GEO = {
       0.97
     ],
     "wheel_centre": [
-      -0.88,
-      -798.71,
-      -17.9
+      -0.89,
+      -798.66,
+      -18.15
     ],
     "spin_axis": [
       0.0,
@@ -204,16 +315,16 @@ window.GEO = {
     ],
     "shock_lower": [
       -43.83,
-      -549.31,
-      -61.21
+      -549.3,
+      -61.34
     ],
-    "shock_length": 537.9374,
-    "sai_deg": 12.2509,
-    "caster_deg": 3.9976,
-    "camber_deg": 0.0913,
-    "toe_deg": 0.1251,
-    "travel_mm": -46.5,
-    "track_mm": 1597.4226,
+    "shock_length": 538.0714,
+    "sai_deg": 12.2507,
+    "caster_deg": 3.9887,
+    "camber_deg": 0.0916,
+    "toe_deg": 0.1232,
+    "travel_mm": -46.75,
+    "track_mm": 1597.3149,
     "kingpin_length": 497.0662
   },
   "droop_mm": -152.4,

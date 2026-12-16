@@ -22,13 +22,18 @@ geo = {
     'spin_axis': [round(float(v), 5) for v in spin],
     'tyre_radius_mm': hp['derived']['tyre_radius_mm'],
     'shock_closed_mm': kn['shock_closed_mm'],
-    'spec': {'sai_deg': 12.3, 'caster_deg': 4.0,
-             'ride_offset_mm': round(-kn['spec_pose']['travel_mm'], 1)},
+    'vehicle': {'model': '坦克300', 'years': [{'id': '2021', 'name': '2021款 燃油'}]},
+    # Factory ride height: the wheel-to-frame height where the four alignment angles
+    # best match the service spec under equal weights. Lift is measured from here.
+    'align': kn['align'],
+    'factory_travel_mm': round(float(kn['spec_pose']['travel_mm']), 2),
+    'lift_range_mm': kn['lift_range_mm'],
+    'lifts': kn['lifts'],
+    'caster_gradient_deg_per_25mm': kn['caster_gradient_deg_per_25mm'],
     'reference': {k: ([round(float(v), 6) for v in val] if isinstance(val, list)
                       else round(float(val), 6))
                   for k, val in kn['reference'].items()},
     'window_deg': [round(float(v), 2) for v in kn['window_deg']],
-    'caster_gradient_deg_per_25mm': kn['caster_gradient_deg_per_25mm'],
     'spec_pose': {k: ([round(float(x), 2) for x in val] if isinstance(val, list)
                       else round(float(val), 4)) for k, val in kn['spec_pose'].items()},
     'droop_mm': round(float(kn['droop_mm']), 1),
@@ -42,4 +47,5 @@ with open(os.path.join(VIEW, 'geometry.js'), 'w', encoding='utf-8') as f:
     json.dump(geo, f, ensure_ascii=False, indent=2)
     f.write(';\n')
 print('wrote', os.path.join(VIEW, 'geometry.js'))
-print(json.dumps({k: geo[k] for k in ('window_deg', 'bump_mm', 'droop_mm', 'spec')}, indent=2))
+print(json.dumps({k: geo[k] for k in ('window_deg', 'bump_mm', 'droop_mm', 'align',
+                                      'factory_travel_mm')}, indent=2, ensure_ascii=False))

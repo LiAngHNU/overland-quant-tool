@@ -88,7 +88,7 @@
         </div>
         <div class="row" style="margin-top:8px">
           <button data-a="rec">扫描姿态</button>
-          <button data-a="spec">定位基准姿态</button>
+          <button data-a="spec">原厂定位高度</button>
           <button data-a="bump">压缩上限</button>
           <button data-a="droop">拉伸上限</button>
         </div>
@@ -96,8 +96,8 @@
 
       <div class="group">
         <h2>控制量</h2>
-        <label class="f" for="lift">减振器安装长度 · 改装升程</label>
-        <input type="range" id="lift" step="0.1">
+        <label class="f" for="lift">车身升程 · 相对原厂四轮定位基准</label>
+        <input type="range" id="lift" step="0.5">
         <div class="vals"><span id="liftLo"></span><span id="liftVal"></span><span id="liftHi"></span></div>
         <div class="row" style="margin-top:10px" id="lifts">
           <button data-l="0" class="on">原厂</button>
@@ -122,12 +122,13 @@
       </div>
 
       <div class="group">
-        <h2>随轮心高度变化</h2>
+        <h2>随车身升程变化（横轴 0 = 原厂定位高度）</h2>
         <canvas id="chart"></canvas>
         <div class="lg">
           <span><i style="background:var(--accent)"></i>后倾角</span>
           <span><i style="background:var(--warm)"></i>外倾角</span>
           <span><i style="background:var(--good)"></i>主销内倾</span>
+          <span><i style="background:var(--pink)"></i>前束角</span>
         </div>
         <p class="note" id="fnote"></p>
       </div>
@@ -147,8 +148,15 @@ var wb = new window.Wishbone(G);
 var WIN = wb.angleWindow();                 // [lo, hi] rad of the lower-arm angle
 var REF = wb.solve(0);                      // the pose the scan was taken at
 var R0 = wb.shock0;                         // damper length at that pose
+/* Factory ride height, from the equal-weight fit on all four alignment specs. Lift is
+ * quoted over this, never over the scan pose and never as extra damper length. */
+var FAC = G.factory_travel_mm;              // lower-arm travel where the spec is met
+var LIFT0 = -FAC;                           // that pose sits this high above the scan
+var SPEC = G.align;
+function liftOf(pose) { return FAC - pose.travel; }          // mm of ride height over factory
+var FACTORY = liftAt(LIFT0) || REF;         // the pose the four specs are met at
 
-var st = { th: 0, az: 138, el: 20, zoom: 1, target: [0, 0, 0], scale: 1,
+var st = { th: FACTORY.theta, az: 138, el: 20, zoom: 1, target: [0, 0, 0], scale: 1,
            anchor: 'ground', trace: true, ghosts: false, axis: true, label: true };
 var VIEWS = { side: [180, 0], front: [-90, 2], iso: [138, 20] };
 
@@ -469,33 +477,43 @@ function fmt(v, d) { var z = Math.abs(v) < Math.pow(10, -(d || 2)) / 2 ? 0 : v;
 function num(v, d) { return (Math.abs(v) < 5e-4 ? 0 : v).toFixed(d); }
 function dlt(v, d) { return '<span class="' + (v > 0.005 ? 'pos' : v < -0.005 ? 'neg' : '') + '">' + fmt(v, d) + '</span>'; }
 
+/** Ride height gained over the fitted factory pose, in mm. */
+function atLift(lift) { return liftAt(lift + LIFT0); }
+
+function specCell(k, v) {
+  var a = SPEC[k], d = v - a.target_deg, ok = Math.abs(d) <= a.tol_deg;
+  var txt = a.as_minutes ? fmt(d * 60, 0) + '′' : fmt(d, 2) + '°';
+  return '<span style="color:var(--' + (ok ? 'good' : 'bad') + ')">' + txt +
+    '<span style="opacity:.5"> ' + (ok ? '带内' : '超差') + '</span></span>';
+}
+
 function readout(pose) {
-  var lift = -pose.travel;
+  var lift = liftOf(pose);
   var rows = [
-    ['主销内倾角 SAI', pose.sai, pose.sai - REF.sai, '°'],
-    ['主销后倾角 Caster', pose.caster, pose.caster - REF.caster, '°'],
-    ['外倾角 Camber', pose.camber, pose.camber - REF.camber, '°'],
-    ['前束角 Toe', pose.toe, pose.toe - REF.toe, '°'],
-    ['轮距 Track', pose.track, pose.track - REF.track, 'mm'],
-    ['车身升程（相对扫描）', lift, lift, 'mm'],
-    ['轮心对车架行程', pose.travel, pose.travel, 'mm'],
-    ['减振器长度', pose.shockLength, pose.shockLength - R0, 'mm']
+    ['主销内倾角 SAI', pose.sai, 2, '°', specCell('sai_deg', pose.sai)],
+    ['主销后倾角 Caster', pose.caster, 2, '°', specCell('caster_deg', pose.caster)],
+    ['外倾角 Camber', pose.camber, 2, '°', specCell('camber_deg', pose.camber)],
+    ['前束角 Toe', pose.toe, 2, '°', specCell('toe_deg', pose.toe)],
+    ['轮距 Track', pose.track, 1, 'mm', dlt(pose.track - REF.track, 1)],
+    ['车身升程（相对原厂）', lift, 1, 'mm', dlt(lift, 1)],
+    ['轮心对车架行程', pose.travel, 1, 'mm', dlt(pose.travel - FAC, 1)],
+    ['减振器长度', pose.shockLength, 1, 'mm', dlt(pose.shockLength - R0, 1)]
   ];
   document.getElementById('read').innerHTML = rows.map(function (e) {
-    var dec = e[3] === 'mm' ? 1 : 2, same = Math.abs(e[2]) < 0.005;
-    return '<tr><td>' + e[0] + '</td><td>' + num(e[1], dec) +
-      '<span class="u">' + e[3] + '</span></td><td>' +
-      (same ? '<span style="opacity:.3">—</span>' : dlt(e[2], dec)) + '</td></tr>';
+    return '<tr><td>' + e[0] + '</td><td>' + num(e[1], e[2]) +
+      '<span class="u">' + e[3] + '</span></td><td>' + e[4] + '</td></tr>';
   }).join('');
-  document.getElementById('liftVal').textContent = pose.shockLength.toFixed(1) + ' mm';
+  document.getElementById('liftVal').textContent = fmt(lift, 1) + ' mm';
   document.getElementById('armVal').textContent = fmt(pose.thetaDeg, 2) + '°';
-  var inch = (pose.shockLength - R0) / 25.4, near = Math.round(inch * 4) / 4;
+  var inch = lift / 25.4, near = Math.round(inch * 2) / 2;
+  var off = Math.abs(inch - near) < 0.06;
   document.getElementById('fnote').innerHTML =
-    '减振器加长 ' + fmt(pose.shockLength - R0, 1) + ' mm（' + fmt(inch, 2) + ' 寸' +
-    (Math.abs(inch - near) < 0.02 && near > 0 ? '，即 +' + near.toFixed(1) + ' 寸升高' : '') +
-    '），车身相对地面 ' + fmt(lift, 1) + ' mm。升高越多后倾越小（约 ' +
-    G.caster_gradient_deg_per_25mm.toFixed(2) + '°/25 mm），通常要用偏心摆臂把后倾角调回 ' +
-    G.spec.caster_deg.toFixed(1) + '°。';
+    '相对原厂升高 ' + fmt(lift, 1) + ' mm（' + fmt(inch, 2) + ' 寸' +
+    (off && near !== 0 ? '，即 ' + (near > 0 ? '+' : '') + near.toFixed(1) + ' 寸套件' : '') +
+    '），减振器随之变为 ' + pose.shockLength.toFixed(1) + ' mm（' +
+    fmt(pose.shockLength - FACTORY.shockLength, 1) + ' mm 于原厂）。升高越多后倾越小（约 ' +
+    G.caster_gradient_deg_per_25mm.toFixed(2) + '°/25 mm），原厂四轮定位四项同时成立的' +
+    '高度就是这条基准线。';
 }
 
 /* ------------------------------------------------------------------- chart */
@@ -505,12 +523,14 @@ function chart() {
   cc.width = Math.round(w * dpr); cc.height = Math.round(h * dpr);
   g2.setTransform(dpr, 0, 0, dpr, 0, 0);
   g2.clearRect(0, 0, w, h);
-  var t = [], ser = { caster: [], camber: [], sai: [] }, n = 140;
+  var t = [], ser = { caster: [], camber: [], sai: [], toe: [] }, n = 140;
   for (var i = 0; i <= n; i++) {
     var s = wb.solve(WIN[0] + (WIN[1] - WIN[0]) * i / n); if (!s) continue;
-    t.push(-s.travel); ser.caster.push(s.caster); ser.camber.push(s.camber); ser.sai.push(s.sai);
+    t.push(liftOf(s));                                   // mm of ride height over factory
+    ser.caster.push(s.caster); ser.camber.push(s.camber);
+    ser.sai.push(s.sai); ser.toe.push(s.toe);
   }
-  var all = ser.caster.concat(ser.camber, ser.sai);
+  var all = ser.caster.concat(ser.camber, ser.sai, ser.toe);
   var lo = Math.min.apply(null, all), hi = Math.max.apply(null, all), pad = (hi - lo) * 0.08;
   lo -= pad; hi += pad;
   var tlo = Math.min.apply(null, t), thi = Math.max.apply(null, t);
@@ -524,35 +544,37 @@ function chart() {
     g2.fillStyle = 'rgba(126,133,149,.65)'; g2.fillText(v.toFixed(0) + '°', 27, Y(v) + 3);
   });
   g2.textAlign = 'center';
-  [tlo, (tlo + thi) / 2, thi].forEach(function (v) {
+  [tlo, 0, thi].forEach(function (v) {
+    if (v < tlo || v > thi) return;
     g2.fillStyle = 'rgba(126,133,149,.55)'; g2.fillText(v.toFixed(0) + ' mm', X(v), h - 4);
   });
-  /* the factory alignment spec: where caster and SAI are supposed to land together */
-  var sp = G.spec, spec = liftAt(sp.ride_offset_mm);
-  if (spec) {
-    var sx = X(-spec.travel);
-    g2.setLineDash([3, 3]); g2.strokeStyle = 'rgba(255,255,255,.22)'; g2.lineWidth = 1;
-    g2.beginPath(); g2.moveTo(sx, 8); g2.lineTo(sx, h - 14); g2.stroke(); g2.setLineDash([]);
-    g2.fillStyle = 'rgba(255,255,255,.5)'; g2.fillText('定位基准', sx, 9);
-  }
-  [['caster', 'rgba(90,200,250,.45)', sp.caster_deg], ['sai', 'rgba(48,209,88,.45)', sp.sai_deg]]
+  /* The four alignment specs and their tolerance bands, all referenced to x = 0. */
+  g2.setLineDash([3, 3]); g2.strokeStyle = 'rgba(255,255,255,.22)'; g2.lineWidth = 1;
+  g2.beginPath(); g2.moveTo(X(0), 8); g2.lineTo(X(0), h - 14); g2.stroke(); g2.setLineDash([]);
+  g2.fillStyle = 'rgba(255,255,255,.5)'; g2.fillText('原厂基准', X(0), 9);
+  [['caster', '#5ac8fa'], ['camber', '#ff9f0a'], ['sai', '#30d158'], ['toe', '#ff6b8a']]
     .forEach(function (e) {
-      if (e[2] < lo || e[2] > hi) return;
-      g2.setLineDash([2, 4]); g2.strokeStyle = e[1]; g2.lineWidth = 1;
-      g2.beginPath(); g2.moveTo(30, Y(e[2])); g2.lineTo(w - 8, Y(e[2])); g2.stroke();
-      g2.setLineDash([]);
+      var a = SPEC[e[0] + '_deg']; if (!a) return;
+      if (a.target_deg >= lo && a.target_deg <= hi) {
+        g2.globalAlpha = 0.11; g2.fillStyle = e[1];
+        g2.fillRect(30, Y(a.target_deg + a.tol_deg), w - 38, Y(a.target_deg - a.tol_deg) - Y(a.target_deg + a.tol_deg));
+        g2.globalAlpha = 1;
+        g2.setLineDash([2, 4]); g2.strokeStyle = e[1]; g2.lineWidth = 1;
+        g2.beginPath(); g2.moveTo(30, Y(a.target_deg)); g2.lineTo(w - 8, Y(a.target_deg));
+        g2.stroke(); g2.setLineDash([]);
+      }
     });
-  [['caster', '#5ac8fa'], ['camber', '#ff9f0a'], ['sai', '#30d158']].forEach(function (e) {
+  [['caster', '#5ac8fa'], ['camber', '#ff9f0a'], ['sai', '#30d158'], ['toe', '#ff6b8a']].forEach(function (e) {
     g2.beginPath();
     ser[e[0]].forEach(function (v, i) { i ? g2.lineTo(X(t[i]), Y(v)) : g2.moveTo(X(t[i]), Y(v)); });
     g2.strokeStyle = e[1]; g2.lineWidth = 1.7; g2.stroke();
   });
   var p = wb.solve(st.th);
   if (p) {
-    var x = X(-p.travel);
+    var x = X(liftOf(p));
     g2.beginPath(); g2.moveTo(x, 8); g2.lineTo(x, h - 14);
     g2.strokeStyle = 'rgba(255,255,255,.4)'; g2.lineWidth = 1; g2.stroke();
-    [[p.caster, '#5ac8fa'], [p.camber, '#ff9f0a'], [p.sai, '#30d158']].forEach(function (e) {
+    [[p.caster, '#5ac8fa'], [p.camber, '#ff9f0a'], [p.sai, '#30d158'], [p.toe, '#ff6b8a']].forEach(function (e) {
       g2.beginPath(); g2.arc(x, Y(e[0]), 3.2, 0, 6.2832); g2.fillStyle = e[1]; g2.fill();
     });
   }
@@ -563,7 +585,7 @@ function chart() {
 var sliders = {};
 function sync() {
   var p = wb.solve(st.th); if (!p) return;
-  sliders.lift.value = p.shockLength;
+  sliders.lift.value = liftOf(p);
   sliders.arm.value = p.thetaDeg;
   paintLifts();
 }
@@ -572,8 +594,8 @@ function setTheta(t) {
   if (!wb.solve(st.th)) return;
   sync(); render(); chart();
 }
-function setShock(L) {
-  var p = wb.solveShockLength(L);
+function setLift(mm) {
+  var p = atLift(mm);
   if (!p) return false;
   setTheta(p.theta);
   return true;
@@ -582,30 +604,28 @@ function setShock(L) {
 function paintLifts() {
   var p = wb.solve(st.th);
   [].forEach.call(document.getElementById('lifts').children, function (b) {
-    b.classList.toggle('on', Math.abs(p.shockLength - R0 - (+b.dataset.l) * 25.4) < 1.2);
+    b.classList.toggle('on', Math.abs(liftOf(p) - (+b.dataset.l) * 25.4) < 1.6);
   });
 }
 
 function wire() {
   var sl = document.getElementById('lift'), ar = document.getElementById('arm');
-  var ends = [wb.solve(WIN[0]), wb.solve(WIN[1])];
-  sl.min = Math.min(ends[0].shockLength, ends[1].shockLength);
-  sl.max = Math.max(ends[0].shockLength, ends[1].shockLength);
+  sl.min = G.lift_range_mm[0]; sl.max = G.lift_range_mm[1];
   ar.min = WIN[0] * K.DEG; ar.max = WIN[1] * K.DEG;
-  sl.value = R0; ar.value = 0;
+  sl.value = 0; ar.value = FACTORY.thetaDeg;
   sliders.lift = sl; sliders.arm = ar;
   document.getElementById('liftLo').textContent = (+sl.min).toFixed(0) + ' mm';
-  document.getElementById('liftHi').textContent = (+sl.max).toFixed(0) + ' mm';
+  document.getElementById('liftHi').textContent = '+' + (+sl.max).toFixed(0) + ' mm';
   document.getElementById('armLo').textContent = (+ar.min).toFixed(1) + '°';
   document.getElementById('armHi').textContent = (+ar.max).toFixed(1) + '°';
 
-  sl.addEventListener('input', function () { setShock(+sl.value); paintLifts(); });
+  sl.addEventListener('input', function () { setLift(+sl.value); paintLifts(); });
   ar.addEventListener('input', function () { setTheta(+ar.value / K.DEG); });
 
   document.getElementById('lifts').addEventListener('click', function (e) {
     var b = e.target.closest('button'); if (!b) return;
     st.anchor = 'ground'; document.getElementById('cGround').checked = true;
-    if (!setShock(R0 + (+b.dataset.l) * 25.4)) { flash(b); return; }
+    if (!setLift((+b.dataset.l) * 25.4)) { flash(b); return; }
     paintLifts();
   });
 
@@ -624,7 +644,7 @@ function wire() {
       if (a === 'droop') { st.anchor = 'frame'; document.getElementById('cGround').checked = false; setTheta(WIN[1]); }
       if (a === 'spec') {
         st.anchor = 'ground'; document.getElementById('cGround').checked = true;
-        var p = wb.solveWheelHeight(REF.wheelCentre[2] - G.spec.ride_offset_mm);
+        var p = atLift(0);
         if (p) setTheta(p.theta);
         paintLifts();
       }
