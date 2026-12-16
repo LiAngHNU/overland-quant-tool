@@ -1,0 +1,240 @@
+/* Spatial kinematics solver for the long/short-arm IRS - JS port of kinematics.py.
+ *
+ * Mechanism: frame ->[revolute] upper arm ->[ball] knuckle <-[ball] lower arm <-[revolute] frame.
+ * The knuckle's twist about the kingpin is the steering DOF and is held at its reference
+ * value (zero twist), so the whole assembly has one DOF driven by the lower-arm angle.
+ *
+ * Solved in closed form, no iteration:
+ *   theta_l -> lower ball -> (circle UCA path n sphere) -> upper ball
+ *           -> kingpin direction -> zero-twist knuckle rotation -> everything else
+ *
+ * Coordinates: X +rearward, Y +right, Z +up, millimetres. The LEFT corner lives at -Y.
+ */
+(function (global) {
+  'use strict';
+
+  var sub = function (a, b) { return [a[0] - b[0], a[1] - b[1], a[2] - b[2]]; };
+  var add = function (a, b) { return [a[0] + b[0], a[1] + b[1], a[2] + b[2]]; };
+  var mul = function (a, s) { return [a[0] * s, a[1] * s, a[2] * s]; };
+  var dot = function (a, b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; };
+  var cross = function (a, b) {
+    return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  };
+  var len = function (a) { return Math.sqrt(dot(a, a)); };
+  var unit = function (a) { var l = len(a) || 1; return mul(a, 1 / l); };
+  var DEG = 180 / Math.PI;
+
+  /* Rodrigues rotation about a unit axis, as a row-major 3x3. */
+  function rotMat(k, th) {
+    var c = Math.cos(th), s = Math.sin(th);
+    var K = [[0, -k[2], k[1]], [k[2], 0, -k[0]], [-k[1], k[0], 0]];
+    var o = [], i, j;
+    for (i = 0; i < 3; i++) {
+      o.push([]);
+      for (j = 0; j < 3; j++) {
+        o[i].push((i === j ? c : 0) + (1 - c) * k[i] * k[j] + s * K[i][j]);
+      }
+    }
+    return o;
+  }
+
+  function matVec(M, v) {
+    return [M[0][0] * v[0] + M[0][1] * v[1] + M[0][2] * v[2],
+            M[1][0] * v[0] + M[1][1] * v[1] + M[1][2] * v[2],
+            M[2][0] * v[0] + M[2][1] * v[1] + M[2][2] * v[2]];
+  }
+
+  /* Minimal (zero-twist) rotation carrying unit a onto unit b. */
+  function swing(a, b) {
+    a = unit(a); b = unit(b);
+    var v = cross(a, b), c = dot(a, b);
+    if (c > 1 - 1e-12) return [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+    if (c < -1 + 1e-12) {
+      var t = Math.abs(a[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0];
+      return rotMat(unit(cross(a, t)), Math.PI);
+    }
+    var K = [[0, -v[2], v[1]], [v[2], 0, -v[0]], [-v[1], v[0], 0]];
+    var o = [], i, j;
+    for (i = 0; i < 3; i++) {
+      o.push([]);
+      for (j = 0; j < 3; j++) {
+        var s2 = 0, k2;
+        for (k2 = 0; k2 < 3; k2++) s2 += K[i][k2] * K[k2][j];
+        o[i].push((i === j ? 1 : 0) + K[i][j] + s2 / (1 + c));
+      }
+    }
+    return o;
+  }
+
+  /* Centre / radius / in-plane basis of the circle traced by `point` about `axis`.
+   * e1 runs along the radius at the reference pose, so theta = 0 is that pose. */
+  function circle(axis, pivot, point) {
+    var w = sub(point, pivot);
+    var c = add(pivot, mul(axis, dot(w, axis)));
+    var r = len(sub(point, c));
+    var e1 = unit(sub(point, c));
+    return { c: c, r: r, e1: e1, e2: cross(axis, e1) };
+  }
+
+  function onCircle(cr, th) {
+    return add(cr.c, add(mul(cr.e1, cr.r * Math.cos(th)), mul(cr.e2, cr.r * Math.sin(th))));
+  }
+
+  /* hp: {uca_mount:[f,r], lca_mount:[f,r], kingpin:[upper,lower], shock:[upper,lower],
+          wheel_centre:[x,y,z], spin_axis:[x,y,z], side:'left'|'right'} */
+  function Wishbone(hp) {
+    var left = (hp.side || 'left') === 'left';
+    this.out = left ? -1 : 1;
+
+    this.uf = hp.uca_mount[0]; this.ur = hp.uca_mount[1];
+    this.lf = hp.lca_mount[0]; this.lr = hp.lca_mount[1];
+    this.bu0 = hp.kingpin[0]; this.bl0 = hp.kingpin[1];
+    this.su = hp.shock[0]; this.sl0 = hp.shock[1];
+    this.w0 = hp.wheel_centre;
+    this.h0 = unit(hp.spin_axis || [0, this.out, 0]);
+
+    this.aU = unit(sub(this.ur, this.uf));
+    this.aL = unit(sub(this.lr, this.lf));
+    this.kLen = len(sub(this.bu0, this.bl0));
+
+    this.cu = circle(this.aU, this.uf, this.bu0);
+    this.cl = circle(this.aL, this.lf, this.bl0);
+    this.cs = circle(this.aL, this.lf, this.sl0);
+
+    this.k0 = unit(sub(this.bu0, this.bl0));
+    this.wRel = sub(this.w0, this.bl0);
+    this.shock0 = len(sub(this.su, this.sl0));
+
+    var c0 = this.cands(this.bl0);
+    this.mode = 0;
+    if (c0.length === 2 && len(sub(c0[1], this.bu0)) < len(sub(c0[0], this.bu0))) this.mode = 1;
+  }
+
+  /* Both upper-ball candidates for a given lower ball; empty when the loop cannot close. */
+  Wishbone.prototype.cands = function (bl) {
+    var P = sub(this.cu.c, bl);
+    var A = dot(P, this.cu.e1), B = dot(P, this.cu.e2);
+    var C = (this.kLen * this.kLen - dot(P, P) - this.cu.r * this.cu.r) / (2 * this.cu.r);
+    var R0 = Math.sqrt(A * A + B * B);
+    if (R0 < 1e-9 || Math.abs(C) > R0) return [];
+    var phi = Math.atan2(B, A), d = Math.acos(Math.max(-1, Math.min(1, C / R0)));
+    var out = [], s, th, i;
+    for (i = 0; i < 2; i++) {
+      s = i === 0 ? 1 : -1;
+      th = phi + s * d;
+      out.push(add(this.cu.c, add(mul(this.cu.e1, this.cu.r * Math.cos(th)),
+                                  mul(this.cu.e2, this.cu.r * Math.sin(th)))));
+    }
+    return out;
+  };
+
+  /* Full state at lower-arm angle th (radians, 0 = the scanned pose). null = loop open. */
+  Wishbone.prototype.solve = function (th) {
+    var bl = onCircle(this.cl, th);
+    var cand = this.cands(bl);
+    if (!cand.length) return null;
+    var bu = cand[this.mode];
+    var k = unit(sub(bu, bl));
+    var R = swing(this.k0, k);
+    var w = add(bl, matVec(R, this.wRel));
+    var h = unit(matVec(R, this.h0));
+    var sl = onCircle(this.cs, th);
+    var so = mul(h, this.out);
+    var camber = -Math.asin(Math.max(-1, Math.min(1, so[2]))) * DEG;
+    var toe = -Math.asin(Math.max(-1, Math.min(1, so[0]))) * DEG;
+    return {
+      theta: th,
+      thetaDeg: th * DEG,
+      ballLower: bl, ballUpper: bu, kingpin: k,
+      wheelCentre: w, spinAxis: h, shockLower: sl,
+      shockLength: len(sub(this.su, sl)),
+      sai: Math.atan2(Math.abs(k[1]), k[2]) * DEG,
+      caster: Math.atan2(k[0], k[2]) * DEG,
+      camber: camber, toe: toe,
+      travel: w[2] - this.w0[2],
+      track: this.out < 0 ? -2 * w[1] : 2 * w[1]
+    };
+  };
+
+  /* Contiguous angle window around the scanned pose where the loop still closes. */
+  Wishbone.prototype.reachable = function (lo, hi) {
+    lo = lo === undefined ? -0.6 : lo;
+    hi = hi === undefined ? 0.6 : hi;
+    if (!this.solve(0)) return null;
+    var coarse = 2e-3, n = Math.round((hi - lo) / coarse) + 1, ts = [], i;
+    for (i = 0; i < n; i++) ts.push(lo + i * coarse);
+    var z = 0, best = 1e9;
+    for (i = 0; i < n; i++) if (Math.abs(ts[i]) < best) { best = Math.abs(ts[i]); z = i; }
+    var a = z;
+    while (a > 0 && this.solve(ts[a - 1])) a--;
+    var b = z;
+    while (b < n - 1 && this.solve(ts[b + 1])) b++;
+    var L = a === 0 ? ts[0] : this.edge(ts[a], ts[a - 1]);
+    var H = b === n - 1 ? ts[n - 1] : this.edge(ts[b], ts[b + 1]);
+    return [L, H];
+  };
+
+  Wishbone.prototype.edge = function (good, bad) {
+    for (var i = 0; i < 40; i++) {
+      var m = 0.5 * (good + bad);
+      if (!this.solve(m)) bad = m; else good = m;
+    }
+    return good;
+  };
+
+  /* The angle window is a property of the hard points, so pay for the scan once. */
+  Wishbone.prototype.angleWindow = function () {
+    if (!this._win) this._win = this.reachable();
+    return this._win;
+  };
+
+  function bisect(s, f, lo, hi, iters) {
+    var a = f(s.solve(lo)), b = f(s.solve(hi));
+    if (a === null || b === null || a === undefined || b === undefined) return null;
+    if (a * b > 0) return null;
+    for (var i = 0; i < (iters || 60); i++) {
+      var m = 0.5 * (lo + hi), v = f(s.solve(m));
+      if (v === null || v === undefined) break;
+      if (a * v <= 0) hi = m; else { lo = m; a = v; }
+    }
+    return s.solve(0.5 * (lo + hi));
+  }
+
+  Wishbone.prototype.solveWheelHeight = function (z) {
+    var r = this.angleWindow();
+    if (!r) return null;
+    return bisect(this, function (s) { return s ? s.wheelCentre[2] - z : null; }, r[0], r[1]);
+  };
+
+  Wishbone.prototype.solveShockLength = function (L) {
+    var r = this.angleWindow();
+    if (!r) return null;
+    return bisect(this, function (s) { return s ? s.shockLength - L : null; }, r[0], r[1]);
+  };
+
+  /* Closest reachable pose to a dragged wheel-centre point: golden section on the path. */
+  Wishbone.prototype.solveWheelPoint = function (target) {
+    var r = this.angleWindow();
+    if (!r) return null;
+    var self = this;
+    var cost = function (a) {
+      var s = self.solve(a);
+      var d = sub(s.wheelCentre, target);
+      return d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+    };
+    var a = r[0], b = r[1], g = (Math.sqrt(5) - 1) / 2;
+    var c = b - g * (b - a), d = a + g * (b - a), fc = cost(c), fd = cost(d);
+    while (b - a > 1e-7) {
+      if (fc < fd) {
+        b = d; d = c; fd = fc; c = b - g * (b - a); fc = cost(c);
+      } else {
+        a = c; c = d; fc = fd; d = a + g * (b - a); fd = cost(d);
+      }
+    }
+    return this.solve(0.5 * (a + b));
+  };
+
+  global.Wishbone = Wishbone;
+  global.kin = { unit: unit, sub: sub, add: add, mul: mul, cross: cross, dot: dot,
+                 len: len, swing: swing, rotMat: rotMat, matVec: matVec, DEG: DEG };
+})(typeof window === 'undefined' ? globalThis : window);

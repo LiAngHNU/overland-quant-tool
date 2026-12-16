@@ -1,0 +1,32 @@
+=== mating-part checks ===
+  lca_front_chassis    vs chassis  fit  dc=15.87 mm da=25.23 deg r=28.86 rms=0.51 n=1927
+  lca_front_chassis    vs chassis  wall dist= 33.29 mm |n.axis|=1.00 (0 = coaxial cylinder)
+  lca_rear_chassis     vs chassis  fit  dc=23.73 mm da=28.72 deg r=28.51 rms=0.57 n=2339
+  lca_rear_chassis     vs chassis  wall dist= 36.58 mm |n.axis|=0.84 (0 = coaxial cylinder)
+  shock_lower_lca      vs lca      fit  dc= 4.97 mm da=2.30 deg r=26.77 rms=0.58 n=944
+  shock_lower_lca      vs lca      wall dist= 21.76 mm |n.axis|=0.93 (0 = coaxial cylinder)
+  shock_lower_lca      vs strut    fit  dc= 3.51 mm da=1.45 deg r=26.02 rms=0.36 n=3339
+  shock_lower_lca      vs strut    wall dist=  8.70 mm |n.axis|=0.11 (0 = coaxial cylinder)
+D:\Program Files\Open Source\Python\lib\site-packages\numpy\core\fromnumeric.py:3335: RuntimeWarning: Mean of empty slice.
+  out=out, **kwargs)
+D:\Program Files\Open Source\Python\lib\site-packages\numpy\core\_methods.py:161: RuntimeWarning: invalid value encountered in double_scalars
+  ret = ret.dtype.type(ret / rcount)
+D:\Project Files\overland-quant-tool\susp-analyser\hardpoints\primitives.py:45: RuntimeWarning: invalid value encountered in less
+  m &= np.abs(along - np.median(along[m])) < along_max
+  shock_upper_chassis  vs chassis  wall dist= 26.01 mm |n.axis|=0.10 (0 = coaxial cylinder)
+  shock_upper_chassis  vs strut    fit  dc= 2.80 mm da=4.75 deg r=21.66 rms=0.50 n=30368
+  shock_upper_chassis  vs strut    wall dist=  2.53 mm |n.axis|=0.26 (0 = coaxial cylinder)
+  uca_front_chassis    vs chassis  fit  dc=17.95 mm da=17.39 deg r=25.86 rms=0.37 n=2706
+  uca_front_chassis    vs chassis  wall dist= 28.13 mm |n.axis|=0.99 (0 = coaxial cylinder)
+  uca_rear_chassis     vs chassis  fit  dc=38.69 mm da=36.64 deg r=29.05 rms=0.55 n=1791
+  uca_rear_chassis     vs chassis  wall dist= 28.44 mm |n.axis|=0.92 (0 = coaxial cylinder)
+
+=== derived geometry vs reference ===
+  SAI    12.61 deg  (spec 12.3, delta +0.31)
+  caster 5.57 deg  (spec 4.0, delta +1.57)
+  camber -0.27 deg  toe 0.43 deg  track 1610 mm  tyre R 384 mm
+  kingpin length 497.1 mm, meets ground at X=-38.5 Y=-785.6 -> scrub radius 19.4 mm
+  shock centre-to-centre 513.3 mm  tie rod 346.8 mm
+  frame horizontal flanges read pitch [-0.44 -0.24 -0.18] deg (scan platform tilt, biases caster)
+
+wrote D:\Project Files\overland-quant-tool\susp-analyser\hardpoints\output\validation.json

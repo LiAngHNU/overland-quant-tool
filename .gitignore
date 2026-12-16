@@ -1,0 +1,18 @@
+# 扫描原始模型与镜像后的模型：单文件最大 330MB，可由 hardpoints/30_export.py 重新生成
+susp-analyser/reference/
+susp-analyser/hardpoints/output/stl_left/
+
+# Blender 场景与自动备份，同样由 35_scene.py 重新生成
+*.blend
+*.blend1
+
+# 渲染脚本的一次性调试脚手架
+susp-analyser/hardpoints/_cfg.json
+susp-analyser/hardpoints/_dbg.py
+susp-analyser/hardpoints/_dbg2.py
+__pycache__/
+
+# 系统
+.DS_Store
+Thumbs.db
+desktop.ini

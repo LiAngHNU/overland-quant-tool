@@ -1,0 +1,12 @@
+﻿id,name_cn,part,x_mm,y_mm,z_mm,ax,ay,az,note
+uca_front_chassis,上控制臂-车架 前安装点,uca,-154.9,-426.0,448.1,-0.997,0.009,0.078,"bushing bore r=27.7, rms 0.57, 7227 faces"
+uca_rear_chassis,上控制臂-车架 后安装点,uca,86.0,-410.5,380.3,-0.996,-0.069,0.06,"bushing bore r=28.8, rms 0.52, 6720 faces"
+lca_front_chassis,下控制臂-车架 前安装点,lca,-237.4,-350.7,-52.7,-1.0,0.007,0.008,"bushing bore r=29.9, rms 0.48, 17213 faces"
+lca_rear_chassis,下控制臂-车架 后安装点,lca,196.3,-356.0,-49.6,1.0,-0.004,-0.01,"bushing bore r=30.2, rms 0.36, 12582 faces"
+shock_upper_chassis,减振器-车架 上安装点,shockbrk,-35.8,-493.8,473.8,-0.008,-0.126,-0.992,"mount bushing axis, r=21.8, rms 0.43, 8570 faces"
+shock_lower_lca,减振器-下控制臂 下安装点,shock,-44.0,-549.0,-36.5,1.0,0.0,0.0,"eye bushing: 4 concentric circles r=7.2/13.1/18.0/26.4, rms<=0.45"
+trod_outer_knuckle,转向拉杆外安装点(球头),trod_end,-144.2,-740.8,43.6,,,,"rod-end stud axis x housing axis, gap 1.7 mm"
+trod_inner_rack,转向拉杆内安装点(内拉杆球头),gearbox,-143.0,-394.0,45.0,,,,"inside the bellows; Y is +/-25 mm, X/Z on the inner-rod axis"
+wheel_centre,车轮中心(轮毂轴线),wheel,1.2,-805.0,28.6,0.0074,1.0,-0.0047,"fitted from the tyre band, see spin_axis"
+bj_upper,上球头中心(主销上端),uca,35.2,-616.5,400.1,,,,"UCA ball joint: housing axis x stud axis, gap 0.2 mm"
+bj_lower,下球头中心(主销下端),lca,-11.9,-724.5,-82.8,,,,"LCA ball joint housing axis, SAI 12.7 / caster 5.2"

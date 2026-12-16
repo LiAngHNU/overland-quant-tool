@@ -1,0 +1,37 @@
+=== frame surface at each mounting point ===
+uca_front_chassis    centre=[-154.9 -426.   448.1]  nearest frame face  28.13 mm (normal [-0.98 -0.02  0.18], |n.bore_axis|=0.99)
+                        frame faces within 60 mm box:  19286  spread [60. 60. 60.]
+uca_rear_chassis     centre=[  86.  -410.5  380.3]  nearest frame face  28.44 mm (normal [0.89 0.44 0.05], |n.bore_axis|=0.92)
+                        frame faces within 60 mm box:  18698  spread [60. 60. 60.]
+lca_front_chassis    centre=[-237.4 -350.7  -52.7]  nearest frame face  33.29 mm (normal [ 1.    0.02 -0.09], |n.bore_axis|=1.00)
+                        frame faces within 60 mm box:  47115  spread [60. 60. 60.]
+lca_rear_chassis     centre=[ 196.3 -356.   -49.6]  nearest frame face  36.58 mm (normal [-0.84 -0.01 -0.54], |n.bore_axis|=0.84)
+                        frame faces within 60 mm box:  75574  spread [60. 60. 60.]
+shock_upper_chassis  centre=[ -35.8 -493.8  473.8]  nearest frame face  26.01 mm (normal [-0.34  0.92 -0.21], |n.bore_axis|=0.10)
+                        frame faces within 60 mm box:  29375  spread [60.  60.  56.7]
+
+=== concentric circles seen in the frame along each bore axis ===
+--- chassis / uca_front_chassis  axis=0  wall faces=3416
+   #1 r= 12.61  n= 2431 (71.2%)  centre(YZ-ish)=[-423.6  438.7]  along=[ -131.5  -114.5] w= 17.0 rms=0.76
+   #2 r= 18.40  n=  388 (11.4%)  centre(YZ-ish)=[-417.6  415. ]  along=[ -130.6  -109.9] w= 20.7 rms=0.75
+   #3 r= 10.11  n=  245 ( 7.2%)  centre(YZ-ish)=[-423.9  444.1]  along=[ -130.5  -117.6] w= 12.9 rms=0.76
+   #4 r= 11.28  n=  166 ( 4.9%)  centre(YZ-ish)=[-426.4  435.9]  along=[ -131.8  -114.9] w= 16.9 rms=0.63
+
+--- chassis / uca_rear_chassis  axis=0  wall faces=2110
+   #1 r= 12.97  n= 1694 (80.3%)  centre(YZ-ish)=[-413.   389.2]  along=[   42.8    61.3] w= 18.5 rms=0.70
+   #2 r= 11.22  n=  275 (13.0%)  centre(YZ-ish)=[-409.7  392.3]  along=[   45.6    62.1] w= 16.4 rms=0.68
+
+--- chassis / lca_front_chassis  axis=0  wall faces=13285
+   #1 r= 38.26  n= 2847 (21.4%)  centre(YZ-ish)=[-336.3  -64.6]  along=[ -281.1  -192.4] w= 88.7 rms=0.72
+   #2 r= 44.67  n= 2212 (16.7%)  centre(YZ-ish)=[-346.   -41.1]  along=[ -281.1  -192.4] w= 88.7 rms=0.81
+   #3 r= 28.82  n= 1644 (12.4%)  centre(YZ-ish)=[-327.4  -79. ]  along=[ -280.8  -192.5] w= 88.2 rms=0.58
+   #4 r= 21.33  n= 1108 ( 8.3%)  centre(YZ-ish)=[-362.8  -63.3]  along=[ -281.1  -192.4] w= 88.7 rms=0.81
+   #5 r= 48.07  n=  930 ( 7.0%)  centre(YZ-ish)=[-344.4  -56.3]  along=[ -280.3  -192.4] w= 87.9 rms=0.76
+
+--- chassis / lca_rear_chassis  axis=0  wall faces=3879
+   #1 r= 57.08  n=  940 (24.2%)  centre(YZ-ish)=[-343.8  -34.8]  along=[  154.0   241.3] w= 87.3 rms=0.72
+   #2 r= 29.33  n=  626 (16.1%)  centre(YZ-ish)=[-356.9  -68.9]  along=[  232.0   241.3] w=  9.3 rms=0.76
+   #3 r= 27.53  n=  678 (17.5%)  centre(YZ-ish)=[-354.9  -31.4]  along=[  231.8   241.2] w=  9.4 rms=0.76
+   #4 r= 39.97  n=  435 (11.2%)  centre(YZ-ish)=[-354.8  -60.5]  along=[  235.5   241.3] w=  5.8 rms=0.68
+   #5 r= 49.81  n=  390 (10.1%)  centre(YZ-ish)=[-344.4  -28. ]  along=[  154.3   241.1] w= 86.9 rms=0.70
+

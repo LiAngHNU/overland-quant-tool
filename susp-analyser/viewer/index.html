@@ -1,0 +1,705 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>悬架空间运动学 · 拖动车轮求解器</title>
+<style>
+  :root {
+    --bg: #0c0d10; --stage: #12141a; --panel: #15171d; --line: #23262f;
+    --txt: #d8dbe2; --dim: #7e8595; --accent: #5ac8fa; --warm: #ff9f0a;
+    --good: #30d158; --bad: #ff453a; --pink: #ff6b8a;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    background: var(--bg); color: var(--txt); overflow: hidden;
+    font: 13px/1.5 -apple-system, "SF Pro Text", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  #app { display: flex; flex-direction: column; height: 100%; }
+  header { display: flex; align-items: baseline; gap: 14px; padding: 12px 18px 10px;
+    border-bottom: 1px solid var(--line); flex: none; }
+  header h1 { font-size: 15px; font-weight: 600; margin: 0; letter-spacing: .02em; }
+  header .sub { color: var(--dim); font-size: 11.5px; }
+  main { flex: 1; display: flex; min-height: 0; }
+  #stage { position: relative; flex: 1; min-width: 0;
+    background: radial-gradient(120% 120% at 50% 0%, #191c24 0%, var(--stage) 55%, #0a0b0e 100%); }
+  #scene { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: grab; }
+  #scene.grabbing { cursor: grabbing; }
+  #scene.onwheel { cursor: move; }
+  .chip { position: absolute; pointer-events: none; padding: 4px 8px; border-radius: 6px;
+    background: rgba(12,13,16,.72); border: 1px solid var(--line); font-size: 11px;
+    color: var(--dim); backdrop-filter: blur(6px); }
+  #hint { left: 14px; bottom: 12px; max-width: 62%; }
+  #datum { right: 14px; top: 12px; text-align: right; }
+  aside { width: 330px; flex: none; border-left: 1px solid var(--line); background: var(--panel);
+    overflow-y: auto; padding: 14px 16px 40px; }
+  aside::-webkit-scrollbar { width: 8px; }
+  aside::-webkit-scrollbar-thumb { background: #2a2e38; border-radius: 4px; }
+  .group { margin-bottom: 20px; }
+  .group > h2 { font-size: 11px; font-weight: 600; letter-spacing: .14em; color: var(--dim);
+    text-transform: uppercase; margin: 0 0 10px; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+  .row { display: flex; gap: 6px; flex-wrap: wrap; }
+  button { font: inherit; color: var(--txt); background: #1d2028; border: 1px solid var(--line);
+    padding: 6px 10px; border-radius: 7px; cursor: pointer; transition: .15s; }
+  button:hover { background: #262a34; border-color: #34394a; }
+  button.on { background: var(--accent); color: #06121a; border-color: var(--accent); font-weight: 600; }
+  label.f { display: block; margin: 12px 0 4px; color: var(--dim); font-size: 11.5px; }
+  input[type=range] { width: 100%; accent-color: var(--accent); }
+  .vals { display: flex; justify-content: space-between; font-size: 11px; color: var(--dim); }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  td { padding: 5px 0; border-bottom: 1px solid #1c1f27; }
+  td:first-child { color: var(--dim); }
+  td:nth-child(2) { text-align: right; font-weight: 600; font-size: 14px; }
+  td:nth-child(3) { text-align: right; color: var(--dim); font-size: 11px; width: 78px; }
+  .u { color: var(--dim); font-weight: 400; font-size: 11px; margin-left: 2px; }
+  .pos { color: var(--good); } .neg { color: var(--warm); }
+  .chk { display: flex; align-items: center; gap: 7px; margin: 7px 0; color: var(--dim); cursor: pointer; }
+  .chk input { accent-color: var(--accent); }
+  #chart { width: 100%; height: 152px; display: block; border: 1px solid var(--line); border-radius: 8px; }
+  .lg { display: flex; gap: 12px; margin-top: 8px; font-size: 11px; color: var(--dim); }
+  .lg i { display: inline-block; width: 12px; height: 2px; vertical-align: middle; margin-right: 5px; }
+  .note { color: var(--dim); font-size: 11.5px; margin-top: 8px; }
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <h1>双叉臂悬架 · 空间运动学求解器</h1>
+    <span class="sub">硬点来自 reference/ 三维扫描实测 · 单位 mm · 左前角 · 暂不含转向</span>
+  </header>
+  <main>
+    <section id="stage">
+      <canvas id="scene"></canvas>
+      <div id="hint" class="chip">拖住<b>车轮</b> → 压缩 / 拉伸悬架 ｜ 拖空白 → 旋转视角 ｜ 滚轮 → 缩放 ｜ ←/→ 微调</div>
+      <div id="datum" class="chip">X 向后 · Y 向右 · Z 向上<br>原点 = 前转向轴中心线 / 车中心 / 轮毂高</div>
+    </section>
+    <aside>
+      <div class="group"><h2>定位角</h2><table id="read"></table></div>
+
+      <div class="group">
+        <h2>视角</h2>
+        <div class="row" id="views">
+          <button data-v="side">侧视</button>
+          <button data-v="front">前视</button>
+          <button data-v="iso" class="on">等轴</button>
+          <button data-v="fit">复位构图</button>
+        </div>
+        <div class="row" style="margin-top:8px">
+          <button data-a="rec">扫描姿态</button>
+          <button data-a="spec">定位基准姿态</button>
+          <button data-a="bump">压缩上限</button>
+          <button data-a="droop">拉伸上限</button>
+        </div>
+      </div>
+
+      <div class="group">
+        <h2>控制量</h2>
+        <label class="f" for="lift">减振器安装长度 · 改装升程</label>
+        <input type="range" id="lift" step="0.1">
+        <div class="vals"><span id="liftLo"></span><span id="liftVal"></span><span id="liftHi"></span></div>
+        <div class="row" style="margin-top:10px" id="lifts">
+          <button data-l="0" class="on">原厂</button>
+          <button data-l="0.5">+0.5″</button>
+          <button data-l="1">+1.0″</button>
+          <button data-l="1.5">+1.5″</button>
+          <button data-l="2">+2.0″</button>
+          <button data-l="3">+3.0″</button>
+        </div>
+        <label class="f" for="arm">下摆臂转角 θ<span style="font-size:9px">L</span></label>
+        <input type="range" id="arm" step="0.05">
+        <div class="vals"><span id="armLo"></span><span id="armVal"></span><span id="armHi"></span></div>
+      </div>
+
+      <div class="group">
+        <h2>显示</h2>
+        <label class="chk"><input type="checkbox" id="cGround" checked> 以地面为锚（显示车身升降）</label>
+        <label class="chk"><input type="checkbox" id="cTrace" checked> 轮心 / 接地点运动轨迹</label>
+        <label class="chk"><input type="checkbox" id="cGhosts"> 两个极限姿态重影</label>
+        <label class="chk"><input type="checkbox" id="cAxis" checked> 主销 / 轮轴延长线</label>
+        <label class="chk"><input type="checkbox" id="cLabel" checked> 硬点标签</label>
+      </div>
+
+      <div class="group">
+        <h2>随轮心高度变化</h2>
+        <canvas id="chart"></canvas>
+        <div class="lg">
+          <span><i style="background:var(--accent)"></i>后倾角</span>
+          <span><i style="background:var(--warm)"></i>外倾角</span>
+          <span><i style="background:var(--good)"></i>主销内倾</span>
+        </div>
+        <p class="note" id="fnote"></p>
+      </div>
+    </aside>
+  </main>
+</div>
+
+<script src="geometry.js"></script>
+<script src="kinematics.js"></script>
+<script>
+(function () {
+'use strict';
+var G = window.GEO, K = window.kin;
+if (!G || !window.Wishbone) { fail('缺少 geometry.js / kinematics.js，请先运行 hardpoints/41_export_js.py。'); return; }
+
+var wb = new window.Wishbone(G);
+var WIN = wb.angleWindow();                 // [lo, hi] rad of the lower-arm angle
+var REF = wb.solve(0);                      // the pose the scan was taken at
+var R0 = wb.shock0;                         // damper length at that pose
+
+var st = { th: 0, az: 138, el: 20, zoom: 1, target: [0, 0, 0], scale: 1,
+           anchor: 'ground', trace: true, ghosts: false, axis: true, label: true };
+var VIEWS = { side: [180, 0], front: [-90, 2], iso: [138, 20] };
+
+/* ------------------------------------------------------------------- camera
+ * dir = target -> camera, so fwd (the look direction) points away from us.
+ * right = fwd x world-up gives the convention the rendered checks use:
+ * az=180 (camera on the left of the car) puts +X, i.e. rearward, to the right. */
+var cam = null;
+function basis() {
+  var a = st.az * Math.PI / 180, e = st.el * Math.PI / 180;
+  var dir = [Math.cos(e) * Math.sin(a), Math.cos(e) * Math.cos(a), Math.sin(e)];
+  var fwd = K.mul(dir, -1);
+  var right = K.unit(K.cross(fwd, [0, 0, 1]));
+  return { fwd: fwd, right: right, up: K.cross(right, fwd) };
+}
+function proj(p) {
+  var d = K.sub(p, st.target);
+  return [st.cx + K.dot(d, cam.right) * px(), st.cy - K.dot(d, cam.up) * px(), K.dot(d, cam.fwd)];
+}
+function px() { return st.scale * st.zoom; }
+
+/* ---------------------------------------------------------------- geometry */
+
+/** Tyre's lowest point: the tread circle is tilted by camber, so "down" is projected into it. */
+function contact(pose) {
+  var h = pose.spinAxis, R = G.tyre_radius_mm;
+  var d = K.sub([0, 0, 1], K.mul(h, h[2])), l = K.len(d);
+  if (l < 1e-6) return K.add(pose.wheelCentre, [0, 0, -R]);
+  return K.sub(pose.wheelCentre, K.mul(K.unit(d), R));
+}
+/** Shift the whole assembly so the ground contact patch (and not the frame) stays put. */
+function offset(pose) {
+  if (st.anchor !== 'ground') return [0, 0, 0];
+  return [0, 0, contact(REF)[2] - contact(pose)[2]];
+}
+function place(pose, p) { var o = offset(pose); return [p[0] + o[0], p[1] + o[1], p[2] + o[2]]; }
+function wheelFrame(pose) {
+  var h = pose.spinAxis, k = pose.kingpin;
+  var u1 = K.unit(K.sub(k, K.mul(h, K.dot(k, h))));   // in the wheel plane, toward the UCA ball
+  return { u1: u1, u2: K.cross(h, u1), h: h };
+}
+
+/* ------------------------------------------------------------------ canvas */
+
+var cv = document.getElementById('scene'), ctx = cv.getContext('2d');
+var cc = document.getElementById('chart'), g2 = cc.getContext('2d');
+var cw = 0, ch = 0, dpr = Math.max(1, window.devicePixelRatio || 1);
+var C = { frame: '#4b5566', uca: '#5ac8fa', lca: '#30d158', knu: '#ff9f0a',
+          wheel: '#8e9aad', shock: '#ff6b8a', ref: 'rgba(126,133,149,.5)' };
+
+function resize() {
+  var r = cv.getBoundingClientRect();
+  cw = r.width; ch = r.height;
+  cv.width = Math.round(cw * dpr); cv.height = Math.round(ch * dpr);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  st.cx = cw / 2; st.cy = ch / 2;
+  fit(); render(); chart();
+}
+
+/** Frame the mechanism: bounding box of every hard point plus the tyre, in the current view. */
+function fit() {
+  cam = basis();
+  var pose = wb.solve(st.th) || REF, o = offset(pose);
+  var P = G.points, pts = [];
+  ['uca_front_chassis', 'uca_rear_chassis', 'lca_front_chassis', 'lca_rear_chassis',
+   'shock_upper_chassis', 'bj_upper', 'bj_lower', 'wheel_centre'].forEach(function (k) {
+    if (P[k]) pts.push(K.add(P[k], o));
+  });
+  var wc = K.add(pose.wheelCentre, o), R = G.tyre_radius_mm;
+  pts.push(K.add(wc, [0, 0, R]), K.add(wc, [0, 0, -R]), K.add(wc, [R, 0, 0]), K.add(wc, [-R, 0, 0]));
+  pts.push(K.add(wc, K.mul(pose.kingpin, 200)), K.sub(wc, K.mul(pose.kingpin, 280)));
+
+  var u = pts.map(function (p) {
+    var d = K.sub(p, [0, 0, 0]);
+    return [K.dot(d, cam.right), K.dot(d, cam.up)];
+  });
+  var xs = u.map(function (a) { return a[0]; }), ys = u.map(function (a) { return a[1]; });
+  var x0 = Math.min.apply(null, xs), x1 = Math.max.apply(null, xs);
+  var y0 = Math.min.apply(null, ys), y1 = Math.max.apply(null, ys);
+  st.target = K.add(K.mul(cam.right, (x0 + x1) / 2), K.mul(cam.up, (y0 + y1) / 2));
+  st.scale = 0.88 * Math.min(cw / Math.max(x1 - x0, 1), ch / Math.max(y1 - y0, 1));
+  st.zoom = 1;
+}
+
+function seg(a, b, col, w, dash) {
+  var p = proj(a), q = proj(b);
+  ctx.save(); if (dash) ctx.setLineDash(dash);
+  ctx.strokeStyle = col; ctx.lineWidth = w || 1.5; ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(p[0], p[1]); ctx.lineTo(q[0], q[1]); ctx.stroke(); ctx.restore();
+}
+function poly(pts, fill, stroke, w) {
+  ctx.beginPath();
+  pts.forEach(function (p, i) { var q = proj(p); i ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1]); });
+  ctx.closePath();
+  if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+  if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = w || 1.5; ctx.stroke(); }
+}
+function path(pts, col, w, dash) {
+  ctx.save(); if (dash) ctx.setLineDash(dash);
+  ctx.beginPath();
+  pts.forEach(function (p, i) { var q = proj(p); i ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1]); });
+  ctx.strokeStyle = col; ctx.lineWidth = w || 1.5; ctx.stroke(); ctx.restore();
+}
+function dot(c, r, fill, stroke, w) {
+  var p = proj(c), rr = r * px();
+  ctx.beginPath(); ctx.arc(p[0], p[1], rr, 0, 6.2832);
+  if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+  if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = w || 1.4; ctx.stroke(); }
+}
+function lab(t, p, col, dx, dy) {
+  if (!st.label) return;
+  var q = proj(p);
+  ctx.font = '11px -apple-system, "SF Pro Text", system-ui, sans-serif';
+  ctx.fillStyle = col || 'rgba(216,219,226,.85)';
+  ctx.textAlign = (dx || 8) < 0 ? 'right' : 'left';
+  ctx.fillText(t, q[0] + (dx === undefined ? 9 : dx), q[1] + (dy === undefined ? -7 : dy));
+}
+
+/* -------------------------------------------------------------------- draw */
+
+function render() {
+  cam = basis();
+  ctx.clearRect(0, 0, cw, ch);
+  var pose = wb.solve(st.th);
+  if (!pose) { st.th = 0; pose = REF; }
+
+  if (st.ghosts) [WIN[0], WIN[1]].forEach(function (t) {
+    var g = wb.solve(t); if (g) skeleton(g, 'rgba(126,133,149,.26)');
+  });
+  if (st.trace) traces();
+
+  floor(pose);
+  chassis(pose);
+  strut(pose);
+  arms(pose);
+  knuckle(pose);
+  wheel(pose);
+  if (st.axis) axes(pose);
+  hardPoints(pose);
+  protractor(pose);
+  hud(pose);
+  readout(pose);
+}
+
+function skeleton(pose, col) {
+  var W = function (p) { return place(pose, p); };
+  var bu = W(pose.ballUpper), bl = W(pose.ballLower), wc = W(pose.wheelCentre), sl = W(pose.shockLower);
+  seg(W(G.uca_mount[0]), bu, col, 1); seg(W(G.uca_mount[1]), bu, col, 1);
+  seg(W(G.lca_mount[0]), bl, col, 1); seg(W(G.lca_mount[1]), bl, col, 1);
+  seg(W(G.shock[0]), sl, col, 1);
+  seg(bu, bl, col, 1);
+  dot(wc, G.tyre_radius_mm, null, col, 1);
+}
+
+function floor(pose) {
+  var c = place(pose, contact(pose)), z = c[2];
+  var zr = place(REF, contact(REF))[2];
+  for (var x = -900; x <= 750; x += 150) seg([x, -1250, z], [x, 150, z], 'rgba(126,133,149,.09)', 1);
+  for (var y = -1250; y <= 150; y += 150) seg([-900, y, z], [750, y, z], 'rgba(126,133,149,.09)', 1);
+  seg([-1100, 0, z], [950, 0, z], 'rgba(126,133,149,.42)', 1.5);
+  if (Math.abs(zr - z) > 1) {
+    seg([-1100, 0, zr], [950, 0, zr], 'rgba(255,159,10,.26)', 1, [3, 5]);
+    lab('扫描姿态轮毂高', [-1080, 0, zr], 'rgba(255,159,10,.6)', 0, 15);
+    var m = proj([-1100, 0, (z + zr) / 2]);
+    ctx.strokeStyle = 'rgba(48,209,88,.5)'; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(m[0] + 60, proj([-1100, 0, z])[1]); ctx.lineTo(m[0] + 60, proj([-1100, 0, zr])[1]); ctx.stroke();
+    lab('车身 ' + fmt(-pose.travel, 1) + ' mm', [-1100, 0, (z + zr) / 2], 'rgba(48,209,88,.8)', 66, 4);
+  }
+  dot(c, 34, 'rgba(255,255,255,.08)', 'rgba(255,255,255,.32)', 1);
+  lab('接地点', c, 'rgba(216,219,226,.55)', 12, 17);
+}
+
+function chassis(pose) {
+  var W = function (p) { return place(pose, p); };
+  var uf = W(G.uca_mount[0]), ur = W(G.uca_mount[1]);
+  var lf = W(G.lca_mount[0]), lr = W(G.lca_mount[1]), su = W(G.shock[0]);
+  seg(uf, ur, C.frame, 1.2, [6, 4]);
+  seg(lf, lr, C.frame, 1.2, [6, 4]);
+  [uf, ur, lf, lr, su].forEach(function (p) {
+    seg(p, K.add(p, [0, 0, -52]), C.frame, 4);
+    seg(K.add(p, [-16, 0, -52]), K.add(p, [16, 0, -52]), C.frame, 3);
+  });
+}
+
+function arms(pose) {
+  var W = function (p) { return place(pose, p); };
+  poly([W(G.uca_mount[0]), W(G.uca_mount[1]), W(pose.ballUpper)], 'rgba(90,200,250,.11)', C.uca, 2);
+  poly([W(G.lca_mount[0]), W(G.lca_mount[1]), W(pose.ballLower)], 'rgba(48,209,88,.11)', C.lca, 2);
+}
+
+function strut(pose) {
+  var W = function (p) { return place(pose, p); };
+  var a = W(G.shock[0]), b = W(pose.shockLower);
+  var v = K.sub(b, a), L = K.len(v), d = K.mul(v, 1 / L);
+  var s = K.cross(d, [0, 0, 1]);
+  s = K.len(s) < 0.05 ? [1, 0, 0] : K.unit(s);
+  var rod = K.add(a, K.mul(d, L * 0.50));
+  seg(a, rod, C.shock, 3.5);
+  var cap = K.add(a, K.mul(d, L * 0.08));
+  poly([K.add(a, K.mul(s, 15)), K.add(a, K.mul(s, -15)), K.add(cap, K.mul(s, -15)), K.add(cap, K.mul(s, 15))],
+       'rgba(255,107,138,.28)', C.shock, 1.2);
+  var top = K.add(a, K.mul(d, L * 0.30));
+  poly([K.add(top, K.mul(s, 28)), K.add(top, K.mul(s, -28)), K.add(b, K.mul(s, -28)), K.add(b, K.mul(s, 28))],
+       'rgba(255,107,138,.15)', C.shock, 1.7);
+  var coil = [], n = 13;
+  for (var i = 0; i <= n; i++) {
+    var t = i / n;
+    coil.push(K.add(K.add(top, K.mul(K.sub(b, top), t)), K.mul(s, (i % 2 ? 1 : -1) * 40)));
+  }
+  path(coil, 'rgba(255,107,138,.5)', 2.4);
+  lab('减振器 ' + pose.shockLength.toFixed(1) + ' mm', K.add(top, K.mul(K.sub(b, top), 0.55)), C.shock, 46, 0);
+}
+
+function knuckle(pose) {
+  var W = function (p) { return place(pose, p); };
+  var bu = W(pose.ballUpper), bl = W(pose.ballLower), wc = W(pose.wheelCentre);
+  poly([bu, bl, wc], 'rgba(255,159,10,.09)', C.knu, 1.8);
+  seg(bu, bl, C.knu, 3);
+}
+
+function wheel(pose) {
+  var wc = place(pose, pose.wheelCentre), f = wheelFrame(pose);
+  var R = G.tyre_radius_mm, rim = R * 0.70, outer = [], inner = [];
+  for (var i = 0; i < 72; i++) {
+    var a = i / 72 * 6.2832, c = Math.cos(a), s = Math.sin(a);
+    outer.push(K.add(wc, K.add(K.mul(f.u1, R * c), K.mul(f.u2, R * s))));
+    inner.push(K.add(wc, K.add(K.mul(f.u1, rim * c), K.mul(f.u2, rim * s))));
+  }
+  poly(outer, 'rgba(201,206,216,.06)', 'rgba(201,206,216,.5)', 2.4);
+  poly(inner, 'rgba(142,154,173,.09)', C.wheel, 1.6);
+  for (var k = 0; k < 5; k++) {
+    var an = k / 5 * 6.2832;
+    seg(K.add(wc, K.add(K.mul(f.u1, rim * 0.2 * Math.cos(an)), K.mul(f.u2, rim * 0.2 * Math.sin(an)))),
+        K.add(wc, K.add(K.mul(f.u1, rim * 0.88 * Math.cos(an)), K.mul(f.u2, rim * 0.88 * Math.sin(an)))),
+        'rgba(142,154,173,.4)', 5);
+  }
+  dot(wc, 30, 'rgba(255,255,255,.10)', C.wheel, 1.5);
+  var inb = K.add(wc, K.mul(f.h, 105));
+  path(inner.map(function (p) { return K.add(p, K.mul(f.h, 105)); }), 'rgba(142,154,173,.28)', 1.2);
+  seg(wc, inb, 'rgba(142,154,173,.35)', 1.2, [4, 4]);
+}
+
+function axes(pose) {
+  var k = pose.kingpin, h = pose.spinAxis;
+  var a = K.add(pose.ballUpper, K.mul(k, 150)), b = K.sub(pose.ballLower, K.mul(k, 300));
+  seg(place(pose, a), place(pose, b), 'rgba(255,159,10,.7)', 1.2, [8, 4]);
+  var wc = place(pose, pose.wheelCentre);
+  seg(wc, K.add(wc, K.mul(h, -360)), 'rgba(142,154,173,.55)', 1.2, [8, 4]);
+  var bl = place(pose, pose.ballLower);
+  seg(bl, K.add(bl, [0, 0, 660]), C.ref, 1, [2, 6]);
+}
+
+function hardPoints(pose) {
+  var W = function (p) { return place(pose, p); };
+  [[W(G.uca_mount[0]), 'UCA 前'], [W(G.uca_mount[1]), 'UCA 后'],
+   [W(G.lca_mount[0]), 'LCA 前'], [W(G.lca_mount[1]), 'LCA 后'],
+   [W(G.shock[0]), '减振器上'], [W(pose.shockLower), '减振器下'],
+   [W(pose.ballUpper), '上球头'], [W(pose.ballLower), '下球头'],
+   [W(pose.wheelCentre), '轮心']].forEach(function (e) {
+    dot(e[0], 5, null, '#fff', 1.5); dot(e[0], 2.2, '#fff');
+    lab(e[1], e[0]);
+  });
+}
+
+/** Draw the angle between the kingpin and the vertical where the view actually shows it. */
+function protractor(pose) {
+  var alongY = Math.abs(K.dot(cam.fwd, [0, 1, 0]));
+  var sideView = alongY > 0.7, frontView = alongY < 0.35;
+  if (!sideView && !frontView) return;
+  var bl = place(pose, pose.ballLower);
+  var v = K.unit(K.sub(pose.ballUpper, pose.ballLower));
+  var p = proj(bl), r = 235 * px();
+  var a0 = Math.atan2(K.dot([0, 0, 1], cam.up), K.dot([0, 0, 1], cam.right));
+  var a1 = Math.atan2(K.dot(v, cam.up), K.dot(v, cam.right));
+  var lo = Math.min(a0, a1), hi = Math.max(a0, a1);
+  if (hi - lo > Math.PI) { var t = lo; lo = hi; hi = t + 6.2832; }
+  ctx.beginPath(); ctx.arc(p[0], p[1], r, lo, hi);
+  ctx.strokeStyle = sideView ? 'rgba(90,200,250,.85)' : 'rgba(48,209,88,.85)';
+  ctx.lineWidth = 2; ctx.stroke();
+  var mid = (lo + hi) / 2, col = ctx.strokeStyle;
+  ctx.fillStyle = col; ctx.font = '600 13px -apple-system, system-ui, sans-serif'; ctx.textAlign = 'center';
+  ctx.fillText((sideView ? '主销后倾 ' : '主销内倾 ') +
+               Math.abs(sideView ? pose.caster : pose.sai).toFixed(2) + '°',
+               p[0] + Math.cos(mid) * (r + 30), p[1] + Math.sin(mid) * (r + 30));
+}
+
+function hud(pose) {
+  var rows = [['后倾 ' + fmt(pose.caster, 2) + '°', C.knu], ['内倾 ' + pose.sai.toFixed(2) + '°', C.lca],
+              ['外倾 ' + fmt(pose.camber, 2) + '°', C.uca], ['前束 ' + fmt(pose.toe, 2) + '°', C.wheel]];
+  ctx.textAlign = 'left'; ctx.font = '600 13px -apple-system, system-ui, sans-serif';
+  rows.forEach(function (r, i) {
+    ctx.fillStyle = r[1]; ctx.fillText(r[0], 18, 26 + i * 19);
+  });
+}
+
+function traces() {
+  var wc = [], cp = [], n = 100;
+  for (var i = 0; i <= n; i++) {
+    var s = wb.solve(WIN[0] + (WIN[1] - WIN[0]) * i / n); if (!s) continue;
+    wc.push(place(s, s.wheelCentre));
+    cp.push(place(s, contact(s)));
+  }
+  path(wc, 'rgba(90,200,250,.45)', 1.6, [5, 4]);
+  path(cp, 'rgba(255,107,138,.45)', 1.4, [4, 4]);
+  if (cp.length > 1) {
+    var d = cp[cp.length - 1][1] - cp[0][1];
+    if (Math.abs(d) > 0.5) lab('接地点横向漂移 ' + fmt(d, 1) + ' mm', cp[cp.length - 1], 'rgba(255,107,138,.8)', 12, -12);
+  }
+}
+
+/* ---------------------------------------------------------------- readouts */
+
+/** A body lift is a frame-space wheel height, so the inverse is direct. */
+function liftAt(lift) { return wb.solveWheelHeight(REF.wheelCentre[2] - lift); }
+
+function fmt(v, d) { var z = Math.abs(v) < Math.pow(10, -(d || 2)) / 2 ? 0 : v;
+  return (z >= 0 ? '+' : '') + z.toFixed(d === undefined ? 2 : d); }
+function num(v, d) { return (Math.abs(v) < 5e-4 ? 0 : v).toFixed(d); }
+function dlt(v, d) { return '<span class="' + (v > 0.005 ? 'pos' : v < -0.005 ? 'neg' : '') + '">' + fmt(v, d) + '</span>'; }
+
+function readout(pose) {
+  var lift = -pose.travel;
+  var rows = [
+    ['主销内倾角 SAI', pose.sai, pose.sai - REF.sai, '°'],
+    ['主销后倾角 Caster', pose.caster, pose.caster - REF.caster, '°'],
+    ['外倾角 Camber', pose.camber, pose.camber - REF.camber, '°'],
+    ['前束角 Toe', pose.toe, pose.toe - REF.toe, '°'],
+    ['轮距 Track', pose.track, pose.track - REF.track, 'mm'],
+    ['车身升程（相对扫描）', lift, lift, 'mm'],
+    ['轮心对车架行程', pose.travel, pose.travel, 'mm'],
+    ['减振器长度', pose.shockLength, pose.shockLength - R0, 'mm']
+  ];
+  document.getElementById('read').innerHTML = rows.map(function (e) {
+    var dec = e[3] === 'mm' ? 1 : 2, same = Math.abs(e[2]) < 0.005;
+    return '<tr><td>' + e[0] + '</td><td>' + num(e[1], dec) +
+      '<span class="u">' + e[3] + '</span></td><td>' +
+      (same ? '<span style="opacity:.3">—</span>' : dlt(e[2], dec)) + '</td></tr>';
+  }).join('');
+  document.getElementById('liftVal').textContent = pose.shockLength.toFixed(1) + ' mm';
+  document.getElementById('armVal').textContent = fmt(pose.thetaDeg, 2) + '°';
+  var inch = (pose.shockLength - R0) / 25.4, near = Math.round(inch * 4) / 4;
+  document.getElementById('fnote').innerHTML =
+    '减振器加长 ' + fmt(pose.shockLength - R0, 1) + ' mm（' + fmt(inch, 2) + ' 寸' +
+    (Math.abs(inch - near) < 0.02 && near > 0 ? '，即 +' + near.toFixed(1) + ' 寸升高' : '') +
+    '），车身相对地面 ' + fmt(lift, 1) + ' mm。升高越多后倾越小（约 ' +
+    G.caster_gradient_deg_per_25mm.toFixed(2) + '°/25 mm），通常要用偏心摆臂把后倾角调回 ' +
+    G.spec.caster_deg.toFixed(1) + '°。';
+}
+
+/* ------------------------------------------------------------------- chart */
+
+function chart() {
+  var w = cc.clientWidth, h = cc.clientHeight;
+  cc.width = Math.round(w * dpr); cc.height = Math.round(h * dpr);
+  g2.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g2.clearRect(0, 0, w, h);
+  var t = [], ser = { caster: [], camber: [], sai: [] }, n = 140;
+  for (var i = 0; i <= n; i++) {
+    var s = wb.solve(WIN[0] + (WIN[1] - WIN[0]) * i / n); if (!s) continue;
+    t.push(-s.travel); ser.caster.push(s.caster); ser.camber.push(s.camber); ser.sai.push(s.sai);
+  }
+  var all = ser.caster.concat(ser.camber, ser.sai);
+  var lo = Math.min.apply(null, all), hi = Math.max.apply(null, all), pad = (hi - lo) * 0.08;
+  lo -= pad; hi += pad;
+  var tlo = Math.min.apply(null, t), thi = Math.max.apply(null, t);
+  var X = function (v) { return 30 + (v - tlo) / (thi - tlo || 1) * (w - 38); };
+  var Y = function (v) { return h - 16 - (v - lo) / (hi - lo) * (h - 30); };
+  g2.font = '9px system-ui'; g2.textAlign = 'right';
+  [lo, 0, hi].forEach(function (v) {
+    if (v < lo || v > hi) return;
+    g2.strokeStyle = v === 0 ? 'rgba(126,133,149,.35)' : 'rgba(126,133,149,.14)';
+    g2.beginPath(); g2.moveTo(30, Y(v)); g2.lineTo(w - 8, Y(v)); g2.stroke();
+    g2.fillStyle = 'rgba(126,133,149,.65)'; g2.fillText(v.toFixed(0) + '°', 27, Y(v) + 3);
+  });
+  g2.textAlign = 'center';
+  [tlo, (tlo + thi) / 2, thi].forEach(function (v) {
+    g2.fillStyle = 'rgba(126,133,149,.55)'; g2.fillText(v.toFixed(0) + ' mm', X(v), h - 4);
+  });
+  /* the factory alignment spec: where caster and SAI are supposed to land together */
+  var sp = G.spec, spec = liftAt(sp.ride_offset_mm);
+  if (spec) {
+    var sx = X(-spec.travel);
+    g2.setLineDash([3, 3]); g2.strokeStyle = 'rgba(255,255,255,.22)'; g2.lineWidth = 1;
+    g2.beginPath(); g2.moveTo(sx, 8); g2.lineTo(sx, h - 14); g2.stroke(); g2.setLineDash([]);
+    g2.fillStyle = 'rgba(255,255,255,.5)'; g2.fillText('定位基准', sx, 9);
+  }
+  [['caster', 'rgba(90,200,250,.45)', sp.caster_deg], ['sai', 'rgba(48,209,88,.45)', sp.sai_deg]]
+    .forEach(function (e) {
+      if (e[2] < lo || e[2] > hi) return;
+      g2.setLineDash([2, 4]); g2.strokeStyle = e[1]; g2.lineWidth = 1;
+      g2.beginPath(); g2.moveTo(30, Y(e[2])); g2.lineTo(w - 8, Y(e[2])); g2.stroke();
+      g2.setLineDash([]);
+    });
+  [['caster', '#5ac8fa'], ['camber', '#ff9f0a'], ['sai', '#30d158']].forEach(function (e) {
+    g2.beginPath();
+    ser[e[0]].forEach(function (v, i) { i ? g2.lineTo(X(t[i]), Y(v)) : g2.moveTo(X(t[i]), Y(v)); });
+    g2.strokeStyle = e[1]; g2.lineWidth = 1.7; g2.stroke();
+  });
+  var p = wb.solve(st.th);
+  if (p) {
+    var x = X(-p.travel);
+    g2.beginPath(); g2.moveTo(x, 8); g2.lineTo(x, h - 14);
+    g2.strokeStyle = 'rgba(255,255,255,.4)'; g2.lineWidth = 1; g2.stroke();
+    [[p.caster, '#5ac8fa'], [p.camber, '#ff9f0a'], [p.sai, '#30d158']].forEach(function (e) {
+      g2.beginPath(); g2.arc(x, Y(e[0]), 3.2, 0, 6.2832); g2.fillStyle = e[1]; g2.fill();
+    });
+  }
+}
+
+/* ----------------------------------------------------------------- controls */
+
+var sliders = {};
+function sync() {
+  var p = wb.solve(st.th); if (!p) return;
+  sliders.lift.value = p.shockLength;
+  sliders.arm.value = p.thetaDeg;
+  paintLifts();
+}
+function setTheta(t) {
+  st.th = Math.max(WIN[0], Math.min(WIN[1], t));
+  if (!wb.solve(st.th)) return;
+  sync(); render(); chart();
+}
+function setShock(L) {
+  var p = wb.solveShockLength(L);
+  if (!p) return false;
+  setTheta(p.theta);
+  return true;
+}
+
+function paintLifts() {
+  var p = wb.solve(st.th);
+  [].forEach.call(document.getElementById('lifts').children, function (b) {
+    b.classList.toggle('on', Math.abs(p.shockLength - R0 - (+b.dataset.l) * 25.4) < 1.2);
+  });
+}
+
+function wire() {
+  var sl = document.getElementById('lift'), ar = document.getElementById('arm');
+  var ends = [wb.solve(WIN[0]), wb.solve(WIN[1])];
+  sl.min = Math.min(ends[0].shockLength, ends[1].shockLength);
+  sl.max = Math.max(ends[0].shockLength, ends[1].shockLength);
+  ar.min = WIN[0] * K.DEG; ar.max = WIN[1] * K.DEG;
+  sl.value = R0; ar.value = 0;
+  sliders.lift = sl; sliders.arm = ar;
+  document.getElementById('liftLo').textContent = (+sl.min).toFixed(0) + ' mm';
+  document.getElementById('liftHi').textContent = (+sl.max).toFixed(0) + ' mm';
+  document.getElementById('armLo').textContent = (+ar.min).toFixed(1) + '°';
+  document.getElementById('armHi').textContent = (+ar.max).toFixed(1) + '°';
+
+  sl.addEventListener('input', function () { setShock(+sl.value); paintLifts(); });
+  ar.addEventListener('input', function () { setTheta(+ar.value / K.DEG); });
+
+  document.getElementById('lifts').addEventListener('click', function (e) {
+    var b = e.target.closest('button'); if (!b) return;
+    st.anchor = 'ground'; document.getElementById('cGround').checked = true;
+    if (!setShock(R0 + (+b.dataset.l) * 25.4)) { flash(b); return; }
+    paintLifts();
+  });
+
+  document.getElementById('views').addEventListener('click', function (e) {
+    var b = e.target.closest('button'); if (!b) return;
+    [].forEach.call(this.children, function (c) { c.classList.toggle('on', c === b); });
+    if (b.dataset.v !== 'fit') { st.az = VIEWS[b.dataset.v][0]; st.el = VIEWS[b.dataset.v][1]; }
+    fit(); render();
+  });
+
+  document.querySelectorAll('[data-a]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var a = b.dataset.a;
+      if (a === 'rec') { st.anchor = 'frame'; document.getElementById('cGround').checked = false; setTheta(0); }
+      if (a === 'bump') { st.anchor = 'frame'; document.getElementById('cGround').checked = false; setTheta(WIN[0]); }
+      if (a === 'droop') { st.anchor = 'frame'; document.getElementById('cGround').checked = false; setTheta(WIN[1]); }
+      if (a === 'spec') {
+        st.anchor = 'ground'; document.getElementById('cGround').checked = true;
+        var p = wb.solveWheelHeight(REF.wheelCentre[2] - G.spec.ride_offset_mm);
+        if (p) setTheta(p.theta);
+        paintLifts();
+      }
+    });
+  });
+
+  document.getElementById('cGround').addEventListener('change', function () {
+    st.anchor = this.checked ? 'ground' : 'frame'; fit(); render();
+  });
+  [['cTrace', 'trace'], ['cGhosts', 'ghosts'], ['cAxis', 'axis'], ['cLabel', 'label']].forEach(function (e) {
+    document.getElementById(e[0]).addEventListener('change', function () { st[e[1]] = this.checked; render(); });
+  });
+
+  var down = null;
+  function at(e) { var b = cv.getBoundingClientRect(); return [e.clientX - b.left, e.clientY - b.top]; }
+
+  /** (right, up) coordinates in millimetres of a screen pixel, relative to st.target. */
+  function plane(m) { var k = px(); return [(m[0] - st.cx) / k, -(m[1] - st.cy) / k]; }
+
+  cv.addEventListener('pointerdown', function (e) {
+    try { cv.setPointerCapture(e.pointerId); } catch (err) { /* no live pointer to capture */ }
+    var m = at(e), p = wb.solve(st.th), wc = proj(place(p, p.wheelCentre));
+    var on = Math.hypot(m[0] - wc[0], m[1] - wc[1]) < G.tyre_radius_mm * px();
+    if (on && st.anchor === 'ground') {   // grabbing the wheel means the body is what moves
+      st.anchor = 'frame'; document.getElementById('cGround').checked = false; fit();
+    }
+    down = on ? { a: plane(m), w0: p.wheelCentre.slice() }
+              : { orbit: true, x: m[0], y: m[1], az: st.az, el: st.el };
+    cv.classList.add(on ? 'onwheel' : 'grabbing');
+  });
+  cv.addEventListener('pointermove', function (e) {
+    if (!down) return;
+    var m = at(e);
+    if (down.orbit) {
+      st.az = down.az + (m[0] - down.x) * 0.4;
+      st.el = Math.max(-82, Math.min(82, down.el + (down.y - m[1]) * 0.3));
+      render();
+      return;
+    }
+    cam = basis();
+    var b = plane(m);
+    var tgt = K.add(down.w0, K.add(K.mul(cam.right, b[0] - down.a[0]), K.mul(cam.up, b[1] - down.a[1])));
+    var hit = wb.solveWheelPoint(tgt);
+    if (hit) { st.th = hit.theta; sync(); render(); chart(); }
+  });
+  ['pointerup', 'pointercancel', 'pointerleave'].forEach(function (t) {
+    cv.addEventListener(t, function () { down = null; cv.classList.remove('grabbing', 'onwheel'); });
+  });
+  cv.addEventListener('wheel', function (e) {
+    e.preventDefault();
+    st.zoom = Math.max(0.3, Math.min(5, st.zoom * (e.deltaY > 0 ? 0.9 : 1.11)));
+    render();
+  }, { passive: false });
+  window.addEventListener('keydown', function (e) {
+    var s = (WIN[1] - WIN[0]) / 150;
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') setTheta(st.th - s);
+    if (e.key === 'ArrowRight' || e.key === 'ArrowUp') setTheta(st.th + s);
+  });
+}
+
+/** Mark a preset that the mechanism cannot actually reach. */
+function flash(b) {
+  b.style.borderColor = 'var(--bad)';
+  setTimeout(function () { b.style.borderColor = ''; }, 900);
+}
+
+function fail(m) {
+  document.getElementById('app').innerHTML =
+    '<p style="padding:24px;color:#ff453a">' + m + '</p>';
+}
+
+window.addEventListener('resize', resize);
+wire();
+resize();
+})();
+</script>
+</body>
+</html>

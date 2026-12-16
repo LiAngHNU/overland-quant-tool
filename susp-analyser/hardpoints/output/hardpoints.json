@@ -1,0 +1,203 @@
+{
+  "datum": "悬架_底盘_安装基准.stl scan frame",
+  "units": "mm",
+  "handedness": "left side (-Y); strut and wheel mirrored about Y=0",
+  "axes": {
+    "X": "+rearward, X=0 at front steering axle centreline",
+    "Y": "+right, Y=0 vehicle centreline",
+    "Z": "+up, Z=0 at hub height"
+  },
+  "side": "left",
+  "points": [
+    {
+      "id": "uca_front_chassis",
+      "name_cn": "上控制臂-车架 前安装点",
+      "part": "uca",
+      "xyz": [
+        -154.9,
+        -426.0,
+        448.1
+      ],
+      "axis": [
+        -0.997,
+        0.009,
+        0.078
+      ],
+      "note": "bushing bore r=27.7, rms 0.57, 7227 faces"
+    },
+    {
+      "id": "uca_rear_chassis",
+      "name_cn": "上控制臂-车架 后安装点",
+      "part": "uca",
+      "xyz": [
+        86.0,
+        -410.5,
+        380.3
+      ],
+      "axis": [
+        -0.996,
+        -0.069,
+        0.06
+      ],
+      "note": "bushing bore r=28.8, rms 0.52, 6720 faces"
+    },
+    {
+      "id": "lca_front_chassis",
+      "name_cn": "下控制臂-车架 前安装点",
+      "part": "lca",
+      "xyz": [
+        -237.4,
+        -350.7,
+        -52.7
+      ],
+      "axis": [
+        -1.0,
+        0.007,
+        0.008
+      ],
+      "note": "bushing bore r=29.9, rms 0.48, 17213 faces"
+    },
+    {
+      "id": "lca_rear_chassis",
+      "name_cn": "下控制臂-车架 后安装点",
+      "part": "lca",
+      "xyz": [
+        196.3,
+        -356.0,
+        -49.6
+      ],
+      "axis": [
+        1.0,
+        -0.004,
+        -0.01
+      ],
+      "note": "bushing bore r=30.2, rms 0.36, 12582 faces"
+    },
+    {
+      "id": "shock_upper_chassis",
+      "name_cn": "减振器-车架 上安装点",
+      "part": "shockbrk",
+      "xyz": [
+        -35.8,
+        -493.8,
+        473.8
+      ],
+      "axis": [
+        -0.008,
+        -0.126,
+        -0.992
+      ],
+      "note": "mount bushing axis, r=21.8, rms 0.43, 8570 faces"
+    },
+    {
+      "id": "shock_lower_lca",
+      "name_cn": "减振器-下控制臂 下安装点",
+      "part": "shock",
+      "xyz": [
+        -44.0,
+        -549.0,
+        -36.5
+      ],
+      "axis": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "note": "eye bushing: 4 concentric circles r=7.2/13.1/18.0/26.4, rms<=0.45"
+    },
+    {
+      "id": "trod_outer_knuckle",
+      "name_cn": "转向拉杆外安装点(球头)",
+      "part": "trod_end",
+      "xyz": [
+        -144.2,
+        -740.8,
+        43.6
+      ],
+      "axis": null,
+      "note": "rod-end stud axis x housing axis, gap 1.7 mm"
+    },
+    {
+      "id": "trod_inner_rack",
+      "name_cn": "转向拉杆内安装点(内拉杆球头)",
+      "part": "gearbox",
+      "xyz": [
+        -143.0,
+        -394.0,
+        45.0
+      ],
+      "axis": null,
+      "note": "inside the bellows; Y is +/-25 mm, X/Z on the inner-rod axis"
+    },
+    {
+      "id": "wheel_centre",
+      "name_cn": "车轮中心(轮毂轴线)",
+      "part": "wheel",
+      "xyz": [
+        1.2,
+        -805.0,
+        28.6
+      ],
+      "axis": [
+        0.0074,
+        1.0,
+        -0.0047
+      ],
+      "note": "fitted from the tyre band, see spin_axis"
+    },
+    {
+      "id": "bj_upper",
+      "name_cn": "上球头中心(主销上端)",
+      "part": "uca",
+      "xyz": [
+        35.2,
+        -616.5,
+        400.1
+      ],
+      "axis": null,
+      "note": "UCA ball joint: housing axis x stud axis, gap 0.2 mm"
+    },
+    {
+      "id": "bj_lower",
+      "name_cn": "下球头中心(主销下端)",
+      "part": "lca",
+      "xyz": [
+        -11.9,
+        -724.5,
+        -82.8
+      ],
+      "axis": null,
+      "note": "LCA ball joint housing axis, SAI 12.7 / caster 5.2"
+    }
+  ],
+  "derived": {
+    "kingpin": {
+      "point": [
+        -11.9,
+        -724.5,
+        -82.8
+      ],
+      "dir": [
+        0.0948,
+        0.2173,
+        0.9715
+      ],
+      "length_mm": 497.1
+    },
+    "sai_deg": 12.61,
+    "caster_deg": 5.57,
+    "camber_deg": -0.27,
+    "toe_deg": 0.43,
+    "track_mm": 1610.0,
+    "tyre_radius_mm": 384.4,
+    "shock_length_mm": 513.3,
+    "tie_rod_length_mm": 346.8,
+    "tie_rod_angle_from_lateral_deg": 0.23,
+    "uca_axis_tilt_deg": 15.72,
+    "lca_axis_tilt_deg": 0.41,
+    "reference_spec": {
+      "sai_deg": 12.3,
+      "caster_deg": 4.0
+    }
+  }
+}
