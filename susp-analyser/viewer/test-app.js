@@ -12,7 +12,7 @@ const html = fs.readFileSync(p.join(dir, 'app.html'), 'utf8');
 const cssText = (html.match(/<style>([\s\S]*?)<\/style>/) || [, ''])[1];
 const bodyHTML = html.replace(/<script[\s\S]*?<\/script>/g, '')
   .match(/<body[^>]*>([\s\S]*)<\/body>/)[1];
-const appScript = (html.match(/<script(?![^>]*src)[^>]*>([\s\S]*?)<\/script>/) || [, ''])[1];
+const appScript = fs.readFileSync(p.join(dir, 'app.js'), 'utf8');
 
 let fails = 0;
 const ok = (c, m) => { if (!c) { fails++; console.log('FAIL  ' + m); } else console.log('PASS  ' + m); };
@@ -245,7 +245,7 @@ function boot(query) {
   ['kinematics.js', 'geometry.js', 'meshes.js', 'mesh3d.js'].forEach((f) =>
     vm.runInContext(fs.readFileSync(p.join(dir, f), 'utf8'), sandbox, { filename: f }));
   const t0 = Date.now();
-  vm.runInContext(appScript, sandbox, { filename: 'app.html:script' });
+  vm.runInContext(appScript, sandbox, { filename: 'app.js' });
   const out = { sb: sandbox, byId: byId, stage: byId('stage'),
     soft: made.filter((e) => e.tagName === 'canvas')[0], ms: Date.now() - t0 };
   /* the chart row is rebuilt whenever the view changes, so read it live off the DOM */
@@ -622,6 +622,58 @@ ok(stray.length === 0, 'no canvas label falls outside the stage' +
   });
   ok(T.stage.rec.ops.some((o) => o.type === 'text' && /主销内倾/.test(o.text)),
     'back in 前视 the protractor measures the kingpin again, not the toe wedge');
+}
+
+/* ---- 13. the package stays legal for the 小红书 小工具 container ---- */
+{
+  /* Comments talk about the capabilities the code must not call, so scan the code without them. */
+  const code = (s) => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+  const libs = ['geometry.js', 'kinematics.js', 'meshes.js', 'mesh3d.js', 'app.js']
+    .map((f) => code(fs.readFileSync(p.join(dir, f), 'utf8'))).join('\n');
+  const all = code(html) + '\n' + libs;
+
+  const inline = html.match(/<script(?![^>]*\ssrc=)[^>]*>/g) || [];
+  ok(inline.length === 0, 'no inline <script>: the container CSP has no unsafe-inline' +
+    (inline.length ? ' -> ' + inline.join(' ') : ''));
+  const tags = html.match(/<script[^>]*>/g) || [];
+  ok(tags.length === 5 && tags.every((t) => /src="\.\/[\w.]+\.js"/.test(t)),
+    'all five scripts are same-origin relative files: ' + tags.length);
+  ok(!/type="module"|<base\s|<iframe|<object|https?:\/\/[^"'\s]*\.(com|cn|net|org|io)\b/.test(html),
+    'no module scripts, no <base>, no frame, no external host in the entry');
+  ok(!/^\s*(import|export)\s/m.test(libs), 'no import / export in the delivered scripts');
+
+  const banned = ['fetch(', 'XMLHttpRequest', 'new WebSocket(', 'new EventSource(',
+    'navigator.geolocation', 'navigator.clipboard', 'document.execCommand', 'new Worker(',
+    'navigator.serviceWorker', 'requestFullscreen', 'eval(', 'new Function(', 'WebAssembly',
+    'window.open(', 'window.prompt(', 'localStorage', 'sessionStorage', 'indexedDB',
+    'document.cookie', 'location.href =', 'target="_blank"'];
+  const hits = banned.filter((b) => all.indexOf(b) >= 0);
+  ok(hits.length === 0, 'no disabled capability is referenced' + (hits.length ? ' -> ' + hits.join(', ') : ''));
+
+  /* Chrome 61 is the floor: no flex gap, no bare clamp()/env(), no logical inset. */
+  const gaps = cssText.match(/(^|[^-])\bgap\s*:/g) || [];
+  ok(gaps.length === 0, 'the stylesheet spaces flex children with margins, not gap' +
+    (gaps.length ? ' -> ' + gaps.length + ' gap declaration(s)' : ''));
+  ok(/grid-gap:\s*3px 9px/.test(cssText), 'the one grid uses the Chrome 57 grid-gap spelling');
+  ok(/height:\s*44vh;\s*height:\s*clamp\(/.test(cssText),
+    'clamp() only layers on top of a plain vh height');
+  ok(/padding:\s*10px 12px 22px[\s\S]{0,200}padding-bottom:\s*calc\(22px \+ var\(--safe-area-inset-bottom, env\(/
+    .test(cssText), 'the safe-area inset keeps a static 22px first and reads the container variable');
+  ok(/-webkit-appearance:\s*none;\s*appearance:\s*none/.test(cssText),
+    'the select arrow needs the prefixed appearance');
+  ok(!/(^|[^-\w])inset:\s|:has\(|aspect-ratio|backdrop-filter|:focus-visible|@container|@layer/.test(cssText),
+    'no post-61 shorthand, pseudo-class or at-rule in the CSS');
+
+  /* ES2017 ceiling: the WebView parses the file or nothing runs, so check the syntax itself. */
+  ok(!/\?\?|\?\.[a-zA-Z_[(]|=>|`|\bclass\s+[A-Z]|\basync\b|\bawait\b/.test(libs),
+    'the delivered JS stays ES5 - no arrow, template, class, optional chain or async syntax');
+
+  /* 首屏: with app.js held back the entry still shows the real card shapes. */
+  const liveRows = (bodyHTML.match(/class="r"/g) || []).length;
+  const cells = (bodyHTML.match(/class="cell"/g) || []).length;
+  ok(liveRows === 4, 'the angle chip is written out statically, not left to JS: ' + liveRows + ' rows');
+  ok(cells === 2, 'the 前视 chart pair is pre-rendered: ' + cells + ' cells');
+  ok(/<h1>悬架升高改装计算器<\/h1>/.test(bodyHTML), 'the title is in the HTML before any script runs');
 }
 
 console.log(fails ? '\n' + fails + ' FAILED' : '\nall app checks passed');
