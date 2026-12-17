@@ -1,0 +1,341 @@
+/* The only file in the mini program that knows about wx.*.
+ *
+ * Everything that was DOM in viewer/app.js has a counterpart here: the two selects become a picker,
+ * the night switch becomes a tap on a view, pointer events become touch events, and getComputedStyle
+ * becomes engine/theme.js. The drawing never leaves the canvas, so nothing here calls setData while a
+ * finger is down.
+ */
+var GEO = require('../../engine/geometry');
+var KIN = require('../../engine/kinematics');
+var MESH = require('../../engine/meshes');
+var M3D = require('../../engine/mesh3d');
+var Stage = require('../../engine/stage');
+var CH = require('../../engine/charts');
+var TH = require('../../engine/theme');
+
+var THEME_KEY = 'susp-theme';
+var CANVASES = ['#stage', '#plot'];
+var CHART_H = 206;          /* the web page's 158 px plot, plus the 32 px caption row drawn below
+                               it and the 16 px curve name drawn above it */
+var STAGE_MIN = 330, STAGE_MAX = 480, STAGE_FRAC = .54;
+
+/* 首帧数据就是终态数据：模拟器里 <canvas type="2d"> 的原生层按首帧布局落位，onLoad 里再 setData
+   改高度/车型会让 DOM 挪走而画布留在原地（标题被盖、按钮错位）。车型与画布高度都是启动时已知的，
+   所以直接写进 data 初值，onLoad 不再动版式。 */
+var VEH = (GEO && GEO.vehicle) || { model: '', years: [] };
+var YEAR_NAMES = (VEH.years || []).map(function (y) { return y.name; });
+var STAGE_H = stageHeight();
+
+function now() {
+  return (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+}
+
+Page({
+  data: {
+    theme: 'gold',
+    night: true,
+    view: 'front',
+    stageH: STAGE_H,
+    chartH: CHART_H,
+    carName: VEH.model || '',
+    yearNames: YEAR_NAMES,
+    yearIdx: 0,
+    ready: false,
+    err: ''
+  },
+
+  onLoad: function (options) {
+    var self = this;
+    options = options || {};
+    this._cell = null;
+
+    if (!GEO || !KIN.Wishbone || !MESH || !M3D) {
+      this.setData({ err: '缺少几何数据，请先运行 miniprogram/build.py。' });
+      return;
+    }
+    /* 深链接优先于缓存：?v=side&theme=green&lift=2.5 与网页版同一套参数。 */
+    var linked = (options.theme === 'green' || options.theme === 'gold') ? options.theme : null;
+    var saved = null;
+    try { saved = wx.getStorageSync(THEME_KEY); } catch (e) {}
+    this._theme = linked || (saved === 'green' || saved === 'gold' ? saved : 'gold');
+    this._lift = isFinite(parseFloat(options.lift)) ? parseFloat(options.lift) : null;
+
+    var view = (options.v && { front: 1, side: 1, top: 1 }[options.v]) ? options.v : 'front';
+    this.setData({
+      theme: this._theme,
+      night: this._theme === 'gold',
+      view: view
+    });
+    this.applyNav(this._theme);
+    this._onResize = function () { self.remeasure(); };
+    wx.onWindowResize && wx.onWindowResize(this._onResize);
+  },
+
+  onReady: function () {
+    if (this.data.err) return;
+    var self = this;
+    /* node + rect in one bridge call: the canvas backing store has to be sized from the real box. */
+    var q = wx.createSelectorQuery().in(this);
+    CANVASES.forEach(function (s) { q.select(s).fields({ node: true, size: true, rect: true }); });
+    q.exec(function (res) {
+      res = res || [];
+      var n = res[0];
+      if (!n || !n.node || !n.node.getContext) {
+        self.setData({ err: '当前微信版本不支持 canvas type="2d"，请升级微信后重试。' });
+        return;
+      }
+      self.boot(n.node, n);
+      self._cell = cell(res[1]);
+      if (self.data.view !== self.stage.view) self.stage.setView(self.data.view);
+      if (self._lift !== null) self.stage.setRel(-self._lift * 25.4);
+      self.setData({ ready: true }, function () {
+        self.paintCharts(true);
+      });
+    });
+  },
+
+  onUnload: function () {
+    if (this.stage) this.stage.dispose();
+    this._charts = null;
+    this._cell = null;
+    wx.offWindowResize && this._onResize && wx.offWindowResize(this._onResize);
+  },
+
+  onHide: function () { if (this.stage) this.stage.cancelGlide(); },
+
+  /** 只是记账，不 setData：滚动时画布的视口位置一直在变，见 local()。 */
+  onPageScroll: function (e) { this._scroll = e.scrollTop; },
+
+  /* ------------------------------------------------------------- bootstrap */
+
+  boot: function (node, rect) {
+    var self = this;
+    this.rect = rect;
+    this._scrollAt = this._scroll || 0;
+    this.node = node;
+    this.stage = new Stage({
+      GEO: GEO, MESH: MESH, M3D: M3D, kin: KIN.kin, Wishbone: KIN.Wishbone,
+      theme: this._theme, canvas: node, ctx: node.getContext('2d'), now: now,
+      raf: function (fn) { return raf(node, fn); },
+      caf: function (id) { caf(node, id); },
+      makeSoft: makeSoft,
+      blit: blit
+    });
+    this._charts = new CH.Charts(this.stage);
+    this.stage.resize(rect.width, rect.height, dpr());
+  },
+
+  /* ------------------------------------------------------------------ view */
+
+  /** 视角切换。按钮画在画布里（engine/stage.js 的 views()），所以入口只有命中测试这一个。 */
+  pickView: function (v) {
+    var self = this;
+    if (!this.stage || !this.stage.setView(v)) return;
+    /* 单图 / 双图的排布由 charts.js 在同一块整宽画布里完成，这里只需把曲线重画一遍。 */
+    this.setData({ view: v }, function () {
+      self.paintCharts(true);
+    });
+  },
+
+  /* ----------------------------------------------------------------- touch */
+
+  onTouch: function (e) {
+    if (!this.stage || !this.rect) return;
+    var t = (e.touches && e.touches.length) ? e.touches : e.changedTouches;
+    if (!t || !t.length) return this.stage.endDrag();
+
+    /* Two fingers zoom - there is no shift+wheel on a phone. */
+    if (t.length >= 2) {
+      var d = dist(t[0], t[1]);
+      if (this._pinch) this.stage.zoomBy(d / this._pinch);
+      this._pinch = d;
+      return;
+    }
+    this._pinch = 0;
+
+    if (e.type === 'touchstart') {
+      var s0 = this.local(t[0]);
+      var v = this.stage.viewAt(s0.x, s0.y);
+      if (v) { this.pickView(v); return; }
+      var k = this.stage.presetAt(s0.x, s0.y);
+      if (k >= 0) {
+        this._pill = true;
+        this.stage.glideTo(this.stage.PRESETS[k].rel);
+        this.paintCharts(true);
+        return;
+      }
+      this._pill = false;
+      this.stage.beginDrag(s0.x, s0.y);
+      this.paintCharts();
+      return;
+    }
+    if (this._pill) return;
+    var s1 = this.local(t[0]);
+    if (e.type === 'touchmove') { this.stage.moveDrag(s1.x, s1.y); this.paintCharts(); }
+    else { this._pill = false; this.stage.endDrag(s1.x, s1.y); this.paintCharts(true); }
+  },
+
+  /* ----------------------------------------------------------------- theme */
+
+  onNight: function () { this.setTheme(this.data.theme === 'gold' ? 'green' : 'gold'); },
+
+  setTheme: function (name) {
+    if (name !== 'green' && name !== 'gold') return;
+    this._theme = name;
+    if (this.stage) this.stage.setTheme(name);
+    this.setData({ theme: name, night: name === 'gold' });
+    this.applyNav(name);
+    try { wx.setStorageSync(THEME_KEY, name); } catch (e) {}
+    this.paintCharts(true);
+  },
+
+  applyNav: function (name) {
+    var nav = TH.palette(name).nav;
+    wx.setNavigationBarColor && wx.setNavigationBarColor({
+      backgroundColor: nav.backgroundColor, frontColor: nav.frontColor,
+      animation: { duration: 0, timingFunc: 'linear' }
+    });
+  },
+
+  onYear: function (e) {
+    if (Number(e.detail.value) === this.data.yearIdx) return;
+    /* Only one scanned year so far: the choice is remembered, the geometry is not swapped. */
+    this.setData({ yearIdx: Number(e.detail.value) || 0 });
+    wx.showToast({ title: '该年款几何数据同 2021 款', icon: 'none', duration: 1400 });
+  },
+
+  /* ---------------------------------------------------------------- charts */
+
+  /**
+   * The curves only need repainting when the marker actually moves on screen, so a drag that stays
+   * inside a third of a millimetre costs nothing. force skips the check (view and theme change).
+   */
+  paintCharts: function (force) {
+    if (!this._charts || !this.stage) return;
+    var c = this._cell;
+    if (!c || !c.ctx || !c.w) return;
+    var rel = this.stage.rel();
+    if (!force && this._chartRel !== undefined && Math.abs(rel - this._chartRel) < .35) return;
+    this._chartRel = rel;
+    this._charts.draw(c, this.stage.pose());
+  },
+
+  /* ------------------------------------------------------------- measuring */
+
+  /**
+   * 触点 → 画布内坐标。
+   *
+   * rect 是测量那一刻的视口位置，触点坐标却随手指来，中间页面可能已经滚走了：把滚过的量补回去，
+   * 否则滚到曲线卡再回来看，滑轨和预设按钮就全点不着。
+   */
+  local: function (t) { return at(t, this.rect, (this._scroll || 0) - (this._scrollAt || 0)); },
+
+  remeasure: function () {
+    if (!this.stage) return;
+    var self = this;
+    this.setData({ stageH: stageHeight() });
+    setTimeout(function () {
+      var q = wx.createSelectorQuery().in(self);
+      CANVASES.forEach(function (s) { q.select(s).fields({ size: true, rect: true }); });
+      q.exec(function (res) {
+        res = res || [];
+        if (!res[0] || !res[0].width) return;
+        self.rect = res[0];
+        self._scrollAt = self._scroll || 0;
+        size(self._cell, res[1]);
+        self.stage.resize(res[0].width, res[0].height, dpr());
+        self.paintCharts(true);
+      });
+    }, 80);
+  },
+
+  /* ----------------------------------------------------------------- share */
+
+  onShareAppMessage: function () {
+    return {
+      title: '悬架升高改装计算器 · ' + GEO.vehicle.model + ' 升高后四轮定位怎么变',
+      path: '/pages/index/index?v=' + this.data.view + '&theme=' + this._theme
+    };
+  },
+
+  onShareTimeline: function () {
+    return { title: '悬架升高改装计算器', query: 'v=' + this.data.view + '&theme=' + this._theme };
+  }
+});
+
+/* ------------------------------------------------------------------ host bits */
+
+function cell(res) {
+  var out = { key: '', slot: null, visible: false, ctx: null, node: null, w: 0, h: 0 };
+  if (!res || !res.node || !res.node.getContext || !res.width) return out;
+  out.node = res.node;
+  out.ctx = res.node.getContext('2d');
+  size(out, res);
+  return out;
+}
+
+/** A canvas node's width/height are its backing store in device px and only ever set from JS. */
+function size(c, rect) {
+  if (!c || !c.node || !rect || !rect.width) return;
+  var d = dpr();
+  c.node.width = Math.round(rect.width * d);
+  c.node.height = Math.round(rect.height * d);
+  c.w = rect.width; c.h = rect.height;
+  c.ctx.setTransform(d, 0, 0, d, 0, 0);
+}
+
+function dpr() {
+  var i = (wx.getWindowInfo ? wx.getWindowInfo() : wx.getSystemInfoSync()) || {};
+  return Math.max(1, Math.min(i.pixelRatio || 2, 2.5));
+}
+
+function stageHeight() {
+  var i = {};
+  try { i = (wx.getWindowInfo ? wx.getWindowInfo() : wx.getSystemInfoSync()) || {}; } catch (e) {}
+  var h = (i.windowHeight || 667) * STAGE_FRAC;
+  return Math.round(Math.max(STAGE_MIN, Math.min(STAGE_MAX, h)));
+}
+
+function raf(node, fn) {
+  if (node.requestAnimationFrame) return node.requestAnimationFrame(fn);
+  return setTimeout(fn, 16);
+}
+function caf(node, id) {
+  if (node.cancelAnimationFrame) node.cancelAnimationFrame(id);
+  else clearTimeout(id);
+}
+
+/** Touch points are viewport-relative; the canvas geometry is element-relative (dy: see local()). */
+function at(t, rect, dy) { return { x: tx(t) - rect.left, y: ty(t) - rect.top + (dy || 0) }; }
+function tx(t) { return t.clientX === undefined ? t.pageX : t.clientX; }
+function ty(t) { return t.clientY === undefined ? t.pageY : t.clientY; }
+function dist(a, b) { return Math.sqrt(Math.pow(tx(a) - tx(b), 2) + Math.pow(ty(a) - ty(b), 2)) || 1; }
+
+/** wx.createOffscreenCanvas({type:'2d'}) needs 基础库 2.16.1+; older hosts get the direct path. */
+function makeSoft(w, h) {
+  if (!wx.createOffscreenCanvas || w < 2 || h < 2) return null;
+  var c = null;
+  try { c = wx.createOffscreenCanvas({ type: '2d', width: w, height: h }); }
+  catch (e) {
+    try { c = wx.createOffscreenCanvas(true, '2d'); } catch (e2) { c = null; }
+  }
+  if (!c || !c.getContext) return null;
+  try {
+    c.width = w; c.height = h;
+    var ctx = c.getContext('2d');
+    if (!ctx || !ctx.fillRect) return null;
+    return { canvas: c, ctx: ctx };
+  } catch (e3) { return null; }
+}
+
+/** Upscale the low-resolution shells to the full backing store. */
+function blit(ctx, canvas, dw, dh) {
+  try {
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.imageSmoothingEnabled = true;
+    ctx.drawImage(canvas, 0, 0, dw, dh);
+    ctx.restore();
+    return true;
+  } catch (e) { return false; }
+}

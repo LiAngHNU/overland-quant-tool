@@ -1,0 +1,131 @@
+/* 版式照搬 viewer/app.html 的卡片列。
+ *
+ * 小程序的 WebView 内核在各版本微信上参差不齐，所以沿用网页版的写法：flex 里不用 gap，
+ * 一律用相邻兄弟的外边距；安全区先把普通值写前面。
+ * 但 WXSS 的选择器解析器不认通配符 * （连同 > 与 + 一起避开），所以这里把「相邻兄弟」
+ * 摊平到每个元素自己的外边距上 —— 每条规则都写清了它顶替的是网页版哪一行。
+ */
+.app {
+  max-width: 460px;
+  margin: 0 auto;
+  padding: 10px 12px 22px;
+  padding-bottom: calc(22px + constant(safe-area-inset-bottom));
+  padding-bottom: calc(22px + env(safe-area-inset-bottom));
+  min-height: 100vh;
+  box-sizing: border-box;
+  background: linear-gradient(178deg, var(--bg2), var(--bg) 52%);
+  color: var(--txt);
+  font-size: 26rpx;
+  line-height: 1.5;
+}
+
+.hd { display: flex; align-items: baseline; justify-content: space-between; padding: 2px 4px 0; }
+.h1 { font-size: 30rpx; font-weight: 650; letter-spacing: .01em; }
+
+.card {
+  position: relative;
+  margin-top: 20rpx;                 /* 网页版 .app > * + * { margin-top: 10px } */
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 32rpx;
+  box-shadow: 0 20rpx 56rpx rgba(0, 0, 0, .18);
+  overflow: hidden;
+}
+.t-green .card { box-shadow: 0 12rpx 36rpx rgba(24, 54, 40, .10); }
+.card.err { padding: 24px 16px; color: var(--dim); font-size: 26rpx; }
+
+/* --------------------------------------------------------------- 车型卡片 */
+.model { display: flex; align-items: flex-end; padding: 20rpx 24rpx; }
+/* 网页版 .model > * + * { margin-left: 8px }：两个字段各带 16rpx 右距，
+   于是 字段|字段|开关 之间正好两段，开关仍然贴着卡片右缘。 */
+.fld { display: flex; flex-direction: column; flex: 1 1 0; min-width: 0; margin-right: 16rpx; }
+.cap { font-size: 21rpx; letter-spacing: .1em; color: var(--dim); margin-bottom: 6rpx; }
+.pk { width: 100%; }
+.sel {
+  position: relative;
+  color: var(--txt);
+  background: var(--card2);
+  border: 1px solid var(--line);
+  border-radius: 18rpx;
+  padding: 14rpx 52rpx 14rpx 18rpx;
+  width: 100%;
+  box-sizing: border-box;
+  font-size: 26rpx;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sel.dis { color: var(--dim); }
+/* 下拉的三角用两条边画，不依赖字体里的箭头字形 */
+.ar {
+  position: absolute;
+  right: 26rpx;
+  top: 50%;
+  width: 0; height: 0;
+  margin-top: -4rpx;
+  border-left: 10rpx solid transparent;
+  border-right: 10rpx solid transparent;
+  border-top: 12rpx solid var(--dim);
+}
+
+.sw {
+  flex: none;
+  display: flex;
+  align-items: center;
+  border: 1px solid var(--line);
+  border-radius: 18rpx;
+  background: var(--card2);
+  color: var(--dim);
+  padding: 14rpx 18rpx;
+  font-size: 23rpx;
+  font-weight: 600;
+}
+.tr {
+  margin-left: 14rpx;                 /* 网页版 .sw > * + * { margin-left: 7px } */
+  width: 60rpx; height: 34rpx;
+  border-radius: 17rpx;
+  background: var(--line);
+  position: relative;
+  transition: background .16s;
+}
+.kn {
+  position: absolute;
+  top: 4rpx; left: 4rpx;
+  width: 26rpx; height: 26rpx;
+  border-radius: 50%;
+  background: var(--dim);
+  transition: transform .16s, background .16s;
+}
+.sw.on { color: var(--txt); }
+.sw.on .tr { background: var(--accent); }
+.sw.on .kn { transform: translateX(26rpx); background: var(--card); }
+
+/* --------------------------------------------------------------- 动态卡片 */
+/* 两张画布卡片的内边距只留左右和下：顶部一旦有内边距以外的 DOM，模拟器上画布那块原生层就会
+   往上顶到卡片内边距，把节点盖掉、把点击坐标错开。标题因此搬到卡片外面（.sec），
+   曲线名画进画布（engine/charts.js），build.py 的 layering 审计把这条钉死。 */
+.sec {
+  margin: 14rpx 4rpx 0;
+  font-size: 22rpx;
+  font-weight: 650;
+  letter-spacing: .12em;
+  color: var(--dim);
+}
+.motion { padding: 0 24rpx 24rpx; margin-top: 10rpx; }
+.board { position: relative; }
+.stage { display: block; width: 100%; }
+
+/* 视角开关与行程药丸同样画在画布里（engine/stage.js），这里没有对应样式。 */
+.load {
+  position: absolute;
+  left: 0; right: 0; top: 46%;
+  text-align: center;
+  color: var(--dim);
+  font-size: 24rpx;
+}
+.tip { margin-top: 12rpx; font-size: 21rpx; color: var(--dim); line-height: 1.5; }
+
+/* --------------------------------------------------------------- 曲线卡片 */
+.curve { padding: 0 24rpx 24rpx; margin-top: 10rpx; }
+.plot { display: block; width: 100%; }
+.soon { margin-top: 14rpx; font-size: 21rpx; color: var(--dim); text-align: right; }

@@ -1,0 +1,29 @@
+{
+  "description": "悬架升高改装计算器 - 微信小程序（由 miniprogram/build.py 从 ../viewer 生成）",
+  "projectname": "susp-lift-calculator",
+  "appid": "touristappid",
+  "compileType": "miniprogram",
+  "libVersion": "2.32.3",
+  "setting": {
+    "urlCheck": false,
+    "es6": true,
+    "enhance": false,
+    "postcss": true,
+    "minified": true,
+    "coverView": true,
+    "checkInvalidKey": true,
+    "checkSiteMap": true,
+    "uploadWithSourceMap": true,
+    "babelSetting": {
+      "ignore": [],
+      "disablePlugins": [],
+      "outputPath": ""
+    }
+  },
+  "packOptions": {
+    "ignore": [
+      { "type": "file", "value": "README.md" }
+    ]
+  },
+  "condition": {}
+}
