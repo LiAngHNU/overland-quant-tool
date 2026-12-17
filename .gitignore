@@ -6,6 +6,9 @@ susp-analyser/hardpoints/output/stl_left/
 *.blend
 *.blend1
 
+# 打包的中间目录：内容与 susp-lift-calculator.zip 逐字节重复，由 minitool/build.py 重新生成
+susp-analyser/minitool/dist/
+
 # 渲染脚本的一次性调试脚手架
 susp-analyser/hardpoints/_cfg.json
 susp-analyser/hardpoints/_dbg.py
