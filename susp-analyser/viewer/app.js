@@ -4,7 +4,7 @@ var G = window.GEO, MESH = window.MESH, K = window.kin, M3D = window.M3D;
 var app = document.getElementById('app');
 if (!G || !window.Wishbone || !M3D || !MESH) {
   app.innerHTML = '<p style="padding:20px">缺少 geometry.js / kinematics.js / meshes.js / mesh3d.js，' +
-    '请先运行 hardpoints/41_export_js.py 与 hardpoints/50_meshes.py。</p>';
+    '请先运行 hardpoints/gwm-tank-300-2021/front-susp/steps/41_export_js.py 与 50_meshes.py。</p>';
   return;
 }
 
