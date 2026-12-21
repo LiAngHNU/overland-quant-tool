@@ -118,6 +118,44 @@
   #hint { bottom: 6px; right: 10px; left: calc(var(--rail) + 12px); padding: 4px 8px;
     font-size: 11px; color: var(--dim); background: none; border: 0; line-height: 1.55; }
   #hint b { font-weight: 600; color: var(--txt); font-variant-numeric: tabular-nums; }
+  /* 虚拟四轮定位: the two eccentric-bolt sliders sit under the stage. They only mean something
+     for the front double wishbone, so the rear layout hides the block. */
+  #adj { position: relative; margin-top: 9px; padding-top: 9px; border-top: 1px solid var(--line); }
+  #adj .ah { display: flex; align-items: center; margin-bottom: 5px; }
+  #adj .ah span { font-size: 11px; font-weight: 650; letter-spacing: .08em; color: var(--dim); }
+  #adjHelp { flex: none; margin-left: 6px; width: 17px; height: 17px; padding: 0;
+    border: 1px solid var(--line); border-radius: 50%; background: var(--card2); color: var(--dim);
+    font: 650 11px/1 -apple-system, "PingFang SC", system-ui, sans-serif; cursor: pointer; }
+  #adjHelp.on { background: var(--accent); border-color: var(--accent); color: var(--card); }
+  #adjReset { margin-left: auto; border: 1px solid var(--line); border-radius: 8px;
+    background: var(--card2); color: var(--dim); font: inherit; font-size: 10.5px; line-height: 1;
+    padding: 5px 9px; cursor: pointer; }
+  #adj .ar + .ar { margin-top: 4px; }
+  #adj .ak { display: flex; align-items: baseline; font-size: 11px; }
+  #adj .ak > * + * { margin-left: 7px; }
+  #adj .ak span { color: var(--txt); font-weight: 600; }
+  #adj .ak i { font-style: normal; color: var(--dim); font-size: 10px; }
+  #adj .ak b { margin-left: auto; font-weight: 650; font-variant-numeric: tabular-nums;
+    color: var(--txt); }
+  #adj input[type="range"] { display: block; width: 100%; height: 24px; margin: 1px 0 0;
+    padding: 0; background: transparent; cursor: ew-resize;
+    -webkit-appearance: none; appearance: none; }
+  #adj input[type="range"]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px;
+    background: var(--line); }
+  #adj input[type="range"]::-webkit-slider-thumb { width: 20px; height: 20px; margin-top: -8px;
+    border-radius: 50%; border: 2px solid var(--card); background: var(--accent);
+    -webkit-appearance: none; appearance: none; }
+  /* The explanation stays folded behind the ? until asked for; it opens as a popover over the
+     controls so the card does not jump when toggled. */
+  #adjNote { display: none; position: absolute; left: 0; right: 0; top: 31px; z-index: 5;
+    margin: 0; padding: 8px 10px; background: var(--card2); border: 1px solid var(--line);
+    border-radius: 10px; box-shadow: 0 8px 20px rgba(0,0,0,.24); font-size: 10.5px;
+    line-height: 1.55; color: var(--txt); }
+  #adjNote.show { display: block; }
+  #adjNote::before { content: ''; position: absolute; top: -5px; left: 84px; width: 8px;
+    height: 8px; background: var(--card2); border-left: 1px solid var(--line);
+    border-top: 1px solid var(--line); transform: rotate(45deg); }
+  #board.rear + #adj { display: none; }
   /* 后悬架 puts a second travel rail on the right, so both rails get the outer columns, each with
      its own ride-height pills just outside it, and the hint sits between them. */
   #board.rear #lifts { display: block; width: 100%; }
@@ -174,13 +212,31 @@
         <div class="r"><div class="h"><i>前轮前束</i><em></em></div><b>0.00°</b></div>
       </div>
       <div class="chip" id="views">
-        <button data-v="front" class="on">前视</button><button data-v="side">侧视</button><button data-v="top">俯视</button>
+        <button data-v="front" class="on">前视</button><button data-v="side">侧视</button><button data-v="top">俯视</button><button data-v="iso">三维</button>
       </div>
       <div class="chip" id="lifts"></div>
       <div class="chip" id="hint">
         <div><b id="read"></b></div>
         <div><b id="len"></b></div>
       </div>
+    </div>
+    <div id="adj">
+      <div class="ah">
+        <span>四轮定位模拟</span>
+        <button id="adjHelp" type="button" aria-label="查看说明" aria-controls="adjNote" aria-expanded="false">?</button>
+        <button id="adjReset" type="button">复位原厂</button>
+      </div>
+      <div class="ar">
+        <div class="ak"><span>前安装点</span><i id="adjFr">±9.39 mm</i><b id="adjFv">+5.02 mm</b></div>
+        <input id="adjF" type="range" min="-9.39" max="9.39" step="0.01" value="5.02"
+               aria-label="前安装点偏心螺丝位置">
+      </div>
+      <div class="ar">
+        <div class="ak"><span>后安装点</span><i id="adjRr">±9.26 mm</i><b id="adjRv">−0.65 mm</b></div>
+        <input id="adjR" type="range" min="-9.26" max="9.26" step="0.01" value="-0.65"
+               aria-label="后安装点偏心螺丝位置">
+      </div>
+      <p id="adjNote">滑块为安装孔内偏心螺丝相对孔心的位置（+ 向车内）。前束由转向拉杆调整，本模型保持转向拉杆不变；选好升高位置后拖动滑块即可查看能否调回原厂角度，曲线图中的灰虚线为原厂安装位参照。</p>
     </div>
   </section>
 

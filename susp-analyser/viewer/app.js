@@ -9,7 +9,13 @@ if (!G || !window.Wishbone || !M3D || !MESH || !GR || !MR || !window.SolidAxle) 
   return;
 }
 
-var wb = new window.Wishbone(G);
+var ADJ = G.lca_adjust || null;
+var FACTORY_SHIFT = ADJ ? { front: ADJ.front.current_mm, rear: ADJ.rear.current_mm } : null;
+function makeWb(sf, sr) {
+  return new window.Wishbone(G, ADJ ? { front: sf, rear: sr } : null);
+}
+var wb = ADJ ? makeWb(FACTORY_SHIFT.front, FACTORY_SHIFT.rear) : new window.Wishbone(G);
+var wbBase = wb;                    // factory-mount solver, kept for the faint reference curve
 var axle = new window.SolidAxle(GR);
 var RANGE = GR.travel_range_mm, REF = GR.reference;
 var FAC = G.factory_travel_mm, SPEC = G.align;
@@ -20,8 +26,9 @@ var FAC = G.factory_travel_mm, SPEC = G.align;
  *  - bump: the damper goes solid at 435 mm eye-to-eye, which is +202 mm of wheel height.
  * Every height in between solves, which is what stops the drag stalling mid-gesture.
  * See mesh3d.js DAMPER for how the 435 comes out of 悬架_减振器.stl. */
-var AT_SPEC = wb.solveWheelHeight(G.spec_pose.wheel_centre[2]) || wb.solve(0);
-var Z_SPEC = AT_SPEC.wheelCentre[2];
+var Z_SPEC = G.spec_pose.wheel_centre[2];
+var AT_SPEC = wb.solveWheelHeight(Z_SPEC) || wb.solve(0);
+var AT_BASE = AT_SPEC;              // factory-mount pose at factory height, for the datum lines
 function poseAtRel(r) { return wb.solveWheelHeight(Z_SPEC + r) || null; }
 
 var W0 = wb.angleWindow(), EW = [wb.solve(W0[0]).travel - FAC, wb.solve(W0[1]).travel - FAC];
@@ -42,21 +49,29 @@ var CURVES = [['sai_deg', '主销内倾'], ['caster_deg', '主销后倾'],
 var CURVE_NAME = {};
 CURVES.forEach(function (c) { CURVE_NAME[c[0]] = c[1]; });
 /* The bottom row charts the angles the current view is actually looking at. */
-var VIEW_CURVES = { front: ['sai_deg', 'camber_deg'], side: ['caster_deg'], top: ['toe_deg'] };
+var VIEW_CURVES = { front: ['sai_deg', 'camber_deg'], side: ['caster_deg'], top: ['toe_deg'],
+                    iso: ['sai_deg', 'camber_deg'] };
 /* Per view: the direction the camera looks and what it calls up. 俯视 has to give up world +Z,
-   since that is the axis it looks down, so the car's nose carries the top of the screen. */
+   since that is the axis it looks down, so the car's nose carries the top of the screen.
+   三维 is a true orthographic 45° view: the camera sits off the front-left corner, 45° round in
+   plan and 45° up, so depth and wheel travel read together. */
+var S45 = Math.SQRT2 / 2;
 var VIEWS = { front: { f: [1, 0, 0], up: [0, 0, 1] },
               side: { f: [0, 1, 0], up: [0, 0, 1] },
-              top: { f: [0, 0, -1], up: [-1, 0, 0] } };
+              top: { f: [0, 0, -1], up: [-1, 0, 0] },
+              iso: { f: [0.5, 0.5, -S45], up: [0, 0, 1] } };
 /* 后视 stands behind the axle and looks forward, so the car's right hand is on screen right -
    the mirror image of the front view, which looks rearward into the nose. */
 var REAR_VIEWS = { front: { f: [-1, 0, 0], up: [0, 0, 1] },
                    side: { f: [0, 1, 0], up: [0, 0, 1] },
-                   top: { f: [0, 0, -1], up: [-1, 0, 0] } };
+                   top: { f: [0, 0, -1], up: [-1, 0, 0] },
+                   iso: { f: [-0.5, 0.5, -S45], up: [0, 0, 1] } };
 var RAIL = parseInt(css('--rail'), 10) || 112;
 var REAR_RAIL = 84;
 
-var st = { susp: 'front', th: AT_SPEC.theta, view: 'front', zoom: 1, tL: 0, tR: 0 };
+var st = { susp: 'front', th: AT_SPEC.theta, view: 'front', zoom: 1, tL: 0, tR: 0,
+           sf: FACTORY_SHIFT ? FACTORY_SHIFT.front : 0,
+           sr: FACTORY_SHIFT ? FACTORY_SHIFT.rear : 0 };
 
 /** Deep link, so one exact state can be shared or re-rendered: ?v=side&theme=green&lift=2.5 */
 function qp(k) {
@@ -117,6 +132,15 @@ function repaintTheme() {
  * 前视 looks rearward, so camber and the kingpin's tilt open up; 侧视 looks inboard and opens up
  * caster; 俯视 looks down the steering axis region from above, which is the only way toe shows at
  * all. The first two keep world +Z as screen up; the third makes the nose up instead. */
+/* Grid footprint for the 三维 ground plane, rounded out to whole steps of 100 mm (200 mm once
+   the span gets long) so the lines read as a scale rather than arbitrary strokes. */
+function footBounds(x0, x1, y0, y1) {
+  var span = Math.max(x1 - x0, y1 - y0), s = 100;
+  while (span / s > 12) s *= 2;
+  return { x0: Math.floor(x0 / s) * s, x1: Math.ceil(x1 / s) * s,
+           y0: Math.floor(y0 / s) * s, y1: Math.ceil(y1 / s) * s, step: s };
+}
+
 var cam = null;
 function fit(w, h) {
   if (st.susp === 'rear') return fitRear(w, h);
@@ -125,6 +149,7 @@ function fit(w, h) {
   var f = V.f, r = K.unit(K.cross(f, V.up)), u = K.cross(r, f);
   var area = { x: RAIL + 10, y: inset, w: w - RAIL - 22, h: h - inset - 30 };
   var lo = [1e9, 1e9], hi = [-1e9, -1e9], pts = [wb.uf, wb.ur, wb.lf, wb.lr, wb.su], i, k, a;
+  var bx0 = 1e9, bx1 = -1e9, by0 = 1e9, by1 = -1e9;
   for (i = 0; i <= 40; i++) {
     var s = wb.solve(LO_TH + (HI_TH - LO_TH) * i / 40);
     var fr = frameOf(s), mid = tyreMid(s), hw = MESH.wheel.section_width_mm / 2;
@@ -141,15 +166,19 @@ function fit(w, h) {
     }
   }
   for (i = 0; i < pts.length; i++) {
-    var a2 = K.dot(pts[i], r), b2 = K.dot(pts[i], u);
+    var pt = pts[i];
+    var a2 = K.dot(pt, r), b2 = K.dot(pt, u);
     if (a2 < lo[0]) lo[0] = a2; if (a2 > hi[0]) hi[0] = a2;
     if (b2 < lo[1]) lo[1] = b2; if (b2 > hi[1]) hi[1] = b2;
+    if (pt[0] < bx0) bx0 = pt[0]; if (pt[0] > bx1) bx1 = pt[0];
+    if (pt[1] < by0) by0 = pt[1]; if (pt[1] > by1) by1 = pt[1];
   }
   cam = { right: r, up: u, fwd: f,
           target: K.add(K.mul(r, (lo[0] + hi[0]) / 2), K.mul(u, (lo[1] + hi[1]) / 2)),
           off: [0, 0, 0],
           px: Math.min(area.w / (hi[0] - lo[0]), area.h / (hi[1] - lo[1])) * .95 * st.zoom,
-          cx: area.x + area.w / 2, cy: area.y + area.h / 2, area: area };
+          cx: area.x + area.w / 2, cy: area.y + area.h / 2, area: area,
+          foot: footBounds(bx0, bx1, by0, by1) };
 }
 
 /* The five-link's envelope over the whole travel square, plus the fixed chassis eyes, solved
@@ -190,11 +219,15 @@ function fitRear(w, h) {
     if (a2 < lo[0]) lo[0] = a2; if (a2 > hi[0]) hi[0] = a2;
     if (b2 < lo[1]) lo[1] = b2; if (b2 > hi[1]) hi[1] = b2;
   }
+  var f0 = axle.solve(0, 0), fR = MR.wheel.tyre_radius_mm * 1.02, fhw = MR.wheel.section_width_mm / 2 + 30;
+  var fx0 = Math.min(f0.wheelL[0], f0.wheelR[0]) - fR, fx1 = Math.max(f0.wheelL[0], f0.wheelR[0]) + fR;
+  var fy0 = Math.min(f0.wheelL[1], f0.wheelR[1]) - fhw, fy1 = Math.max(f0.wheelL[1], f0.wheelR[1]) + fhw;
   cam = { right: r, up: u, fwd: f,
           target: K.add(K.mul(r, (lo[0] + hi[0]) / 2), K.mul(u, (lo[1] + hi[1]) / 2)),
           off: [0, 0, 0],
           px: Math.min(area.w / (hi[0] - lo[0]), area.h / (hi[1] - lo[1])) * .95 * st.zoom,
-          cx: area.x + area.w / 2, cy: area.y + area.h / 2, area: area };
+          cx: area.x + area.w / 2, cy: area.y + area.h / 2, area: area,
+          foot: footBounds(fx0, fx1, fy0, fy1) };
 }
 function proj(p) { return M3D.project(cam, p); }
 
@@ -262,7 +295,9 @@ function draw() {
   ctx.drawImage(soft, 0, 0, cv.width, cv.height);
   ctx.restore();
 
-  if (st.view !== 'top') ground(pose); else plan(pose);
+  if (st.view === 'iso') isoFloor(pose);
+  else if (st.view !== 'top') ground(pose);
+  else plan(pose);
   asm.overlay(ctx, cam, wb, pose, { arm: PAL.arm, tube: PAL.tube, rod: PAL.rod, knu: PAL.knu, frame: PAL.frame });
   protractor(pose);
   rail(pose);
@@ -272,7 +307,7 @@ function draw() {
 
 /* ---------------------------------------------------------------- ground */
 
-var Z_FACTORY = contact(AT_SPEC)[2];
+var Z_FACTORY = contact(AT_BASE)[2];
 
 function ground(pose) {
   var a = cam.area, y = proj(contact(pose))[1], yr = proj([0, 0, Z_FACTORY])[1];
@@ -288,7 +323,7 @@ function ground(pose) {
 /* Seen from above there is no horizon to draw, so the datum becomes the direction the car is
    pointing: a straight-ahead line through the tyre's own centre plane, which is where ET puts it. */
 function plan(pose) {
-  var a = cam.area, c = proj(tyreMid(pose)), f = proj(tyreMid(AT_SPEC));
+  var a = cam.area, c = proj(tyreMid(pose)), f = proj(tyreMid(AT_BASE));
   seg([c[0], a.y + 6], [c[0], a.y + a.h], fade(PAL.dim, .3), 1, [5, 5]);
   if (Math.abs(f[0] - c[0]) > 1.5) {
     seg([f[0], a.y + 6], [f[0], a.y + a.h], fade(PAL.accent, .45), 1, [3, 6]);
@@ -305,6 +340,46 @@ function txt(s, x, y, col, size, align) {
   ctx.font = (size || 11) + 'px -apple-system, "SF Pro Text", system-ui, sans-serif';
   ctx.fillStyle = col; ctx.textAlign = align || 'left'; ctx.textBaseline = 'alphabetic';
   ctx.fillText(s, x, y);
+}
+
+/* ---------------------------------------------------------------- 三维 floor
+ * 三维 looks along a 45° diagonal, so a horizon line would cut straight across the model. A
+ * faint grid on the ground plane takes its place, riding with the tyre contact so the wheel
+ * always sits on it, with the factory plane dashed underneath once the wheel has moved away.
+ * The canvas has no clip path in the container, so segments are trimmed to the stage box by hand. */
+function clipSeg(p, q, r) {
+  var t0 = 0, t1 = 1, dx = q[0] - p[0], dy = q[1] - p[1];
+  var pp = [-dx, dx, -dy, dy];
+  var qq = [p[0] - r.x, r.x + r.w - p[0], p[1] - r.y, r.y + r.h - p[1]];
+  for (var i = 0; i < 4; i++) {
+    if (pp[i] === 0) { if (qq[i] < 0) return null; continue; }
+    var t = qq[i] / pp[i];
+    if (pp[i] < 0) { if (t > t1) return null; if (t > t0) t0 = t; }
+    else { if (t < t0) return null; if (t < t1) t1 = t; }
+  }
+  return [[p[0] + t0 * dx, p[1] + t0 * dy], [p[0] + t1 * dx, p[1] + t1 * dy]];
+}
+function isoGrid(z, foot, col, w, dash) {
+  var b = foot, i, c;
+  for (i = b.x0; i <= b.x1; i += b.step) {
+    c = clipSeg(proj([i, b.y0, z]), proj([i, b.y1, z]), cam.area);
+    if (c) seg(c[0], c[1], col, w, dash);
+  }
+  for (i = b.y0; i <= b.y1; i += b.step) {
+    c = clipSeg(proj([b.x0, i, z]), proj([b.x1, i, z]), cam.area);
+    if (c) seg(c[0], c[1], col, w, dash);
+  }
+}
+function isoFloor(pose) {
+  var a = cam.area, z = contact(pose)[2], c = proj(contact(pose));
+  isoGrid(z, cam.foot, fade(PAL.dim, .22), 1);
+  if (Math.abs(z - Z_FACTORY) > 1.5) {
+    isoGrid(Z_FACTORY, cam.foot, fade(PAL.accent, .32), 1, [4, 5]);
+    txt('虚线为原厂接地面', a.x + 4, a.y + 27, fade(PAL.accent, .75), 9);
+  }
+  ctx.beginPath(); ctx.arc(c[0], c[1], 3.4, 0, 6.2832);
+  ctx.fillStyle = PAL.accent; ctx.fill();
+  txt('三维 · 正交 45°', a.x + 4, a.y + 14, fade(PAL.dim, .85), 10);
 }
 
 /* ------------------------------------------------------------- rear stage */
@@ -326,7 +401,9 @@ function drawRear() {
   ctx.drawImage(soft, 0, 0, cv.width, cv.height);
   ctx.restore();
 
-  if (st.view !== 'top') rearGround(pose); else rearPlan(pose);
+  if (st.view === 'iso') rearIsoFloor(pose);
+  else if (st.view !== 'top') rearGround(pose);
+  else rearPlan(pose);
   rasm.overlay(ctx, cam, pose, { arm: PAL.arm, tube: PAL.tube, rod: PAL.rod, knu: PAL.knu, frame: PAL.frame });
   rearProtractor(pose);
   rearRails(pose);
@@ -344,6 +421,23 @@ function rearContact(pose) {
   return [K.sub(pose.wheelL, K.mul(u, R)), K.sub(pose.wheelR, K.mul(u, R))];
 }
 var RREF_POSE = axle.solve(0, 0);
+function rearGroundZ(pose) {
+  var c = rearContact(pose);
+  return (c[0][2] + c[1][2]) / 2;
+}
+var R_Z_FACTORY = rearGroundZ(RREF_POSE);
+function rearIsoFloor(pose) {
+  var a = cam.area, c = rearContact(pose), z = (c[0][2] + c[1][2]) / 2, f = R_Z_FACTORY;
+  isoGrid(z, cam.foot, fade(PAL.dim, .22), 1);
+  if (Math.abs(z - f) > 1.5) {
+    isoGrid(f, cam.foot, fade(PAL.accent, .32), 1, [4, 5]);
+    txt('虚线为原厂接地面', a.x + 4, a.y + 27, fade(PAL.accent, .75), 9);
+  }
+  var pL = proj(c[0]), pR = proj(c[1]);
+  ctx.beginPath(); ctx.arc(pL[0], pL[1], 3.4, 0, 6.2832); ctx.fillStyle = PAL.accent; ctx.fill();
+  ctx.beginPath(); ctx.arc(pR[0], pR[1], 3.4, 0, 6.2832); ctx.fillStyle = PAL.alt; ctx.fill();
+  txt('三维 · 正交 45°', a.x + 4, a.y + 14, fade(PAL.dim, .85), 10);
+}
 function rearGround(pose) {
   var a = cam.area, c = rearContact(pose), f = rearContact(RREF_POSE);
   var y = Math.max(proj(c[0])[1], proj(c[1])[1]);
@@ -501,6 +595,7 @@ function buildRearLifts() {
 var TOE_GAIN = 12;
 function protractor(pose) {
   if (st.view === 'top') return toeWedge(pose);
+  if (st.view === 'iso') return;
   var front = st.view === 'front';
   var v = K.unit(K.sub(pose.ballUpper, pose.ballLower));
   var ref = front ? [0, 0, 1] : [1, 0, 0];
@@ -543,7 +638,7 @@ function toeWedge(pose) {
 var CAMBER_GAIN = 5, THRUST_GAIN = 10;
 function rearProtractor(pose) {
   if (st.view === 'top') return rearThrustWedge(pose);
-  if (st.view === 'side') return;
+  if (st.view === 'side' || st.view === 'iso') return;
   rearCamberWedge(pose);
 }
 function rearCamberWedge(pose) {
@@ -702,7 +797,11 @@ function rearLive(pose) {
  * 侧视 and 俯视 each take the whole row. Same x axis for all of them: wheel height against the
  * factory pose, so a mark on the rail reads straight across. */
 
-var SER = null;
+var SER = null, BASER = null;
+function adjShifted() {
+  return !!ADJ && (Math.abs(st.sf - FACTORY_SHIFT.front) > 1e-6 ||
+                   Math.abs(st.sr - FACTORY_SHIFT.rear) > 1e-6);
+}
 
 function series() {
   if (SER) return SER;
@@ -714,6 +813,23 @@ function series() {
     CURVES.forEach(function (c) { s[c[0]].push(p[c[0].slice(0, -4)]); });
   }
   return (SER = { t: t, s: s });
+}
+
+/* With the eccentrics moved, the factory-mount curve stays on the chart as a faint guide, so the
+   gain or loss against the stock arm is read directly. Fewer points than the live curve so the
+   accent polyline keeps its place as the main trace. */
+function baseSeries() {
+  if (!adjShifted()) return null;
+  if (BASER) return BASER;
+  var S = series(), n = 61, t = [], s = {}, i;
+  CURVES.forEach(function (c) { s[c[0]] = []; });
+  for (i = 0; i < n; i++) {
+    var rel = S.t[Math.round(i * (S.t.length - 1) / (n - 1))];
+    var p = wbBase.solveWheelHeight(Z_SPEC + rel);
+    t.push(rel);
+    CURVES.forEach(function (c) { s[c[0]].push(p ? p[c[0].slice(0, -4)] : null); });
+  }
+  return (BASER = { t: t, s: s });
 }
 
 var CHARTS = null, RCHARTS = null;
@@ -753,6 +869,14 @@ function chart(cell, pose) {
   var tx = Math.min(S.t[0], S.t[S.t.length - 1]), tX = Math.max(S.t[0], S.t[S.t.length - 1]);
   var band = [a.target_deg - a.tol_deg, a.target_deg + a.tol_deg];
   var lo = Math.min.apply(null, yv), hi = Math.max.apply(null, yv);
+  var base = baseSeries(), bi, bv;
+  if (base) {
+    for (bi = 0; bi < base.t.length; bi++) {
+      bv = base.s[key][bi];
+      if (bv === null || bv === undefined) continue;
+      if (bv < lo) lo = bv; if (bv > hi) hi = bv;
+    }
+  }
   lo = Math.min(lo, band[0]) - Math.max((hi - lo) * .12, .05);
   hi = Math.max(hi, band[1]) + Math.max((hi - lo) * .12, .05);
   var X = function (v) { return x0 + (v - tx) / ((tX - tx) || 1) * (x1 - x0); };
@@ -788,6 +912,18 @@ function chart(cell, pose) {
     p2.beginPath(); p2.moveTo(X(pr.rel), y1); p2.lineTo(X(pr.rel), y1 + 4); p2.stroke();
   });
 
+  if (base) {
+    p2.beginPath();
+    var started = false;
+    for (bi = 0; bi < base.t.length; bi++) {
+      bv = base.s[key][bi];
+      if (bv === null || bv === undefined) continue;
+      if (!started) { p2.moveTo(X(base.t[bi]), Y(bv)); started = true; }
+      else p2.lineTo(X(base.t[bi]), Y(bv));
+    }
+    p2.setLineDash([3, 3]); p2.strokeStyle = fade(PAL.dim, .7); p2.lineWidth = 1.2;
+    p2.lineJoin = 'round'; p2.stroke(); p2.setLineDash([]);
+  }
   p2.beginPath();
   for (var i = 0; i < yv.length; i++) {
     i ? p2.lineTo(X(S.t[i]), Y(yv[i])) : p2.moveTo(X(S.t[i]), Y(yv[i]));
@@ -991,6 +1127,95 @@ function glideRear(tL, tR) {
   })(t0);
 }
 
+/* --------------------------------------------------------- mount adjust
+ * The lower-arm pivots slide along the eccentric-bolt slots measured off the scanned bracket
+ * (mount_slots.json -> geometry.js lca_adjust). Moving a pivot keeps the wheel where it is and
+ * re-solves the link, so the four alignment rows and the charts respond live. */
+function clampShift(v, lim) { return Math.max(-lim, Math.min(lim, v)); }
+
+function rebuild() {
+  wb = makeWb(st.sf, st.sr);
+  AT_SPEC = wb.solveWheelHeight(Z_SPEC) || wb.solve(0);
+  W0 = wb.angleWindow();
+  EW = [wb.solve(W0[0]).travel - FAC, wb.solve(W0[1]).travel - FAC];
+  MECH_DROP = Math.min(EW[0], EW[1]);
+  BUMP_STOP = (wb.solveShockLength(M3D.DAMPER.solid_mm) || AT_SPEC).travel - FAC;
+  REL_DROP = MECH_DROP + .1; REL_BUMP = BUMP_STOP - .1;
+  AT_DROP = poseAtRel(REL_DROP); AT_BUMP = poseAtRel(REL_BUMP);
+  LO_TH = Math.min(AT_DROP.theta, AT_BUMP.theta);
+  HI_TH = Math.max(AT_DROP.theta, AT_BUMP.theta);
+  SER = null; BASER = null;
+  if (window.__app) {
+    window.__app.wb = wb;
+    if (window.__app.domain) { window.__app.domain[0] = REL_DROP; window.__app.domain[1] = REL_BUMP; }
+    if (window.__app.stroke) { window.__app.stroke[0] = MECH_DROP; window.__app.stroke[1] = BUMP_STOP; }
+  }
+}
+
+var adjPanel = document.getElementById('adj');
+var adjFEl = document.getElementById('adjF'), adjREl = document.getElementById('adjR');
+var adjFvEl = document.getElementById('adjFv'), adjRvEl = document.getElementById('adjRv');
+var adjFrEl = document.getElementById('adjFr'), adjRrEl = document.getElementById('adjRr');
+var adjResetEl = document.getElementById('adjReset');
+var adjHelpEl = document.getElementById('adjHelp'), adjNoteEl = document.getElementById('adjNote');
+
+function syncAdj() {
+  if (!ADJ) return;
+  if (adjFEl) adjFEl.value = st.sf.toFixed(2);
+  if (adjREl) adjREl.value = st.sr.toFixed(2);
+  if (adjFvEl) adjFvEl.textContent = signed(st.sf, 2) + ' mm';
+  if (adjRvEl) adjRvEl.textContent = signed(st.sr, 2) + ' mm';
+}
+
+function applyAdj(sf, sr) {
+  if (!ADJ) return;
+  cancelAnimationFrame(glideRAF);
+  var relNow = curRel();
+  if (isFinite(sf)) st.sf = clampShift(sf, ADJ.front.half_travel_mm);
+  if (isFinite(sr)) st.sr = clampShift(sr, ADJ.rear.half_travel_mm);
+  rebuild();
+  var s = poseAtRel(clampRel(relNow));
+  if (s) st.th = s.theta;
+  syncAdj();
+  if (W && H) { fit(W, H); draw(); }
+}
+
+if (!ADJ) {
+  if (adjPanel) adjPanel.style.display = 'none';
+} else {
+  var adjLimF = ADJ.front.half_travel_mm, adjLimR = ADJ.rear.half_travel_mm;
+  if (adjFEl) {
+    adjFEl.min = (-adjLimF).toFixed(2); adjFEl.max = adjLimF.toFixed(2); adjFEl.step = '0.01';
+    adjFEl.oninput = adjFEl.onchange = function () { applyAdj(parseFloat(adjFEl.value), st.sr); };
+  }
+  if (adjREl) {
+    adjREl.min = (-adjLimR).toFixed(2); adjREl.max = adjLimR.toFixed(2); adjREl.step = '0.01';
+    adjREl.oninput = adjREl.onchange = function () { applyAdj(st.sf, parseFloat(adjREl.value)); };
+  }
+  if (adjFrEl) adjFrEl.textContent = '±' + adjLimF.toFixed(2) + ' mm';
+  if (adjRrEl) adjRrEl.textContent = '±' + adjLimR.toFixed(2) + ' mm';
+  if (adjResetEl) adjResetEl.onclick = function () {
+    applyAdj(FACTORY_SHIFT.front, FACTORY_SHIFT.rear);
+  };
+  if (adjHelpEl && adjNoteEl) adjHelpEl.onclick = function () {
+    var open = adjNoteEl.className !== 'show';
+    adjNoteEl.className = open ? 'show' : '';
+    adjHelpEl.className = open ? 'on' : '';
+    if (adjHelpEl.setAttribute) adjHelpEl.setAttribute('aria-expanded', open ? 'true' : 'false');
+  };
+  if (adjHelpEl && adjNoteEl && document.addEventListener) {
+    document.addEventListener('click', function (ev) {
+      if (adjNoteEl.className !== 'show') return;
+      var t = ev.target;
+      if ((adjHelpEl.contains && adjHelpEl.contains(t)) ||
+          (adjNoteEl.contains && adjNoteEl.contains(t))) return;
+      adjNoteEl.className = ''; adjHelpEl.className = '';
+      if (adjHelpEl.setAttribute) adjHelpEl.setAttribute('aria-expanded', 'false');
+    });
+  }
+  syncAdj();
+}
+
 /* ---------------------------------------------------------------- inputs */
 
 var drag = null;
@@ -1159,6 +1384,13 @@ function setTheme(t) {
       if (b.dataset.v === 'front') b.textContent = '后视';
     });
   }
+  /* ?sf= / ?sr= reopen a saved eccentric position (mm from slot centre, + inboard). */
+  if (ADJ) {
+    var sfLink = parseFloat(qp('sf')), srLink = parseFloat(qp('sr'));
+    if (isFinite(sfLink) || isFinite(srLink)) {
+      applyAdj(isFinite(sfLink) ? sfLink : st.sf, isFinite(srLink) ? srLink : st.sr);
+    }
+  }
   /* ?lift keeps its old meaning - inches of body lift - so it lands on the droop side. */
   if (st.susp === 'front') {
     var lf = parseFloat(qp('lift'));
@@ -1189,6 +1421,15 @@ if (window.location.search.indexOf('dbg') >= 0) {
     rel: function () { return wb.solve(st.th).travel - FAC; },
     domain: [REL_DROP, REL_BUMP], stroke: [MECH_DROP, BUMP_STOP], presets: PRESETS,
     et: ET, views: VIEWS,
+    adj: ADJ ? {
+      front: ADJ.front, rear: ADJ.rear,
+      shifted: adjShifted,
+      sf: function () { return st.sf; },
+      sr: function () { return st.sr; },
+      set: function (sf, sr) { applyAdj(sf, sr); },
+      reset: function () { applyAdj(FACTORY_SHIFT.front, FACTORY_SHIFT.rear); },
+      base: function () { return baseSeries(); }
+    } : null,
     curves: function () {
       var cs = st.susp === 'rear' ? RCHARTS : CHARTS;
       return cs ? cs.map(function (c) { return c.key; }) : [];

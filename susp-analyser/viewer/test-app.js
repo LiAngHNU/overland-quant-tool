@@ -458,8 +458,8 @@ near(parseFloat(got[1].b), spec.caster_deg.fit_deg, 0.005, 'the live 主销后�
 
 /* ---- 7. controls are built from the data ---- */
 const views = A.byId('views').children;
-ok(views.map((b) => b.dataset.v).join('/') === 'front/side/top',
-  'the view switch offers 前视/侧视/俯视: ' + views.map((b) => b.textContent).join(' '));
+ok(views.map((b) => b.dataset.v).join('/') === 'front/side/top/iso',
+  'the view switch offers 前视/侧视/俯视/三维: ' + views.map((b) => b.textContent).join(' '));
 const car = A.byId('car').children, yr = A.byId('year').children;
 ok(car.length === 2 && car[0].textContent === GEO.vehicle.model &&
   car[1].textContent === '更多车型待开发' && car[1].attrs.disabled === 'disabled',
@@ -555,6 +555,7 @@ ok(stray.length === 0, 'no canvas label falls outside the stage' +
 /* ---- 11. the other states boot clean, and each carries its own chart ---- */
 [['?v=side', '侧视', 'gold', 'caster_deg'],
  ['?v=top', '俯视', 'gold', 'toe_deg'],
+ ['?v=iso', '三维', 'gold', 'sai_deg/camber_deg'],
  ['?theme=green', '白绿', 'green', 'sai_deg/camber_deg'],
  ['?v=top&theme=green&lift=3.0', '俯视+白绿+3寸', 'green', 'toe_deg']].forEach((c) => {
   const H = HUES[c[2]], TUBE = c[0].indexOf('green') >= 0 ? H.tube : HUE.tube, top = c[0].indexOf('top') >= 0;
@@ -613,16 +614,135 @@ ok(stray.length === 0, 'no canvas label falls outside the stage' +
   const dx = W.proj(mid)[0] - W.proj(hub)[0];
   ok(dx > 34 * c.px && dx < 38 * c.px,
     'so in 俯视 the rubber lies ' + (dx / c.px).toFixed(1) + ' mm to the right of the hub on screen');
-  /* switching through all three views keeps the overlay and the chart row in step */
-  ['side', 'top', 'front'].forEach(function (v) {
+  /* switching through all four views keeps the overlay and the chart row in step */
+  ['side', 'top', 'iso', 'front'].forEach(function (v) {
     const b = T.byId('views').children.filter((x) => x.dataset.v === v)[0];
     b.onclick();
     ok(W.st.view === v, 'tapping ' + b.textContent + ' switches the view');
-    ok(W.curves().length === (v === 'front' ? 2 : 1), v + ': the row shows ' + W.curves().join(' '));
+    ok(W.curves().length === (v === 'front' || v === 'iso' ? 2 : 1),
+      v + ': the row shows ' + W.curves().join(' '));
     ok(T.plots.every((p) => p.rec.ops.some((x) => x.type === 'stroke')), v + ': the charts redrew');
   });
   ok(T.stage.rec.ops.some((o) => o.type === 'text' && /主销内倾/.test(o.text)),
     'back in 前视 the protractor measures the kingpin again, not the toe wedge');
+}
+
+/* ---- 12a. 三维: an orthographic 45° view of the same corner and the same axle ---- */
+{
+  const T = boot('?dbg=1'), A = T.sb.__app;
+  const b = T.byId('views').children.filter((x) => x.dataset.v === 'iso')[0];
+  ok(!!b && b.textContent === '三维', 'the view row carries a 三维 button');
+  const dot = (p, q) => p[0] * q[0] + p[1] * q[1] + p[2] * q[2];
+  const S2 = Math.SQRT2 / 2, n0 = T.stage.rec.ops.length, rel0 = A.rel(), th0 = A.st.th;
+  b.onclick();
+  const iso = T.stage.rec.ops.slice(n0), c = A.cam();
+  ok(A.st.view === 'iso' && b.className === 'on', 'tapping 三维 moves the stage to the diagonal view');
+  ok(Math.abs(Math.hypot(c.fwd[0], c.fwd[1], c.fwd[2]) - 1) < 1e-9,
+    'the 三维 camera basis stays a unit vector');
+  ok(dot(c.fwd, [0.5, 0.5, -S2]) > .999,
+    '三维 looks along the 45° diagonal: f=' + c.fwd.map((x) => x.toFixed(3)).join(','));
+  ok(dot(c.up, [0.5, 0.5, S2]) > .999 && dot(c.right, [S2, -S2, 0]) > .999,
+    'and stands the corner upright: right/up follow at 45°');
+  ok(Math.abs(A.rel() - rel0) < 1e-9 && A.st.th === th0, 'switching view leaves the wheel where it was');
+  ok(A.curves().join('/') === 'sai_deg/camber_deg' && T.plots.length === 2,
+    '三维 still charts the two front-view angles: ' + A.curves().join(' '));
+  ok(iso.some((o) => o.type === 'text' && /三维 · 正交 45°/.test(o.text)),
+    'the stage captions itself 三维 · 正交 45°');
+  ok(!iso.some((o) => o.type === 'text' && /主销内倾|主销后倾|接地面|行驶方向/.test(o.text)),
+    '三维 draws no kingpin arc, horizon line or plan datum');
+  const rgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)).join(',');
+  const gridCol = 'rgba(' + rgb(themeVars('gold')['--dim']) + ',0.22)';
+  const grid = iso.filter((o) => o.type === 'stroke' && o.style === gridCol);
+  ok(grid.length >= 8, 'a ground grid is drawn under the wheel: ' + grid.length + ' lines');
+  const area = c.area;
+  ok(grid.every((o) => o.path.length === 2 && o.path.every((p) =>
+    p.x >= area.x - .01 && p.x <= area.x + area.w + .01 &&
+    p.y >= area.y - .01 && p.y <= area.y + area.h + .01)),
+    'every grid segment is clipped to the stage box');
+  const dotsF = iso.filter((o) => o.type === 'fill' && o.path.length === 1 && o.path[0].r === 3.4);
+  ok(dotsF.length === 1 && dotsF[0].style === themeVars('gold')['--accent'],
+    'the tyre contact is dotted on the grid in the accent colour');
+  ok(iso.filter((o) => o.type === 'fill' && o.path.length === 1 && o.path[0].r === A.thumbR).length === 1,
+    'the single front rail thumb still draws in 三维');
+
+  /* the model still follows the finger, and the next view picks the new height up */
+  T.stage.fire('pointerdown', { pointerId: 1, clientX: 250, clientY: 300 });
+  T.stage.fire('pointermove', { pointerId: 1, clientX: 250, clientY: 260 });
+  T.stage.fire('pointerup', { pointerId: 1, clientX: 250, clientY: 260 });
+  const rel1 = A.rel();
+  ok(rel1 > rel0 + 5, 'dragging in 三维 lifts the wheel ' + (rel1 - rel0).toFixed(1) + ' mm');
+  const front = T.byId('views').children.filter((x) => x.dataset.v === 'front')[0];
+  front.onclick();
+  ok(A.st.view === 'front' && dot(A.cam().fwd, [1, 0, 0]) > .999, 'tapping 前视 returns to the front view');
+  ok(Math.abs(A.rel() - rel1) < 1e-9 && A.curves().join('/') === 'sai_deg/camber_deg',
+    'and keeps both the height and the chart pair');
+
+  /* lifted: the factory ground reappears dashed under the wheel */
+  const L = boot('?v=iso&lift=2.5'), U = L.sb.__app, lops = L.stage.rec.ops;
+  const dashCol = 'rgba(' + rgb(themeVars('gold')['--accent']) + ',0.32)';
+  ok(lops.some((o) => o.type === 'stroke' && o.style === dashCol && o.dash &&
+    o.dash.join() === '4,5' && o.path.length === 2),
+    'with the wheel lifted the factory ground grid rides dashed underneath');
+  ok(lops.some((o) => o.type === 'text' && o.text === '虚线为原厂接地面'),
+    'and the stage names the dashed plane');
+  const badL = L.stage.rec.bad.concat(L.soft.rec.bad,
+    [].concat.apply([], L.plots.map((x) => x.rec.bad)));
+  ok(badL.length === 0, '三维 at 2.5″ lift uses only valid colours');
+  const strayL = lops.filter((o) => o.type === 'text' &&
+    (o.x < -2 || o.x > SIZE.w + 2 || o.y < -6 || o.y > SIZE.h + 6));
+  ok(strayL.length === 0, 'no 三维 label falls off the stage');
+  ok(U.st.view === 'iso' && U.curves().join('/') === 'sai_deg/camber_deg',
+    '?v=iso&lift=2.5 boots straight into 三维');
+}
+{
+  const R = boot('?susp=rear&v=iso'), T = R.sb.__app, c = T.cam(), ops2 = R.stage.rec.ops;
+  const dot = (p, q) => p[0] * q[0] + p[1] * q[1] + p[2] * q[2];
+  const S2 = Math.SQRT2 / 2;
+  ok(T.st.view === 'iso' && T.susp() === 'rear' && T.curves().join('/') === 'camber',
+    '后悬架 boots into 三维 with its camber pair');
+  ok(dot(c.fwd, [-0.5, 0.5, -S2]) > .999 && dot(c.up, [-0.5, 0.5, S2]) > .999 &&
+     dot(c.right, [S2, S2, 0]) > .999,
+    'rear 三维 sits behind the left corner, looking 45° down and across');
+  ok(ops2.some((o) => o.type === 'text' && /三维 · 正交 45°/.test(o.text)),
+    'the rear stage is captioned 三维 · 正交 45°');
+  ok(!ops2.some((o) => o.type === 'text' && /外倾 |后桥推力角|接地面|行驶方向/.test(o.text)),
+    'rear 三维 draws no camber/thrust wedge, horizon or plan datum');
+  const ACC = themeVars('gold')['--accent'], ALT = themeVars('gold')['--alt'];
+  const dots = ops2.filter((o) => o.type === 'fill' && o.path.length === 1 && o.path[0].r === 3.4);
+  ok(dots.length === 2 && dots.some((d) => d.style === ACC) && dots.some((d) => d.style === ALT),
+    'both tyre contacts are dotted on the grid in accent / blue');
+  const rgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)).join(',');
+  const gridCol = 'rgba(' + rgb(themeVars('gold')['--dim']) + ',0.22)';
+  const grid = ops2.filter((o) => o.type === 'stroke' && o.style === gridCol);
+  const area = c.area;
+  ok(grid.length >= 8 && grid.every((o) => o.path.length === 2 && o.path.every((p) =>
+    p.x >= area.x - .01 && p.x <= area.x + area.w + .01 &&
+    p.y >= area.y - .01 && p.y <= area.y + area.h + .01)),
+    'the rear ground grid is drawn and clipped to the stage box: ' + grid.length + ' lines');
+  const lines = R.plots[0].rec.ops.filter((o) => o.type === 'stroke' && o.path.length > 60);
+  ok(lines.length === 2 && lines.some((l) => l.style === ACC) && lines.some((l) => l.style === ALT),
+    'the camber pair shares the rear 三维 chart axes');
+  const badR = R.stage.rec.bad.concat(R.soft.rec.bad,
+    [].concat.apply([], R.plots.map((x) => x.rec.bad)));
+  ok(badR.length === 0, 'rear 三维 uses only valid colours');
+  const strayR = ops2.filter((o) => o.type === 'text' &&
+    (o.x < -2 || o.x > SIZE.w + 2 || o.y < -6 || o.y > SIZE.h + 6));
+  ok(strayR.length === 0, 'no rear 三维 label falls off the stage');
+
+  /* the rails and the model still drag in 三维 */
+  const t0 = T.rear.t(), gL = T.rear.railGeom('L'), yL = T.rear.relY(gL, 0);
+  R.stage.fire('pointerdown', { pointerId: 1, clientX: gL.x, clientY: yL + 4 });
+  R.stage.fire('pointermove', { pointerId: 1, clientX: gL.x, clientY: yL + 4 - 30 });
+  R.stage.fire('pointerup', { pointerId: 1, clientX: gL.x, clientY: yL + 4 - 30 });
+  const t1 = T.rear.t();
+  ok(t1.L > t0.L + 10 && Math.abs(t1.R - t0.R) < 1e-9,
+    'the left rail drags alone in 三维: L=' + t1.L.toFixed(1) + ' R=' + t1.R.toFixed(1));
+  R.stage.fire('pointerdown', { pointerId: 1, clientX: 218, clientY: 300 });
+  R.stage.fire('pointermove', { pointerId: 1, clientX: 218, clientY: 296 });
+  R.stage.fire('pointerup', { pointerId: 1, clientX: 218, clientY: 296 });
+  const t2 = T.rear.t(), dL = t2.L - t1.L, dR = t2.R - t1.R;
+  ok(dL > 3 && Math.abs(dL - dR) < 1e-6,
+    'dragging the rear model heaves both wheels in 三维 (+' + dL.toFixed(1) + ' mm each)');
 }
 
 /* ---- 12b. 后悬架: five-link live axle, two travel rails, its own charts ---- */
@@ -638,8 +758,8 @@ ok(stray.length === 0, 'no canvas label falls outside the stage' +
   ok(T.susp() === 'rear' && ab[1].className === 'on' && ab[0].className === '',
     'tapping 后悬架 lights it and moves the page to the live axle');
   ok(R.byId('board').className === 'rear', 'and the board switches to its rear layout');
-  ok(R.byId('views').children.map((b) => b.textContent).join('/') === '后视/侧视/俯视',
-    'the three views are relabelled 后视/侧视/俯视');
+  ok(R.byId('views').children.map((b) => b.textContent).join('/') === '后视/侧视/俯视/三维',
+    'the four views read 后视/侧视/俯视/三维');
   ok(R.soft.rec.fill - soft0 > 300, 'the rear shells rasterise offscreen: ' +
     (R.soft.rec.fill - soft0) + ' fills per frame');
 
@@ -941,7 +1061,7 @@ ok(stray.length === 0, 'no canvas label falls outside the stage' +
   ok(U.susp() === 'rear' && S.byId('board').className === 'rear',
     c[4] + ': ?susp=rear lands on the live axle');
   ok(U.curves().join('/') === c[3], c[4] + ': the rear chart row is ' + c[3]);
-  ok(S.byId('views').children.map((b) => b.textContent).join('/') === '后视/侧视/俯视',
+  ok(S.byId('views').children.map((b) => b.textContent).join('/') === '后视/侧视/俯视/三维',
     c[4] + ': the view buttons carry the rear labels');
   const on = S.byId('views').children.filter((b) => b.className === 'on')
     .map((b) => b.dataset.v).join();
@@ -969,6 +1089,170 @@ ok(stray.length === 0, 'no canvas label falls outside the stage' +
   ok(stray.length === 0, c[4] + ': no rear label falls off the stage' +
     (stray.length ? ' - ' + stray.map((s) => s.text + '@' + s.x.toFixed(0)).join(' ') : ''));
 });
+
+/* ---- 12d. 虚拟四轮定位：the two lower-arm eccentric sliders ---- */
+(function () {
+  const S = boot('?dbg=1'), U = S.sb.__app, GA = U.G;
+  ok(!!U.adj && !!GA.lca_adjust && !!GA.lca_adjust.front && !!GA.lca_adjust.rear,
+    'the mount-slot measurements ship in geometry.js');
+  const AF = S.byId('adjF'), AR = S.byId('adjR');
+  ok(!!AF && !!AR && !!S.byId('adjReset') && !!S.byId('adjFv') && !!S.byId('adjRv'),
+    'both eccentric sliders, their readouts and the reset button are in the panel');
+  const adjTitle = S.byId('adj').querySelector('span');
+  ok(!!adjTitle && adjTitle.textContent === '四轮定位模拟',
+    'the panel is titled 四轮定位模拟: ' + (adjTitle && adjTitle.textContent));
+  const helpBtn = S.byId('adjHelp'), noteEl = S.byId('adjNote');
+  ok(!!helpBtn && helpBtn.textContent === '?' && !!noteEl,
+    'a small ? button sits beside the title');
+  ok(noteEl.className === '' && /滑块为安装孔内偏心螺丝/.test(noteEl.textContent) &&
+     /灰虚线/.test(noteEl.textContent),
+    'the explanation stays folded until asked for');
+  helpBtn.onclick();
+  ok(noteEl.className === 'show' && helpBtn.className === 'on',
+    'clicking ? pops the explanation open');
+  helpBtn.onclick();
+  ok(noteEl.className === '' && helpBtn.className === '',
+    'clicking ? again folds it back');
+  ok(/#adjNote\s*\{[^}]*display:\s*none/.test(cssText) &&
+     /#adjNote\.show\s*\{\s*display:\s*block/.test(cssText),
+    'the popup is CSS-hidden until .show');
+  near(parseFloat(AF.min), -9.39, 0, 'front slider spans ±9.39 mm');
+  near(parseFloat(AR.min), -9.26, 0, 'rear slider spans ±9.26 mm');
+  near(parseFloat(AF.value), 5.02, 0.001, 'front slider starts at the measured +5.02 mm');
+  near(parseFloat(AR.value), -0.65, 0.001, 'rear slider starts at the measured −0.65 mm');
+  ok(S.byId('adjFv').textContent === '+5.02 mm' && S.byId('adjRv').textContent === '−0.65 mm',
+    'the readouts start at the factory positions: ' + S.byId('adjFv').textContent + ' / ' +
+    S.byId('adjRv').textContent);
+  ok(S.byId('adjFr').textContent === '±9.39 mm' && S.byId('adjRr').textContent === '±9.26 mm',
+    'each slider prints the measured slot half-travel beside its name');
+  ok(/#board\.rear\s*\+\s*#adj\s*\{[^}]*display:\s*none/.test(cssText),
+    '后悬架 hides the front eccentric panel');
+  ok(!U.adj.shifted(), 'the factory sliders start unshifted');
+  ok(!A.plots.some((c) => c.rec.ops.some((o) => o.type === 'stroke' && o.dash &&
+    o.dash.join() === '3,3' && o.path.length > 40)),
+    'at factory there is no reference curve on the charts');
+
+  /* Move the front pivot to the inboard end of its slot, as the input event does. */
+  const nStage = S.stage.rec.ops.length, nPlot0 = S.plots.map((c) => c.rec.ops.length);
+  AF.value = '9.39'; AF.oninput();
+  near(U.adj.sf(), 9.39, 0, 'input event moves the front pivot to +9.39 mm');
+  ok(U.adj.shifted(), 'and the app reports itself shifted');
+  ok(S.byId('adjFv').textContent === '+9.39 mm', 'the front readout follows to ' + S.byId('adjFv').textContent);
+  const p1 = U.wb.solve(U.st.th);
+  near(p1.travel - GA.factory_travel_mm, 0, 0.02,
+    'moving the eccentric leaves the wheel height where it was');
+  near(p1.sai, 12.0054, 0.01, 'front +9.39 mm: SAI follows the solver');
+  near(p1.caster, 4.4184, 0.01, 'front +9.39 mm: caster follows the solver');
+  near(p1.camber, 0.0957, 0.01, 'front +9.39 mm: camber follows the solver');
+  near(p1.toe, 0.1306, 0.01, 'front +9.39 mm: toe follows the solver');
+  const rows1 = S.byId('live').querySelectorAll('.r');
+  ok(rows1[0].querySelector('b').textContent === p1.sai.toFixed(2) + '°' &&
+     rows1[1].querySelector('b').textContent === p1.caster.toFixed(2) + '°' &&
+     rows1[2].querySelector('b').textContent === p1.camber.toFixed(2) + '°' &&
+     rows1[3].querySelector('b').textContent === p1.toe.toFixed(2) + '°',
+    'the live rows reprint every angle from the shifted pose');
+  ok(rows1[0].querySelector('em').className === 'ok' &&
+     rows1[1].querySelector('em').className === 'ok' &&
+     rows1[2].querySelector('em').className === 'ok' &&
+     rows1[3].querySelector('em').className === 'ok',
+    '+9.39 mm / rear factory: all four angles still sit inside tolerance at factory height');
+  S.plots.forEach((c, i) => {
+    const added = c.rec.ops.slice(nPlot0[i]);
+    const strokes = added.filter((o) => o.type === 'stroke' && o.path.length > 20);
+    const baseLine = strokes.filter((o) => o.dash && o.dash.join() === '3,3');
+    const main = strokes.filter((o) => o.style === ACCENT).sort((a, b) => b.path.length - a.path.length)[0];
+    ok(baseLine.length === 1 && baseLine[0].path.length >= 40 && baseLine[0].path.length <= 61 &&
+       baseLine[0].style !== ACCENT,
+      U.curves()[i] + ': a faint dashed factory-mount curve joins the chart (' +
+      (baseLine[0] ? baseLine[0].path.length : 0) + ' pts)');
+    ok(!!main && main.path.length === 121,
+      U.curves()[i] + ': the live shifted curve is still the long accent polyline');
+  });
+  near(p1.travel - GA.factory_travel_mm, 0, 0.02,
+    'wheel height held across the rebuild');
+
+  /* Now swing the rear pivot outboard as well: the two eccentrics push caster further out. */
+  AR.value = '-9.26'; AR.oninput();
+  near(U.adj.sr(), -9.26, 0, 'rear slider moves to -9.26 mm');
+  ok(S.byId('adjRv').textContent === '−9.26 mm', 'rear readout prints −9.26 mm');
+  const p2 = U.wb.solve(U.st.th);
+  near(p2.sai, 12.4841, 0.01, 'both eccentrics moved: SAI');
+  near(p2.caster, 5.2583, 0.01, 'both eccentrics moved: caster');
+  near(p2.camber, 0.1070, 0.01, 'both eccentrics moved: camber');
+  near(p2.toe, 0.1203, 0.01, 'both eccentrics moved: toe');
+
+  /* At 1.5″ lift the extremes claw three angles back but toe stays out (tie rod fixed). */
+  const lifts = S.byId('lifts').children;
+  lifts[1].onclick();
+  S.sb.flushRaf();
+  near(U.rel(), -38.1, 0.05, 'pressing 1.5″ lands the wheel at -38.1 mm');
+  const p3 = U.wb.solve(U.st.th);
+  near(p3.sai, 12.7196, 0.01, '1.5″ at +9.39/-9.26: SAI');
+  near(p3.caster, 3.7988, 0.01, '1.5″ at +9.39/-9.26: caster');
+  near(p3.camber, -0.1276, 0.01, '1.5″ at +9.39/-9.26: camber');
+  near(p3.toe, -0.2165, 0.01, '1.5″ at +9.39/-9.26: toe');
+  const cls3 = S.byId('live').querySelectorAll('.r').map((r) => r.querySelector('em').className);
+  ok(cls3.join() === 'ok,ok,ok,no',
+    '1.5″ with both eccentrics at the stops: SAI/caster/camber green, toe red');
+  ok(S.byId('read').textContent === '轮心行程：−038.1mm' &&
+     S.byId('lifts').children[1].className === 'on',
+    'the stage readout and 1.5″ pill stay in step: ' + S.byId('read').textContent);
+
+  /* One more inch: caster can no longer be brought back into the band. */
+  lifts[2].onclick();
+  S.sb.flushRaf();
+  const p4 = U.wb.solve(U.st.th);
+  const cls4 = S.byId('live').querySelectorAll('.r').map((r) => r.querySelector('em').className);
+  ok(p4.caster < 3.5 && cls4[1] === 'no',
+    '2.0″ at the eccentric limits leaves caster at ' + p4.caster.toFixed(2) + '° (out of band)');
+
+  /* Reset returns to the scanned mount positions at the same ride height. */
+  const nPlotReset = S.plots.map((c) => c.rec.ops.length);
+  S.byId('adjReset').onclick();
+  near(U.adj.sf(), 5.02, 0.001, 'reset restores the front factory position of +5.02 mm');
+  near(U.adj.sr(), -0.65, 0.001, 'reset restores the rear factory position of -0.65 mm');
+  near(parseFloat(AF.value), 5.02, 0.001, 'and the front slider snaps back');
+  near(parseFloat(AR.value), -0.65, 0.001, 'and the rear slider snaps back');
+  ok(!U.adj.shifted(), 'reset clears the shifted flag');
+  near(U.rel(), -50.8, 0.05, 'reset keeps the 2.0″ ride height instead of jumping');
+  const p5 = U.wb.solve(U.st.th);
+  const fw = new S.sb.Wishbone(GA);
+  const fp = fw.solveWheelHeight(GA.spec_pose.wheel_centre[2] - 50.8);
+  near(p5.sai, fp.sai, 0.001, 'after reset the pose matches the factory-mount solver');
+  near(p5.caster, fp.caster, 0.001, 'after reset caster matches the factory-mount solver');
+  near(p5.camber, fp.camber, 0.001, 'after reset camber matches the factory-mount solver');
+  near(p5.toe, fp.toe, 0.001, 'after reset toe matches the factory-mount solver');
+  S.plots.forEach((c, i) => {
+    const added = c.rec.ops.slice(nPlotReset[i]);
+    ok(!added.some((o) => o.type === 'stroke' && o.dash && o.dash.join() === '3,3' && o.path.length > 40),
+      U.curves()[i] + ': the reference curve disappears at factory positions');
+  });
+
+  /* Values beyond the slot are clamped, not accepted. */
+  AF.value = '50'; AF.oninput();
+  near(U.adj.sf(), 9.39, 0, 'a slider value past the slot is clamped to +9.39 mm');
+  ok(S.byId('adjFv').textContent === '+9.39 mm', 'and the readout shows the clamped position');
+  ok(S.stage.rec.bad.length === 0 && S.soft.rec.bad.length === 0 &&
+     S.plots.every((c) => c.rec.bad.length === 0),
+    'no canvas colour goes invalid while dragging the eccentrics');
+
+  /* Deep link reopens an exact eccentric setting and clamps it. */
+  const D = boot('?dbg=1&sf=9.39&sr=-9.26&lift=1.5'), W = D.sb.__app;
+  near(W.adj.sf(), 9.39, 0.001, '?sf=9.39 reopens the front eccentric');
+  near(W.adj.sr(), -9.26, 0.001, '?sr=-9.26 reopens the rear eccentric');
+  near(parseFloat(D.byId('adjF').value), 9.39, 0.001, 'and the slider takes that value');
+  near(D.byId('read').textContent === '轮心行程：−038.1mm' ? -38.1 : NaN, -38.1, 0.05,
+    'deep link with lift=1.5 lands on the same wheel height');
+  const dp = W.wb.solve(W.st.th);
+  near(dp.sai, 12.7196, 0.01, 'deep-linked shifted pose reproduces SAI');
+  near(dp.caster, 3.7988, 0.01, 'deep-linked shifted pose reproduces caster');
+  const C = boot('?dbg=1&sf=99&sr=-99'), V = C.sb.__app;
+  near(V.adj.sf(), 9.39, 0.001, '?sf past the slot clamps to +9.39 mm');
+  near(V.adj.sr(), -9.26, 0.001, '?sr past the slot clamps to -9.26 mm');
+  const R = boot('?dbg=1&susp=rear');
+  ok(!!R.sb.__app.adj && R.byId('board').className === 'rear',
+    'the rear axle still boots cleanly with the panel present but hidden by CSS');
+})();
 
 /* ---- 13. the package stays legal for the 小红书 小工具 container ---- */
 {
