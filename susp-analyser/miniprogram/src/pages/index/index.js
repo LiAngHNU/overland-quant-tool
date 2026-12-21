@@ -7,7 +7,10 @@
  */
 var GEO = require('../../engine/geometry');
 var KIN = require('../../engine/kinematics');
+var GEO_REAR = require('../../engine/geometry_rear');
+var KIN_REAR = require('../../engine/kinematics_rear');
 var MESH = require('../../engine/meshes');
+var MESH_REAR = require('../../engine/meshes_rear');
 var M3D = require('../../engine/mesh3d');
 var Stage = require('../../engine/stage');
 var CH = require('../../engine/charts');
@@ -25,21 +28,46 @@ var STAGE_MIN = 330, STAGE_MAX = 480, STAGE_FRAC = .54;
 var VEH = (GEO && GEO.vehicle) || { model: '', years: [] };
 var YEAR_NAMES = (VEH.years || []).map(function (y) { return y.name; });
 var STAGE_H = stageHeight();
+var ADJ = (GEO && GEO.lca_adjust) || null;
+var ADJ0 = ADJ ? {
+  f: ADJ.front.current_mm, r: ADJ.rear.current_mm,
+  hf: ADJ.front.half_travel_mm, hr: ADJ.rear.half_travel_mm
+} : { f: 0, r: 0, hf: 0, hr: 0 };
+var PAL0 = TH.palette('gold');
 
 function now() {
   return (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
 }
+function fmtShift(v) {
+  return (v >= 0 ? '+' : '−') + Math.abs(v).toFixed(2) + ' mm';
+}
+function clampShift(v, lim) { return Math.max(-lim, Math.min(lim, v)); }
 
 Page({
   data: {
     theme: 'gold',
     night: true,
     view: 'front',
+    susp: 'front',
+    accent: PAL0.accent,
+    line: PAL0.line,
     stageH: STAGE_H,
     chartH: CHART_H,
     carName: VEH.model || '',
     yearNames: YEAR_NAMES,
     yearIdx: 0,
+    hasAdj: !!ADJ,
+    adjF: ADJ0.f,
+    adjR: ADJ0.r,
+    adjMinF: -ADJ0.hf,
+    adjMaxF: ADJ0.hf,
+    adjMinR: -ADJ0.hr,
+    adjMaxR: ADJ0.hr,
+    adjFv: fmtShift(ADJ0.f),
+    adjRv: fmtShift(ADJ0.r),
+    adjFr: '±' + ADJ0.hf.toFixed(2) + ' mm',
+    adjRr: '±' + ADJ0.hr.toFixed(2) + ' mm',
+    adjNote: false,
     ready: false,
     err: ''
   },
@@ -49,23 +77,38 @@ Page({
     options = options || {};
     this._cell = null;
 
-    if (!GEO || !KIN.Wishbone || !MESH || !M3D) {
+    if (!GEO || !KIN.Wishbone || !GEO_REAR || !KIN_REAR.SolidAxle || !MESH || !MESH_REAR || !M3D) {
       this.setData({ err: '缺少几何数据，请先运行 miniprogram/build.py。' });
       return;
     }
-    /* 深链接优先于缓存：?v=side&theme=green&lift=2.5 与网页版同一套参数。 */
+    /* 深链接优先于缓存：?v=iso&susp=rear&theme=green&sf=..&sr=..&lift=2.5 与网页版同一套参数。 */
     var linked = (options.theme === 'green' || options.theme === 'gold') ? options.theme : null;
     var saved = null;
     try { saved = wx.getStorageSync(THEME_KEY); } catch (e) {}
     this._theme = linked || (saved === 'green' || saved === 'gold' ? saved : 'gold');
     this._lift = isFinite(parseFloat(options.lift)) ? parseFloat(options.lift) : null;
+    var sf = parseFloat(options.sf), sr = parseFloat(options.sr);
+    this._sf = isFinite(sf) ? clampShift(sf, ADJ0.hf) : null;
+    this._sr = isFinite(sr) ? clampShift(sr, ADJ0.hr) : null;
 
-    var view = (options.v && { front: 1, side: 1, top: 1 }[options.v]) ? options.v : 'front';
-    this.setData({
+    var view = (options.v && { front: 1, side: 1, top: 1, iso: 1 }[options.v]) ? options.v : 'front';
+    var susp = options.susp === 'rear' ? 'rear' : 'front';
+    var pal = TH.palette(this._theme);
+    var patch = {
       theme: this._theme,
       night: this._theme === 'gold',
-      view: view
-    });
+      view: view,
+      susp: susp,
+      accent: pal.accent,
+      line: pal.line
+    };
+    if (ADJ && (this._sf !== null || this._sr !== null)) {
+      var nf = this._sf !== null ? this._sf : ADJ0.f;
+      var nr = this._sr !== null ? this._sr : ADJ0.r;
+      patch.adjF = nf; patch.adjR = nr;
+      patch.adjFv = fmtShift(nf); patch.adjRv = fmtShift(nr);
+    }
+    this.setData(patch);
     this.applyNav(this._theme);
     this._onResize = function () { self.remeasure(); };
     wx.onWindowResize && wx.onWindowResize(this._onResize);
@@ -87,7 +130,8 @@ Page({
       self.boot(n.node, n);
       self._cell = cell(res[1]);
       if (self.data.view !== self.stage.view) self.stage.setView(self.data.view);
-      if (self._lift !== null) self.stage.setRel(-self._lift * 25.4);
+      if (self._lift !== null && self.stage.susp === 'front') self.stage.setRel(-self._lift * 25.4);
+      self.syncAdj(true);
       self.setData({ ready: true }, function () {
         self.paintCharts(true);
       });
@@ -114,8 +158,10 @@ Page({
     this._scrollAt = this._scroll || 0;
     this.node = node;
     this.stage = new Stage({
-      GEO: GEO, MESH: MESH, M3D: M3D, kin: KIN.kin, Wishbone: KIN.Wishbone,
+      GEO: GEO, GR: GEO_REAR, MESH: MESH, MR: MESH_REAR, M3D: M3D,
+      kin: KIN.kin, Wishbone: KIN.Wishbone, SolidAxle: KIN_REAR.SolidAxle,
       theme: this._theme, canvas: node, ctx: node.getContext('2d'), now: now,
+      view: this.data.view, susp: this.data.susp, sf: this._sf, sr: this._sr,
       raf: function (fn) { return raf(node, fn); },
       caf: function (id) { caf(node, id); },
       makeSoft: makeSoft,
@@ -137,6 +183,59 @@ Page({
     });
   },
 
+  /** 前/后悬架切换：画布与曲线图各自换一套模型，版式不动。 */
+  pickSusp: function (a) {
+    var self = this;
+    if (a && a.currentTarget && a.currentTarget.dataset) a = a.currentTarget.dataset.a;
+    if (!this.stage || (a !== 'front' && a !== 'rear') || a === this.data.susp ||
+        !this.stage.setSusp(a)) return;
+    this._pill = false;
+    this._chartRel = undefined;
+    this.setData({ susp: a }, function () {
+      self.paintCharts(true);
+    });
+  },
+
+  /* ------------------------------------------------------------------ adj */
+
+  syncAdj: function (sliders) {
+    if (!this.stage || !this.stage.ADJ) return;
+    var d = { adjFv: fmtShift(this.stage.sf), adjRv: fmtShift(this.stage.sr) };
+    if (sliders) { d.adjF = this.stage.sf; d.adjR = this.stage.sr; }
+    this.setData(d);
+  },
+
+  onAdjF: function (e) {
+    if (!this.stage || !this.stage.ADJ) return;
+    var v = parseFloat(e && e.detail ? e.detail.value : NaN);
+    if (!isFinite(v)) return;
+    this.stage.applyAdj(v, null);
+    this.syncAdj(false);
+    this.paintCharts(true);
+  },
+
+  onAdjR: function (e) {
+    if (!this.stage || !this.stage.ADJ) return;
+    var v = parseFloat(e && e.detail ? e.detail.value : NaN);
+    if (!isFinite(v)) return;
+    this.stage.applyAdj(null, v);
+    this.syncAdj(false);
+    this.paintCharts(true);
+  },
+
+  onAdjReset: function () {
+    if (!this.stage || !this.stage.ADJ) return;
+    this.stage.resetAdj();
+    this.syncAdj(true);
+    this.paintCharts(true);
+  },
+
+  onAdjHelp: function () {
+    this.setData({ adjNote: !this.data.adjNote });
+  },
+
+  noop: function () {},
+
   /* ----------------------------------------------------------------- touch */
 
   onTouch: function (e) {
@@ -154,22 +253,36 @@ Page({
     this._pinch = 0;
 
     if (e.type === 'touchstart') {
-      var s0 = this.local(t[0]);
+      var self = this, s0 = this.local(t[0]);
       var v = this.stage.viewAt(s0.x, s0.y);
       if (v) { this.pickView(v); return; }
-      var k = this.stage.presetAt(s0.x, s0.y);
-      if (k >= 0) {
-        this._pill = true;
-        this.stage.glideTo(this.stage.PRESETS[k].rel);
-        this.paintCharts(true);
-        return;
+      if (this.stage.susp === 'rear') {
+        var rp = this.stage.rearPresetAt(s0.x, s0.y);
+        if (rp) {
+          this._pill = true;
+          var rr = this.stage.PRESETS[rp.i].rel;
+          this.stage.glideRear(rr, rr, function () { self.paintCharts(); });
+          this.paintCharts(true);
+          return;
+        }
+      } else {
+        var k = this.stage.presetAt(s0.x, s0.y);
+        if (k >= 0) {
+          this._pill = true;
+          this.stage.glideTo(this.stage.PRESETS[k].rel, function () { self.paintCharts(); });
+          this.paintCharts(true);
+          return;
+        }
       }
       this._pill = false;
       this.stage.beginDrag(s0.x, s0.y);
       this.paintCharts();
       return;
     }
-    if (this._pill) return;
+    if (this._pill) {
+      if (e.type !== 'touchmove') this._pill = false;
+      return;
+    }
     var s1 = this.local(t[0]);
     if (e.type === 'touchmove') { this.stage.moveDrag(s1.x, s1.y); this.paintCharts(); }
     else { this._pill = false; this.stage.endDrag(s1.x, s1.y); this.paintCharts(true); }
@@ -182,8 +295,9 @@ Page({
   setTheme: function (name) {
     if (name !== 'green' && name !== 'gold') return;
     this._theme = name;
+    var pal = TH.palette(name);
     if (this.stage) this.stage.setTheme(name);
-    this.setData({ theme: name, night: name === 'gold' });
+    this.setData({ theme: name, night: name === 'gold', accent: pal.accent, line: pal.line });
     this.applyNav(name);
     try { wx.setStorageSync(THEME_KEY, name); } catch (e) {}
     this.paintCharts(true);
@@ -214,7 +328,7 @@ Page({
     if (!this._charts || !this.stage) return;
     var c = this._cell;
     if (!c || !c.ctx || !c.w) return;
-    var rel = this.stage.rel();
+    var rel = this.stage.chartRel();
     if (!force && this._chartRel !== undefined && Math.abs(rel - this._chartRel) < .35) return;
     this._chartRel = rel;
     this._charts.draw(c, this.stage.pose());
@@ -254,12 +368,21 @@ Page({
   onShareAppMessage: function () {
     return {
       title: '悬架升高改装计算器 · ' + GEO.vehicle.model + ' 升高后四轮定位怎么变',
-      path: '/pages/index/index?v=' + this.data.view + '&theme=' + this._theme
+      path: '/pages/index/index?' + this.shareQuery()
     };
   },
 
   onShareTimeline: function () {
-    return { title: '悬架升高改装计算器', query: 'v=' + this.data.view + '&theme=' + this._theme };
+    return { title: '悬架升高改装计算器', query: this.shareQuery() };
+  },
+
+  shareQuery: function () {
+    var q = 'v=' + this.data.view + '&theme=' + this._theme;
+    if (this.data.susp === 'rear') q += '&susp=rear';
+    if (this.stage && this.stage.ADJ && this.stage.adjShifted()) {
+      q += '&sf=' + this.stage.sf.toFixed(2) + '&sr=' + this.stage.sr.toFixed(2);
+    }
+    return q;
   }
 });
 

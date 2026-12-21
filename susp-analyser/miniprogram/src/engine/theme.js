@@ -11,12 +11,14 @@
 var PALETTES = {
   gold: {
     bg: '#0b0b0e', bg2: '#121219', card: '#17171d', card2: '#1e1e26', line: '#2c2c38',
-    txt: '#ece7db', dim: '#8d8977', accent: '#d9a441', good: '#6fd08c', bad: '#e8705f',
+    txt: '#ece7db', dim: '#8d8977', accent: '#d9a441', alt: '#68b0ff',
+    good: '#6fd08c', bad: '#e8705f',
     shell: '160,168,182', rubber: '92,96,110', alpha: .30
   },
   green: {
     bg: '#e7eee8', bg2: '#f3f7f3', card: '#fbfdfb', card2: '#edf3ee', line: '#ccdad1',
-    txt: '#15241c', dim: '#62756a', accent: '#1d7a5b', good: '#177a52', bad: '#b8402f',
+    txt: '#15241c', dim: '#62756a', accent: '#1d7a5b', alt: '#1556aa',
+    good: '#177a52', bad: '#b8402f',
     shell: '74,90,100', rubber: '118,128,136', alpha: .24
   }
 };

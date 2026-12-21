@@ -1,5 +1,11 @@
 <view class="app t-{{theme}}">
-  <view class="hd"><text class="h1">悬架升高改装计算器</text></view>
+  <view class="hd">
+    <text class="h1">悬架升高改装计算器</text>
+    <view class="ax">
+      <view class="ab {{susp === 'front' ? 'on' : ''}}" data-a="front" bindtap="pickSusp">前悬架</view>
+      <view class="ab ab2 {{susp === 'rear' ? 'on' : ''}}" data-a="rear" bindtap="pickSusp">后悬架</view>
+    </view>
+  </view>
 
   <view class="card err" wx:if="{{err}}">{{err}}</view>
 
@@ -33,7 +39,38 @@
         <!-- 视角开关与行程药丸都画在画布里（engine/stage.js），上面不放任何悬浮层。 -->
         <view class="load" wx:if="{{!ready}}"><text>正在装配模型…</text></view>
       </view>
-      <view class="tip">上下拖动左侧滑轨改升高，按住车轮上下拖动看轮胎行程</view>
+      <view class="tip">{{susp === 'rear' ? '左右两条滑轨分别调两轮高度，按住车桥上下拖动可同时升降' : '上下拖动左侧滑轨改升高，按住车轮上下拖动看轮胎行程'}}</view>
+
+      <!-- 四轮定位模拟与网页版同位：摆在舞台卡片内、曲线卡之前，顶部一道分隔线；后悬架整块隐藏
+           （等同网页版 #board.rear + #adj）。行样式用 .arow，不能叫 .ar：车型下拉的三角箭头已占用 .ar。 -->
+      <view class="adj" wx:if="{{hasAdj && susp === 'front'}}">
+        <view class="ah">
+          <text class="at">四轮定位模拟</text>
+          <view class="help {{adjNote ? 'on' : ''}}" bindtap="onAdjHelp">?</view>
+          <view class="reset" bindtap="onAdjReset">复位原厂</view>
+        </view>
+        <view class="arow">
+          <view class="ak">
+            <text class="an">前安装点</text>
+            <text class="ai">{{adjFr}}</text>
+            <text class="av">{{adjFv}}</text>
+          </view>
+          <slider class="as" min="{{adjMinF}}" max="{{adjMaxF}}" step="0.01" value="{{adjF}}"
+            activeColor="{{accent}}" backgroundColor="{{line}}" block-color="{{accent}}" block-size="20"
+            bindchanging="onAdjF" bindchange="onAdjF"></slider>
+        </view>
+        <view class="arow">
+          <view class="ak">
+            <text class="an">后安装点</text>
+            <text class="ai">{{adjRr}}</text>
+            <text class="av">{{adjRv}}</text>
+          </view>
+          <slider class="as" min="{{adjMinR}}" max="{{adjMaxR}}" step="0.01" value="{{adjR}}"
+            activeColor="{{accent}}" backgroundColor="{{line}}" block-color="{{accent}}" block-size="20"
+            bindchanging="onAdjR" bindchange="onAdjR"></slider>
+        </view>
+        <view class="note" wx:if="{{adjNote}}" catchtap="noop">滑块为安装孔内偏心螺丝相对孔心的位置（+ 向车内）。前束由转向拉杆调整，本模型保持转向拉杆不变；选好升高位置后拖动滑块即可查看能否调回原厂角度，曲线图中的灰虚线为原厂安装位参照。</view>
+      </view>
     </view>
 
     <view class="sec">四轮定位角度曲线</view>

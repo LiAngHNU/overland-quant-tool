@@ -3,7 +3,7 @@
 
 引擎的单一真源仍然是 viewer/：这里只做三件事
   1. src/ 原样拷到 dist/（页面、样式、手写引擎件）
-  2. viewer/ 的四个计算/渲染文件拷进 dist/engine/，把 window.* 改成 CommonJS 导出
+  2. viewer/ 的计算/渲染文件拷进 dist/engine/，把 window.* 改成 CommonJS 导出
   3. 核对配色三方一致（app.html / theme.js / app.wxss，含光照方向）、引用闭合、
      wxss 选择器可用、画布不被 DOM 压住、包体不超主包 2MB 上限
 """
@@ -18,11 +18,12 @@ VIEWER = HERE.parent / "viewer"
 SRC = HERE / "src"
 DIST = HERE / "dist"
 PKG_LIMIT = 2 * 1024 * 1024
-LIBS = ["geometry.js", "kinematics.js", "meshes.js", "mesh3d.js"]
+LIBS = ["geometry.js", "kinematics.js", "geometry_rear.js", "kinematics_rear.js",
+        "meshes.js", "meshes_rear.js", "mesh3d.js"]
 LOCAL = ["env.js", "base64.js", "theme.js", "stage.js", "charts.js"]
 
 TAIL = "})(typeof window === 'undefined' ? globalThis : window);"
-COLORS = ("bg", "bg2", "card", "card2", "line", "txt", "dim", "accent", "good", "bad")
+COLORS = ("bg", "bg2", "card", "card2", "line", "txt", "dim", "accent", "alt", "good", "bad")
 RAW = ("shell", "rubber", "alpha")
 
 problems = []
@@ -51,8 +52,16 @@ def to_geometry(t):
     return sub_once(t, "window.GEO = {", "module.exports = {", "geometry.js")
 
 
+def to_geometry_rear(t):
+    return sub_once(t, "window.GEO_REAR = {", "module.exports = {", "geometry_rear.js")
+
+
 def to_meshes(t):
     return sub_once(t, "window.MESH = {", "module.exports = {", "meshes.js")
+
+
+def to_meshes_rear(t):
+    return sub_once(t, "window.MESH_REAR = {", "module.exports = {", "meshes_rear.js")
 
 
 def to_kinematics(t):
@@ -60,6 +69,13 @@ def to_kinematics(t):
     return t + ("\n// 小程序没有 window，两个导出挂在 engine/env.js 的单一对象上。\n"
                 "var env = require('./env');\n"
                 "module.exports = { Wishbone: env.Wishbone, kin: env.kin };\n")
+
+
+def to_kinematics_rear(t):
+    t = sub_once(t, TAIL, "})(require('./env'));", "kinematics_rear.js")
+    return t + ("\n// 后悬架求解器同样挂在 engine/env.js 的单一对象上。\n"
+                "var env = require('./env');\n"
+                "module.exports = { SolidAxle: env.SolidAxle };\n")
 
 
 def to_mesh3d(t):
@@ -73,7 +89,9 @@ def to_mesh3d(t):
 
 
 PATCH = {"geometry.js": to_geometry, "meshes.js": to_meshes,
-         "kinematics.js": to_kinematics, "mesh3d.js": to_mesh3d}
+         "kinematics.js": to_kinematics, "geometry_rear.js": to_geometry_rear,
+         "meshes_rear.js": to_meshes_rear, "kinematics_rear.js": to_kinematics_rear,
+         "mesh3d.js": to_mesh3d}
 
 
 # ----------------------------------------------------------------------- build

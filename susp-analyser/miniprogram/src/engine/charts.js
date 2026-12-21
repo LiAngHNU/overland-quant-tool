@@ -1,41 +1,54 @@
-/* The curve card, ported from viewer/app.js's series() / chart().
+/* The curve card, ported from viewer/app.js's chart() / rearChart().
  *
- * The web page wrote the caption row (<b>current</b> <i>standard</i> / 偏差) into a DOM node under
- * each canvas. That row moves with the drag, so it is drawn here instead and the canvas is 32 px
- * taller to hold it - which keeps the whole curve card out of setData. The 16 px above the plot is
- * the curve's own name, which the page had in a DOM node *above* the canvas: inside a mini program
- * card that node gets painted over by the canvas' native layer, so it moved in here too.
+ * The web page wrote the caption row (<b>current</b> <i>standard</i> / 偏差, and the rear readouts)
+ * into DOM nodes under each canvas. That row moves with the drag, so it is drawn here instead and
+ * the canvas is 32 px taller to hold it - which keeps the whole curve card out of setData. The
+ * 16 px above the plot is the curve's own name, which the page had in a DOM node *above* the
+ * canvas: inside a mini program card that node gets painted over by the canvas' native layer, so
+ * it moved in here too. Rear charts share this one full-width canvas and switch their series and
+ * captions on the active axle.
  */
 var signed = function (v, d) { return (v >= 0 ? '+' : '−') + Math.abs(v).toFixed(d); };
 
 var CURVES = [['sai_deg', '主销内倾'], ['caster_deg', '主销后倾'],
               ['camber_deg', '前轮外倾'], ['toe_deg', '前轮前束']];
-var VIEW_CURVES = { front: ['sai_deg', 'camber_deg'], side: ['caster_deg'], top: ['toe_deg'] };
+var VIEW_CURVES = { front: ['sai_deg', 'camber_deg'], side: ['caster_deg'],
+                    top: ['toe_deg'], iso: ['sai_deg', 'camber_deg'] };
+var REAR_VIEW_CURVES = { top: ['thrust'], side: ['placeholder'],
+                         front: ['camber'], iso: ['camber'] };
+var R_TITLE = { camber: '左右车轮外倾角', placeholder: '侧视曲线（待定义）', thrust: '后桥推力角' };
 var NAME = {};
 CURVES.forEach(function (c) { NAME[c[0]] = c[1]; });
 
 function Charts(st) {
   this.st = st;
-  this.SER = null;
+  this.RSER = null;
 }
 
 var C = Charts.prototype;
 
-/** One solve per sample, cached: the domain does not change once the hard points are fixed. */
-C.series = function () {
-  if (this.SER) return this.SER;
-  var st = this.st, wb = st.wb, n = 121, t = [], s = {};
-  CURVES.forEach(function (c) { s[c[0]] = []; });
+/** Front curves come straight from the stage, which invalidates them when the eccentrics move. */
+C.series = function () { return this.st.series(); };
+
+/** Rear curves: wheel-height difference tL - tR with the mean held at the factory pose. */
+C.rearSeries = function () {
+  if (this.RSER) return this.RSER;
+  var st = this.st, axle = st.axle, range = st.RANGE || [-200, 200];
+  var n = 81, d = [], s = { camberL: [], camberR: [], thrust: [] };
   for (var i = 0; i < n; i++) {
-    var p = wb.solve(st.LO_TH + (st.HI_TH - st.LO_TH) * i / (n - 1));
-    if (!p) continue;
-    t.push(p.travel - st.FAC);
-    CURVES.forEach(function (c) { s[c[0]].push(p[c[0].slice(0, -4)]); });
+    var diff = range[0] + (range[1] - range[0]) * i / (n - 1);
+    var p = axle.solve(diff / 2, -diff / 2);
+    d.push(diff);
+    s.camberL.push(p.camberL); s.camberR.push(p.camberR); s.thrust.push(p.thrust);
   }
-  return (this.SER = { t: t, s: s });
+  return (this.RSER = { d: d, s: s });
 };
 
-C.keys = function () { return VIEW_CURVES[this.st.view] || ['sai_deg']; };
+C.keys = function () {
+  var st = this.st;
+  if (st.susp === 'rear') return REAR_VIEW_CURVES[st.view] || ['camber'];
+  return VIEW_CURVES[st.view] || ['sai_deg'];
+};
 
 function specText(a) {
   return a.as_minutes ? Math.round(a.target_deg * 60) + '′ ± ' + Math.round(a.tol_deg * 60) + '′'
@@ -45,9 +58,9 @@ function specText(a) {
 /**
  * cell = { ctx, w, h } - the page owns the backing-store size and the dpr transform, so the plot
  * stays in CSS pixels here. Every curve of the current view is drawn into this one canvas: a
- * single-curve view (侧视/俯视) spans the full card width, a two-curve view (前视) splits it with
- * the web page's 10px gutter. Two DOM canvases would be resized by the view switch, and the
- * simulator's native canvas layer does not follow a reflow - one fixed full-width canvas avoids it.
+ * single-curve view spans the full card width, a two-curve view splits it with the web page's
+ * 10px gutter. Two DOM canvases would be resized by the view switch, and the simulator's native
+ * canvas layer does not follow a reflow - one fixed full-width canvas avoids it.
  */
 var GAP = 10;
 
@@ -56,17 +69,28 @@ C.draw = function (cell, pose) {
   if (!c || !cell.w || !cell.h || !pose || !n) return;
   var sub = n > 1 ? (cell.w - GAP * (n - 1)) / n : cell.w;
   c.clearRect(0, 0, cell.w, cell.h);
-  for (var i = 0; i < n; i++) this.one(cell, keys[i], pose, i * (sub + GAP), sub);
+  for (var i = 0; i < n; i++) {
+    if (this.st.susp === 'rear') this.rearOne(cell, keys[i], pose, i * (sub + GAP), sub);
+    else this.one(cell, keys[i], pose, i * (sub + GAP), sub);
+  }
 };
 
 C.one = function (cell, key, pose, x, w) {
   var st = this.st, c = cell.ctx, h = cell.h, P = st.PAL;
   var S = this.series(), a = st.SPEC[key], yv = S.s[key];
-  if (!S.t.length) return;
+  if (!S.t.length || !a || !yv) return;
   var x0 = 38, x1 = w - 10, y0 = 28, y1 = h - 52;
   var tx = Math.min.apply(null, S.t), tX = Math.max.apply(null, S.t);
   var band = [a.target_deg - a.tol_deg, a.target_deg + a.tol_deg];
   var lo = Math.min.apply(null, yv), hi = Math.max.apply(null, yv);
+  var base = st.baseSeries ? st.baseSeries() : null, bi, bv;
+  if (base) {
+    for (bi = 0; bi < base.t.length; bi++) {
+      bv = base.s[key][bi];
+      if (bv === null || bv === undefined || !isFinite(bv)) continue;
+      if (bv < lo) lo = bv; if (bv > hi) hi = bv;
+    }
+  }
   lo = Math.min(lo, band[0]) - Math.max((hi - lo) * .12, .05);
   hi = Math.max(hi, band[1]) + Math.max((hi - lo) * .12, .05);
   if (!(hi > lo) || !(tX > tx)) return;
@@ -114,6 +138,20 @@ C.one = function (cell, key, pose, x, w) {
     c.beginPath(); c.moveTo(X(pr.rel), y1); c.lineTo(X(pr.rel), y1 + 4); c.stroke();
   });
 
+  /* Once the eccentrics move, the factory-mount curve stays on as a faint dashed reference. */
+  if (base) {
+    c.beginPath();
+    var started = false;
+    for (bi = 0; bi < base.t.length; bi++) {
+      bv = base.s[key][bi];
+      if (bv === null || bv === undefined || !isFinite(bv)) continue;
+      if (!started) { c.moveTo(X(base.t[bi]), Y(bv)); started = true; }
+      else c.lineTo(X(base.t[bi]), Y(bv));
+    }
+    c.setLineDash([3, 3]); c.strokeStyle = st.fade(P.dim, .7); c.lineWidth = 1.2;
+    c.lineJoin = 'round'; c.stroke(); c.setLineDash([]);
+  }
+
   c.beginPath();
   for (var i = 0; i < yv.length; i++) {
     if (!isFinite(yv[i]) || !isFinite(S.t[i])) continue;
@@ -137,6 +175,114 @@ C.one = function (cell, key, pose, x, w) {
   c.textAlign = 'left'; c.font = '9.5px sans-serif'; c.fillStyle = st.fade(P.dim, .9);
   c.fillText('标准 ' + specText(a), x0, h - 8);
   c.restore();
+};
+
+/* ------------------------------------------------------------------ rear */
+
+C.rearOne = function (cell, key, pose, x, w) {
+  var st = this.st, c = cell.ctx, h = cell.h, P = st.PAL;
+  c.save();
+  c.translate(x, 0);
+  c.beginPath(); c.rect(0, 0, w, h); c.clip();
+  c.font = 'bold 11px sans-serif'; c.textAlign = 'left'; c.textBaseline = 'alphabetic';
+  c.fillStyle = P.txt;
+  c.fillText(R_TITLE[key] || '', 0, 17);
+  if (key === 'placeholder') { this.placeholder(c, pose, w, h); c.restore(); return; }
+
+  var S = this.rearSeries(), series, cols, i, j;
+  if (key === 'camber') {
+    series = [S.s.camberL, S.s.camberR]; cols = [P.accent, P.alt];
+  } else {
+    series = [S.s.thrust]; cols = [P.accent];
+  }
+  var x0 = 38, x1 = w - 10, y0 = 28, y1 = h - 52;
+  var lo = 1e9, hi = -1e9;
+  for (i = 0; i < series.length; i++) for (j = 0; j < series[i].length; j++) {
+    var v = series[i][j];
+    if (v < lo) lo = v; if (v > hi) hi = v;
+  }
+  lo = Math.min(lo, 0); hi = Math.max(hi, 0);
+  var pad = Math.max((hi - lo) * .12, .05);
+  lo -= pad; hi += pad;
+  if (!(hi > lo)) { c.restore(); return; }
+  var d0 = S.d[0], d1 = S.d[S.d.length - 1];
+  var X = function (v) { return x0 + (v - d0) / (d1 - d0) * (x1 - x0); };
+  var Y = function (v) { return y1 - (v - lo) / (hi - lo) * (y1 - y0); };
+
+  c.setLineDash([4, 4]); c.strokeStyle = st.fade(P.dim, .5); c.lineWidth = 1;
+  c.beginPath(); c.moveTo(x0, Y(0)); c.lineTo(x1, Y(0)); c.stroke();
+  c.setLineDash([]);
+
+  c.font = '9.5px sans-serif'; c.textAlign = 'right'; c.textBaseline = 'middle';
+  [hi, 0, lo].forEach(function (v) {
+    c.fillStyle = st.fade(P.dim, .9);
+    c.fillText(v.toFixed(2) + '°', x0 - 5, Y(v));
+  });
+  c.textBaseline = 'alphabetic';
+  [[d0, 'left'], [0, 'center'], [d1, 'right']].forEach(function (v) {
+    c.textAlign = v[1];
+    c.fillStyle = st.fade(P.dim, .9);
+    c.fillText((v[0] > 0 ? '+' : '') + v[0].toFixed(0) + (v[1] === 'right' ? ' mm' : ''),
+      X(v[0]), h - 38);
+  });
+  c.textAlign = 'center';
+  c.fillStyle = st.fade(P.dim, .6);
+  c.fillText('右高', X(-100), y0 + 6);
+  c.fillText('左高', X(100), y0 + 6);
+  c.strokeStyle = st.fade(P.dim, .35); c.lineWidth = 1;
+  c.beginPath(); c.moveTo(X(0), y0); c.lineTo(X(0), y1); c.stroke();
+
+  for (i = 0; i < series.length; i++) {
+    c.beginPath();
+    for (j = 0; j < series[i].length; j++) {
+      j ? c.lineTo(X(S.d[j]), Y(series[i][j])) : c.moveTo(X(S.d[j]), Y(series[i][j]));
+    }
+    c.strokeStyle = cols[i]; c.lineWidth = 2; c.lineJoin = 'round'; c.stroke();
+  }
+
+  var diff = pose.travelL - pose.travelR, cx = X(diff);
+  c.setLineDash([2, 3]); c.strokeStyle = st.fade(P.dim, .55); c.lineWidth = 1;
+  c.beginPath(); c.moveTo(cx, y0); c.lineTo(cx, y1); c.stroke(); c.setLineDash([]);
+  var cur = key === 'camber' ? [pose.camberL, pose.camberR] : [pose.thrust];
+  for (i = 0; i < cur.length; i++) {
+    c.beginPath(); c.arc(cx, Y(cur[i]), 4, 0, 6.2832);
+    c.fillStyle = cols[i]; c.fill();
+    c.strokeStyle = P.card; c.lineWidth = 1.6; c.stroke();
+  }
+
+  c.textBaseline = 'alphabetic'; c.font = 'bold 10.5px sans-serif';
+  if (key === 'camber') {
+    c.textAlign = 'left'; c.fillStyle = P.txt;
+    c.fillText('左 ' + pose.camberL.toFixed(2) + '°', x0, h - 21);
+    c.textAlign = 'right'; c.fillText('右 ' + pose.camberR.toFixed(2) + '°', x1, h - 21);
+    c.textAlign = 'left'; c.font = '9.5px sans-serif'; c.fillStyle = st.fade(P.dim, .9);
+    c.fillText('轮高差 ' + signed(diff, 1) + ' mm', x0, h - 8);
+  } else {
+    c.textAlign = 'left'; c.fillStyle = P.txt;
+    c.fillText(pose.thrust.toFixed(2) + '°', x0, h - 21);
+    c.textAlign = 'right'; c.font = '9.5px sans-serif'; c.fillStyle = st.fade(P.dim, .9);
+    c.fillText('基准 ' + (st.REF ? st.REF.thrust_deg.toFixed(2) : '0.00') + '°', x1, h - 21);
+    c.fillText('偏差 ' + signed(pose.thrust - (st.REF ? st.REF.thrust_deg : 0), 2) + '°', x1, h - 8);
+  }
+  c.restore();
+};
+
+C.placeholder = function (c, pose, w, h) {
+  var st = this.st, P = st.PAL, top = 30, bot = h - 46, cy = (top + bot) / 2;
+  c.setLineDash([5, 5]); c.strokeStyle = st.fade(P.dim, .45); c.lineWidth = 1;
+  c.beginPath(); c.moveTo(12, top); c.lineTo(w - 12, top); c.lineTo(w - 12, bot);
+  c.lineTo(12, bot); c.closePath(); c.stroke(); c.setLineDash([]);
+  c.font = '11.5px sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
+  c.fillStyle = st.fade(P.dim, .95);
+  c.fillText('侧视曲线占位 · 待定义', w / 2, cy - 6);
+  c.font = '9.5px sans-serif';
+  c.fillStyle = st.fade(P.dim, .8);
+  c.fillText('减震长度 左 ' + pose.shockL.toFixed(1) + ' / 右 ' + pose.shockR.toFixed(1) + ' mm',
+             w / 2, cy + 12);
+  c.textBaseline = 'alphabetic'; c.fillStyle = st.fade(P.dim, .9);
+  c.fillText('占位', w / 2, h - 21);
+  c.fillText('减震 左 ' + pose.shockL.toFixed(1) + ' mm / 右 ' + pose.shockR.toFixed(1) + ' mm',
+             w / 2, h - 8);
 };
 
 module.exports = { Charts: Charts, CURVES: CURVES, VIEW_CURVES: VIEW_CURVES, NAME: NAME };

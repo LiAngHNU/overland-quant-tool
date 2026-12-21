@@ -6,6 +6,10 @@
  * canvas instead and the page only calls setData for the view switch. The pill hit boxes come back
  * out of the same layout pass, so what you tap is exactly what was painted.
  *
+ * Both axles live here: the front double wishbone with one travel rail, and the rear five-link
+ * live axle with two rails and its own charts. The eccentric-bolt mount shift of the front lower
+ * arm is carried by this.wb, rebuilt whenever the page moves one of the two sliders.
+ *
  * ctx-injected throughout (no document, no window) so test-mp.js can run it against a recording
  * stub in Node, the same way test-app.js covers the web page.
  */
@@ -18,9 +22,14 @@ var FONT = 'sans-serif';
 /* app.js's own constants. LO is the grey model's resolution as a fraction of the overlay's,
    drawPx / dragPx are the sub-pixel triangle cull - coarser while a finger is down. */
 var LO = 0.62, DRAW_PX = 1.1, DRAG_PX = 2.2;
-var THUMB_R = 13, TOE_GAIN = 12;
+var THUMB_R = 13, TOE_GAIN = 12, CAMBER_GAIN = 5, THRUST_GAIN = 10;
+var REAR_RAIL = 84, RPILL_W = 25;
 /* #live: 2x2 grid of (label + delta) over value, at the offsets app.html gives the chip. */
 var LIVE = { x0: 0, y0: 58, cw: 62, rh: 26, gx: 9, gy: 3, px: 8, pt: 6, pb: 5 };
+var S45 = Math.SQRT2 / 2;
+
+var CURVES = [['sai_deg', '主销内倾'], ['caster_deg', '主销后倾'],
+              ['camber_deg', '前轮外倾'], ['toe_deg', '前轮前束']];
 
 function clamp(v, lo, hi) { return v < lo ? lo : v > hi ? hi : v; }
 function signed(v, d) { return (v >= 0 ? '+' : '−') + Math.abs(v).toFixed(d); }
@@ -43,22 +52,65 @@ function rrect(c, x, y, w, h, r) {
   c.closePath();
 }
 
+/* Grid footprint for the 三维 ground plane, rounded out to whole steps of 100 mm (200 mm once
+   the span gets long) so the lines read as a scale rather than arbitrary strokes. */
+function footBounds(x0, x1, y0, y1) {
+  var span = Math.max(x1 - x0, y1 - y0), s = 100;
+  while (span / s > 12) s *= 2;
+  return { x0: Math.floor(x0 / s) * s, x1: Math.ceil(x1 / s) * s,
+           y0: Math.floor(y0 / s) * s, y1: Math.ceil(y1 / s) * s, step: s };
+}
+
 /* ------------------------------------------------------------------ model */
 
 function Stage(o) {
-  var G = o.GEO;
+  var G = o.GEO, GR = o.GR;
   this.o = o;
   this.G = G;
+  this.GR = GR;
   this.K = o.kin;
   this.M3D = o.M3D;
+  this.MESH = o.MESH;
+  this.MR = o.MR;
   this.ctx = o.ctx;
-  this.wb = new o.Wishbone(G);
   this.FAC = G.factory_travel_mm;
   this.SPEC = G.align;
   this.RAIL = TH.LAYOUT.rail;
   this.INSET = TH.LAYOUT.inset;
+  this.REAR_RAIL = REAR_RAIL;
+  this.thumbR = THUMB_R;
 
-  this.th = 0; this.view = 'front'; this.zoom = 1;
+  /* The lower-arm pivots slide along the measured eccentric-bolt slots. Both the live solver and
+     the fixed factory-mount reference start from the scanned mount positions. */
+  this.ADJ = G.lca_adjust || null;
+  this.FSHIFT = this.ADJ ? { front: this.ADJ.front.current_mm, rear: this.ADJ.rear.current_mm }
+                         : { front: 0, rear: 0 };
+  this.sf = this.FSHIFT.front;
+  this.sr = this.FSHIFT.rear;
+  if (this.ADJ) {
+    if (o.sf !== undefined && o.sf !== null && isFinite(o.sf))
+      this.sf = clamp(o.sf, -this.ADJ.front.half_travel_mm, this.ADJ.front.half_travel_mm);
+    if (o.sr !== undefined && o.sr !== null && isFinite(o.sr))
+      this.sr = clamp(o.sr, -this.ADJ.rear.half_travel_mm, this.ADJ.rear.half_travel_mm);
+    this.wbBase = new o.Wishbone(G, { front: this.FSHIFT.front, rear: this.FSHIFT.rear });
+    this.wb = (Math.abs(this.sf - this.FSHIFT.front) > 1e-9 ||
+               Math.abs(this.sr - this.FSHIFT.rear) > 1e-9)
+      ? new o.Wishbone(G, { front: this.sf, rear: this.sr }) : this.wbBase;
+  } else {
+    this.wbBase = new o.Wishbone(G);
+    this.wb = this.wbBase;
+  }
+
+  if (GR && o.SolidAxle) {
+    this.axle = new o.SolidAxle(GR);
+    this.RANGE = GR.travel_range_mm;
+    this.REF = GR.reference;
+  }
+
+  this.susp = o.susp === 'rear' ? 'rear' : 'front';
+  this.th = 0; this.tL = 0; this.tR = 0;
+  this.view = VIEWS[o.view] ? o.view : 'front';
+  this.zoom = 1;
   this.cam = null; this.W = 0; this.H = 0; this.ms = 0;
   this.soft = null; this.softCtx = null;
   this.dragging = false;
@@ -66,6 +118,8 @@ function Stage(o) {
   this.presets = [];
   this._theme = null;
   this._draw = null;
+  this._SER = null; this._BASER = null;
+  this.RPTS = null;
 
   this._limits();
   this.setTheme(o.theme || 'gold');
@@ -77,10 +131,24 @@ var P = Stage.prototype;
 /** The rail's span and where the presets fall on it - the same derivation app.js does at boot. */
 P._limits = function () {
   var wb = this.wb, G = this.G;
-  var at = wb.solveWheelHeight(G.spec_pose.wheel_centre[2]) || wb.solve(0);
+  this.Z_SPEC = G.spec_pose.wheel_centre[2];
+  var at = wb.solveWheelHeight(this.Z_SPEC) || wb.solve(0);
   this.AT_SPEC = at;
-  this.Z_SPEC = at.wheelCentre[2];
+  var atBase = this.wbBase.solveWheelHeight(this.Z_SPEC) || this.wbBase.solve(0);
+  this.AT_BASE = atBase;                 // factory-mount pose, kept as the datum after rebuilds
+  this.Z_FACTORY = this.contact(atBase)[2];
 
+  /* A lift kit raises the body, so relative to the chassis the wheel drops: the marked ride
+     heights all sit on the droop side of the scale. */
+  this.PRESETS = [0, 1.5, 2.0, 2.5, 3.0].map(function (inch) {
+    return { rel: -inch * 25.4, label: inch ? inch.toFixed(1) + '″' : '原厂' };
+  });
+  this._domain();
+};
+
+/** Stroke limits and the theta window for the current lower-arm mount shift. */
+P._domain = function () {
+  var wb = this.wb, at = this.AT_SPEC;
   var W0 = wb.angleWindow();
   this.W0 = W0;
   var EW = [wb.solve(W0[0]).travel - this.FAC, wb.solve(W0[1]).travel - this.FAC];
@@ -93,13 +161,6 @@ P._limits = function () {
   var d = this.poseAtRel(this.REL_DROP), b = this.poseAtRel(this.REL_BUMP);
   this.LO_TH = Math.min(d.theta, b.theta);
   this.HI_TH = Math.max(d.theta, b.theta);
-  this.Z_FACTORY = this.contact(at)[2];
-
-  /* A lift kit raises the body, so relative to the chassis the wheel drops: the marked ride
-     heights all sit on the droop side of the scale. */
-  this.PRESETS = [0, 1.5, 2.0, 2.5, 3.0].map(function (inch) {
-    return { rel: -inch * 25.4, label: inch ? inch.toFixed(1) + '″' : '原厂' };
-  });
 };
 
 P._seek = function () {
@@ -109,8 +170,78 @@ P._seek = function () {
 
 P.poseAtRel = function (r) { return this.wb.solveWheelHeight(this.Z_SPEC + r) || null; };
 P.solve = function (th) { return this.wb.solve(th); };
-P.pose = function () { return this.wb.solve(this.th); };
-P.rel = function () { var s = this.pose(); return s ? s.travel - this.FAC : 0; };
+P.pose = function () {
+  if (this.susp === 'rear') return this.axle ? this.axle.solve(this.tL, this.tR) : null;
+  return this.wb.solve(this.th);
+};
+P.rel = function () { var s = this.wb.solve(this.th); return s ? s.travel - this.FAC : 0; };
+/** The scalar the charts throttle on: front travel, or rear wheel-height difference. */
+P.chartRel = function () {
+  if (this.susp === 'rear') return this.tL - this.tR;
+  return this.rel();
+};
+
+P.rebuild = function () {
+  if (!this.ADJ) return;
+  this.wb = new this.o.Wishbone(this.G, { front: this.sf, rear: this.sr });
+  this.AT_SPEC = this.wb.solveWheelHeight(this.Z_SPEC) || this.wb.solve(0);
+  this._domain();
+  this._SER = null; this._BASER = null;
+};
+
+P.adjShifted = function () {
+  return !!this.ADJ && (Math.abs(this.sf - this.FSHIFT.front) > 1e-6 ||
+                        Math.abs(this.sr - this.FSHIFT.rear) > 1e-6);
+};
+
+/** Move the eccentric bolts, keep the wheel at the same height, and repaint. */
+P.applyAdj = function (sf, sr) {
+  if (!this.ADJ) return;
+  this.cancelGlide();
+  var relNow = this.rel();
+  if (sf !== null && sf !== undefined && isFinite(sf))
+    this.sf = clamp(sf, -this.ADJ.front.half_travel_mm, this.ADJ.front.half_travel_mm);
+  if (sr !== null && sr !== undefined && isFinite(sr))
+    this.sr = clamp(sr, -this.ADJ.rear.half_travel_mm, this.ADJ.rear.half_travel_mm);
+  this.rebuild();
+  var s = this.poseAtRel(this.clampRel(relNow));
+  if (s) this.th = s.theta;
+  if (this.W && this.H) { this.fit(); this.draw(); }
+};
+
+P.resetAdj = function () {
+  if (!this.ADJ) return;
+  this.applyAdj(this.FSHIFT.front, this.FSHIFT.rear);
+};
+
+/** One solve per sample, cached: the domain does not change until the eccentric bolts move. */
+P.series = function () {
+  if (this._SER) return this._SER;
+  var wb = this.wb, n = 121, t = [], s = {};
+  CURVES.forEach(function (c) { s[c[0]] = []; });
+  for (var i = 0; i < n; i++) {
+    var p = wb.solve(this.LO_TH + (this.HI_TH - this.LO_TH) * i / (n - 1));
+    if (!p) continue;
+    t.push(p.travel - this.FAC);
+    CURVES.forEach(function (c) { s[c[0]].push(p[c[0].slice(0, -4)]); });
+  }
+  return (this._SER = { t: t, s: s });
+};
+
+/** Factory-mount reference curve, only while the eccentric bolts are moved away from stock. */
+P.baseSeries = function () {
+  if (!this.adjShifted()) return null;
+  if (this._BASER) return this._BASER;
+  var S = this.series(), n = 61, t = [], s = {}, i;
+  CURVES.forEach(function (c) { s[c[0]] = []; });
+  for (i = 0; i < n; i++) {
+    var rel = S.t[Math.round(i * (S.t.length - 1) / (n - 1))];
+    var p = this.wbBase.solveWheelHeight(this.Z_SPEC + rel);
+    t.push(rel);
+    CURVES.forEach(function (c) { s[c[0]].push(p ? p[c[0].slice(0, -4)] : null); });
+  }
+  return (this._BASER = { t: t, s: s });
+};
 
 /* ----------------------------------------------------------------- theme */
 
@@ -120,11 +251,12 @@ P.setTheme = function (name) {
   this.PAL = {
     metal: this.M3D.shadeStyle(T.shell, T.alpha, .34, .62, T.lightVec, .58),
     rubber: this.M3D.shadeStyle(T.rubber, Math.min(.4, T.alpha + .06), .28, .56, T.lightVec, .5),
-    dim: T.dim, accent: T.accent, card: T.card, card2: T.card2, txt: T.txt,
+    dim: T.dim, accent: T.accent, alt: T.alt, card: T.card, card2: T.card2, txt: T.txt,
     good: T.good, bad: T.bad,
     arm: T.arm, tube: T.tube, rod: T.rod, knu: T.knu, frame: T.frame
   };
   if (this.asm) this.asm.theme(this.PAL.metal, this.PAL.rubber, this.PAL.metal);
+  if (this.rasm) this.rasm.theme(this.PAL.metal, this.PAL.rubber, this.PAL.metal);
   this._theme = name;
   if (this.W) this.draw();
   return this;
@@ -134,20 +266,45 @@ P.setTheme = function (name) {
    lazily - which means it has to pick up the theme the constructor already installed. */
 P._assembly = function () {
   if (!this.asm) {
-    this.asm = new this.M3D.Assembly(this.G, this.o.MESH)
+    this.asm = new this.M3D.Assembly(this.G, this.MESH)
       .theme(this.PAL.metal, this.PAL.rubber, this.PAL.metal);
   }
   return this.asm;
 };
 
+P._rearAssembly = function () {
+  if (!this.rasm) {
+    this.rasm = new this.M3D.RearAssembly(this.GR, this.MR, { cap: 60000 });
+    this.rasm.theme(this.PAL.metal, this.PAL.rubber, this.PAL.metal);
+  }
+  return this.rasm;
+};
+
 /* ----------------------------------------------------------------- camera */
 
+/* Per view: the direction the camera looks and what it calls up. 俯视 has to give up world +Z,
+   since that is the axis it looks down, so the car's nose carries the top of the screen.
+   三维 is a true orthographic 45° view: the camera sits off the front-left corner, 45° round in
+   plan and 45° up, so depth and wheel travel read together. */
 var VIEWS = { front: { f: [1, 0, 0], up: [0, 0, 1] },
               side: { f: [0, 1, 0], up: [0, 0, 1] },
-              top: { f: [0, 0, -1], up: [-1, 0, 0] } };
-var VIEW_TABS = [['front', '前视'], ['side', '侧视'], ['top', '俯视']];
+              top: { f: [0, 0, -1], up: [-1, 0, 0] },
+              iso: { f: [0.5, 0.5, -S45], up: [0, 0, 1] } };
+/* 后视 stands behind the axle and looks forward, so the car's right hand is on screen right -
+   the mirror image of the front view, which looks rearward into the nose. */
+var REAR_VIEWS = { front: { f: [-1, 0, 0], up: [0, 0, 1] },
+                   side: { f: [0, 1, 0], up: [0, 0, 1] },
+                   top: { f: [0, 0, -1], up: [-1, 0, 0] },
+                   iso: { f: [-0.5, 0.5, -S45], up: [0, 0, 1] } };
+var VIEW_TABS = [['front', '前视'], ['side', '侧视'], ['top', '俯视'], ['iso', '三维']];
 /* 右上角的视角开关，尺寸照 app.html 的 #views：容器内边距 2、按钮 5px 8px、11px 字。 */
 var VU = { top: 9, right: 9, pad: 2, gap: 2, bh: 23, fs: 11, bpx: 8, rad: 8 };
+
+P.viewLabel = function (k) {
+  if (k === 'front') return this.susp === 'rear' ? '后视' : '前视';
+  for (var i = 0; i < VIEW_TABS.length; i++) if (VIEW_TABS[i][0] === k) return VIEW_TABS[i][1];
+  return k;
+};
 
 /**
  * 视角开关画进画布，而不是叠一层 DOM。
@@ -157,9 +314,12 @@ var VU = { top: 9, right: 9, pad: 2, gap: 2, bh: 23, fs: 11, bpx: 8, rad: 8 };
  * 层级关系也就只剩一种可能。
  */
 P.views = function () {
-  var ctx = this.ctx, T = this.T, i, w = [];
-  for (i = 0; i < VIEW_TABS.length; i++) w.push(this.measure(VIEW_TABS[i][1], VU.fs) + VU.bpx * 2);
-  var tw = VU.pad * 2 + w[0] + w[1] + w[2] + VU.gap * 2;
+  var ctx = this.ctx, T = this.T, i, w = [], labels = [];
+  for (i = 0; i < VIEW_TABS.length; i++) {
+    labels.push(this.viewLabel(VIEW_TABS[i][0]));
+    w.push(this.measure(labels[i], VU.fs) + VU.bpx * 2);
+  }
+  var tw = VU.pad * 2 + w[0] + w[1] + w[2] + w[3] + VU.gap * 3;
   var x0 = this.W - VU.right - tw, y0 = VU.top, h = VU.bh + VU.pad * 2;
 
   rrect(ctx, x0, y0, tw, h, VU.rad + VU.pad);
@@ -167,13 +327,14 @@ P.views = function () {
   ctx.strokeStyle = this.fade(T.dim, .38); ctx.lineWidth = 1; ctx.stroke();
 
   this._viewBox = { x: x0, y: y0, w: tw, h: h, xs: [] };
+  this._viewLabels = labels;
   for (i = 0, x = x0 + VU.pad; i < VIEW_TABS.length; i++) {
     var on = this.view === VIEW_TABS[i][0];
     if (on) {
       rrect(ctx, x, y0 + VU.pad, w[i], VU.bh, VU.rad);
       ctx.fillStyle = T.accent; ctx.fill();
     }
-    this.txt(VIEW_TABS[i][1], x + w[i] / 2, y0 + VU.pad + VU.bh / 2 + VU.fs * .36,
+    this.txt(labels[i], x + w[i] / 2, y0 + VU.pad + VU.bh / 2 + VU.fs * .36,
              on ? T.card : T.dim, VU.fs, 'center', on);
     this._viewBox.xs.push({ v: VIEW_TABS[i][0], a: x, b: x + w[i] });
     x += w[i] + VU.gap;
@@ -203,13 +364,13 @@ P.frameOf = function (pose) {
 };
 /** ET on the factory wheel: the hub plane the scan found is outboard of the tyre's mid-plane. */
 P.tyreMid = function (pose) {
-  var w = this.o.MESH.wheel;
+  var w = this.MESH.wheel;
   var et = w.et_mm === undefined ? 36 : w.et_mm;
   return this.K.add(pose.wheelCentre, this.K.mul(this.K.unit(pose.spinAxis), et));
 };
 /** The tread circle is tilted by camber, so "down" is projected into the wheel plane. */
 P.contact = function (pose) {
-  var K = this.K, h = pose.spinAxis, R = this.o.MESH.wheel.tyre_radius_mm;
+  var K = this.K, h = pose.spinAxis, R = this.MESH.wheel.tyre_radius_mm;
   var d = K.sub([0, 0, 1], K.mul(h, h[2])), l = K.len(d), c = this.tyreMid(pose);
   if (l < 1e-6) return K.add(c, [0, 0, -R]);
   return K.sub(c, K.mul(K.unit(d), R));
@@ -220,11 +381,13 @@ P.contact = function (pose) {
  * rescales while the finger moves. The loop runs once per resize / view change.
  */
 P.fit = function () {
-  var wb = this.wb, K = this.K, MESH = this.o.MESH, w = this.W, h = this.H;
+  if (this.susp === 'rear') return this.fitRear();
+  var wb = this.wb, K = this.K, MESH = this.MESH, w = this.W, h = this.H;
   var V = VIEWS[this.view] || VIEWS.front;
   var f = V.f, r = K.unit(K.cross(f, V.up)), u = K.cross(r, f);
   var area = { x: this.RAIL + 10, y: this.INSET, w: w - this.RAIL - 22, h: h - this.INSET - 30 };
   var lo = [1e9, 1e9], hi = [-1e9, -1e9], pts = [wb.uf, wb.ur, wb.lf, wb.lr, wb.su], i, j, a, k;
+  var bx0 = 1e9, bx1 = -1e9, by0 = 1e9, by1 = -1e9;
   for (i = 0; i <= 40; i++) {
     var s = wb.solve(this.LO_TH + (this.HI_TH - this.LO_TH) * i / 40);
     if (!s) continue;
@@ -245,6 +408,8 @@ P.fit = function () {
     var p = pts[i], x = K.dot(p, r), y = K.dot(p, u);
     if (x < lo[0]) lo[0] = x; if (x > hi[0]) hi[0] = x;
     if (y < lo[1]) lo[1] = y; if (y > hi[1]) hi[1] = y;
+    if (p[0] < bx0) bx0 = p[0]; if (p[0] > bx1) bx1 = p[0];
+    if (p[1] < by0) by0 = p[1]; if (p[1] > by1) by1 = p[1];
   }
   if (!(hi[0] > lo[0]) || !(hi[1] > lo[1]) || area.w <= 0 || area.h <= 0) return false;
   var px = Math.min(area.w / (hi[0] - lo[0]), area.h / (hi[1] - lo[1])) * .95 * this.zoom;
@@ -252,7 +417,60 @@ P.fit = function () {
   this.cam = { right: r, up: u, fwd: f,
                target: K.add(K.mul(r, (lo[0] + hi[0]) / 2), K.mul(u, (lo[1] + hi[1]) / 2)),
                off: [0, 0, 0], px: px,
-               cx: area.x + area.w / 2, cy: area.y + area.h / 2, area: area };
+               cx: area.x + area.w / 2, cy: area.y + area.h / 2, area: area,
+               foot: footBounds(bx0, bx1, by0, by1) };
+  return true;
+};
+
+/** The five-link envelope, solved once: the camera depends on geometry, not on the current travel. */
+P.rearPoints = function () {
+  if (this.RPTS) return this.RPTS;
+  var K = this.K, MR = this.MR, GR = this.GR, axle = this.axle;
+  var pts = [], ts = [this.RANGE[0], 0, this.RANGE[1]], i, j, k, a;
+  var R = MR.wheel.tyre_radius_mm * 1.02, hw = MR.wheel.section_width_mm / 2;
+  for (i = 0; i < 3; i++) for (j = 0; j < 3; j++) {
+    var pose = axle.solve(ts[i], ts[j]);
+    pts.push(pose.centre, pose.wheelL, pose.wheelR);
+    for (k in pose.points) pts.push(pose.points[k]);
+    var h = K.unit(pose.spinAxis), e = Math.abs(h[2]) < .9 ? [0, 0, 1] : [1, 0, 0];
+    var u1 = K.unit(K.sub(e, K.mul(h, K.dot(e, h)))), u2 = K.cross(h, u1);
+    for (var side = 0; side < 2; side++) {
+      var c = side ? pose.wheelR : pose.wheelL;
+      for (a = -1; a <= 1; a += 2) {
+        var c0 = K.add(c, K.mul(h, a * hw));
+        for (k = 0; k < 24; k++) {
+          var t = k / 24 * TAU;
+          pts.push(K.add(c0, K.add(K.mul(u1, R * Math.cos(t)), K.mul(u2, R * Math.sin(t)))));
+        }
+      }
+    }
+  }
+  for (k in GR.chassis) pts.push(GR.chassis[k]);
+  return (this.RPTS = pts);
+};
+
+P.fitRear = function () {
+  var K = this.K, MR = this.MR, axle = this.axle, w = this.W, h = this.H;
+  var V = REAR_VIEWS[this.view] || REAR_VIEWS.front;
+  var f = V.f, r = K.unit(K.cross(f, V.up)), u = K.cross(r, f);
+  var area = { x: REAR_RAIL + 4, y: this.INSET, w: w - 2 * (REAR_RAIL + 4), h: h - this.INSET - 30 };
+  var pts = this.rearPoints(), lo = [1e9, 1e9], hi = [-1e9, -1e9], i, a2, b2;
+  for (i = 0; i < pts.length; i++) {
+    a2 = K.dot(pts[i], r); b2 = K.dot(pts[i], u);
+    if (a2 < lo[0]) lo[0] = a2; if (a2 > hi[0]) hi[0] = a2;
+    if (b2 < lo[1]) lo[1] = b2; if (b2 > hi[1]) hi[1] = b2;
+  }
+  if (!(hi[0] > lo[0]) || !(hi[1] > lo[1]) || area.w <= 0 || area.h <= 0) return false;
+  var f0 = axle.solve(0, 0), fR = MR.wheel.tyre_radius_mm * 1.02, fhw = MR.wheel.section_width_mm / 2 + 30;
+  var fx0 = Math.min(f0.wheelL[0], f0.wheelR[0]) - fR, fx1 = Math.max(f0.wheelL[0], f0.wheelR[0]) + fR;
+  var fy0 = Math.min(f0.wheelL[1], f0.wheelR[1]) - fhw, fy1 = Math.max(f0.wheelL[1], f0.wheelR[1]) + fhw;
+  var px = Math.min(area.w / (hi[0] - lo[0]), area.h / (hi[1] - lo[1])) * .95 * this.zoom;
+  if (!isFinite(px) || px <= 0) return false;
+  this.cam = { right: r, up: u, fwd: f,
+               target: K.add(K.mul(r, (lo[0] + hi[0]) / 2), K.mul(u, (lo[1] + hi[1]) / 2)),
+               off: [0, 0, 0], px: px,
+               cx: area.x + area.w / 2, cy: area.y + area.h / 2, area: area,
+               foot: footBounds(fx0, fx1, fy0, fy1) };
   return true;
 };
 
@@ -284,7 +502,7 @@ P.resize = function (w, h, dpr) {
   if (this.softCtx) this.softCtx.setTransform(this.dpr * LO, 0, 0, this.dpr * LO, 0, 0);
   this.softW = sw; this.softH = sh;
 
-  this._assembly();
+  if (this.susp === 'front') this._assembly();
   if (!this.fit()) return false;
   this.draw();
   return true;
@@ -295,8 +513,10 @@ P.resize = function (w, h, dpr) {
 P.minPx = function () { return this.dragging ? DRAG_PX : DRAW_PX; };
 
 P.draw = function () {
+  if (this.susp === 'rear') return this.drawRear();
   var pose = this.pose();
-  if (!this.cam || !pose || !this.asm) return;
+  if (!this.cam || !pose) return;
+  var asm = this._assembly();
   var t0 = this.o.now();
   var ctx = this.ctx, T = this.T, W = this.W, H = this.H;
 
@@ -314,14 +534,50 @@ P.draw = function () {
     drew = this.o.blit(ctx, this.soft.canvas, this.devW, this.devH);
     if (!drew) this.soft = this.softCtx = null;
   }
-  if (!drew) this.asm.draw(ctx, this.cam, this.wb, pose, thr);
+  if (!drew) asm.draw(ctx, this.cam, this.wb, pose, thr);
 
-  if (this.view !== 'top') this.ground(pose); else this.plan(pose);
+  if (this.view === 'iso') this.isoFloor(pose);
+  else if (this.view !== 'top') this.ground(pose);
+  else this.plan(pose);
   this.asm.overlay(ctx, this.cam, this.wb, pose,
     { arm: this.PAL.arm, tube: this.PAL.tube, rod: this.PAL.rod, knu: this.PAL.knu, frame: this.PAL.frame });
   this.protractor(pose);
   this.rail(pose, this.liftRows(this.railGeom(), pose));
   this.readout(pose);
+  this.views();
+  this.ms = this.o.now() - t0;
+};
+
+P.drawRear = function () {
+  if (!this.axle) return;
+  var pose = this.pose();
+  if (!this.cam || !pose) return;
+  var rasm = this._rearAssembly();
+  var t0 = this.o.now();
+  var ctx = this.ctx, T = this.T, W = this.W, H = this.H;
+
+  var g = ctx.createLinearGradient(0, 0, 0, H);
+  g.addColorStop(0, T.card2); g.addColorStop(1, T.card);
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+
+  var thr = this.minPx(), drew = false;
+  if (this.softCtx) {
+    var sc = this.softCtx;
+    sc.save(); sc.setTransform(1, 0, 0, 1, 0, 0); sc.clearRect(0, 0, this.softW, this.softH); sc.restore();
+    rasm.draw(sc, this.cam, pose, thr);
+    drew = this.o.blit(ctx, this.soft.canvas, this.devW, this.devH);
+    if (!drew) this.soft = this.softCtx = null;
+  }
+  if (!drew) rasm.draw(ctx, this.cam, pose, thr);
+
+  if (this.view === 'iso') this.rearIsoFloor(pose);
+  else if (this.view !== 'top') this.rearGround(pose);
+  else this.rearPlan(pose);
+  rasm.overlay(ctx, this.cam, pose,
+    { arm: this.PAL.arm, tube: this.PAL.tube, rod: this.PAL.rod, knu: this.PAL.knu, frame: this.PAL.frame });
+  this.rearProtractor(pose);
+  this.rearRails(pose);
+  this.rearReadout(pose);
   this.views();
   this.ms = this.o.now() - t0;
 };
@@ -345,13 +601,120 @@ P.ground = function (pose) {
 
 /** Seen from above there is no horizon, so the datum becomes the heading the car is pointing. */
 P.plan = function (pose) {
-  var a = this.cam.area, c = this.proj(this.tyreMid(pose)), f = this.proj(this.tyreMid(this.AT_SPEC));
+  var a = this.cam.area, c = this.proj(this.tyreMid(pose)), f = this.proj(this.tyreMid(this.AT_BASE));
   this.seg([c[0], a.y + 6], [c[0], a.y + a.h], this.fade(this.T.dim, .3), 1, [5, 5]);
   if (Math.abs(f[0] - c[0]) > 1.5) {
     this.seg([f[0], a.y + 6], [f[0], a.y + a.h], this.fade(this.T.accent, .45), 1, [3, 6]);
     this.txt('原厂轮位', f[0] + 5, a.y + 16, this.fade(this.T.accent, .75), 9.5);
   }
   /* A drawn arrow rather than ↑: the glyph is not in every Android fallback stack. */
+  var ax = a.x + 14, ay = a.y + 24;
+  this.seg([ax, ay], [ax, ay - 12], this.fade(this.T.dim, .85), 1.2);
+  this.seg([ax - 3.4, ay - 8.4], [ax, ay - 12], this.fade(this.T.dim, .85), 1.2);
+  this.seg([ax + 3.4, ay - 8.4], [ax, ay - 12], this.fade(this.T.dim, .85), 1.2);
+  this.txt('行驶方向', ax + 8, ay - 6, this.fade(this.T.dim, .85), 10);
+};
+
+/* ----------------------------------------------------------------- 三维 floor
+ * 三维 looks along a 45° diagonal, so a horizon line would cut straight across the model. A faint
+ * grid on the ground plane takes its place, riding with the tyre contact so the wheel always sits
+ * on it, with the factory plane dashed underneath once the wheel has moved away. The canvas has
+ * no clip path in the container, so segments are trimmed to the stage box by hand. */
+P.clipSeg = function (p, q, r) {
+  var t0 = 0, t1 = 1, dx = q[0] - p[0], dy = q[1] - p[1];
+  var pp = [-dx, dx, -dy, dy];
+  var qq = [p[0] - r.x, r.x + r.w - p[0], p[1] - r.y, r.y + r.h - p[1]];
+  for (var i = 0; i < 4; i++) {
+    if (pp[i] === 0) { if (qq[i] < 0) return null; continue; }
+    var t = qq[i] / pp[i];
+    if (pp[i] < 0) { if (t > t1) return null; if (t > t0) t0 = t; }
+    else { if (t < t0) return null; if (t < t1) t1 = t; }
+  }
+  return [[p[0] + t0 * dx, p[1] + t0 * dy], [p[0] + t1 * dx, p[1] + t1 * dy]];
+};
+
+P.isoGrid = function (z, foot, col, w, dash) {
+  var b = foot, i, c;
+  for (i = b.x0; i <= b.x1; i += b.step) {
+    c = this.clipSeg(this.proj([i, b.y0, z]), this.proj([i, b.y1, z]), this.cam.area);
+    if (c) this.seg(c[0], c[1], col, w, dash);
+  }
+  for (i = b.y0; i <= b.y1; i += b.step) {
+    c = this.clipSeg(this.proj([b.x0, i, z]), this.proj([b.x1, i, z]), this.cam.area);
+    if (c) this.seg(c[0], c[1], col, w, dash);
+  }
+};
+
+P.isoFloor = function (pose) {
+  var a = this.cam.area, z = this.contact(pose)[2], c = this.proj(this.contact(pose));
+  this.isoGrid(z, this.cam.foot, this.fade(this.PAL.dim, .22), 1);
+  if (Math.abs(z - this.Z_FACTORY) > 1.5) {
+    this.isoGrid(this.Z_FACTORY, this.cam.foot, this.fade(this.PAL.accent, .32), 1, [4, 5]);
+    this.txt('虚线为原厂接地面', a.x + 4, a.y + 27, this.fade(this.PAL.accent, .75), 9);
+  }
+  this.ctx.beginPath(); this.ctx.arc(c[0], c[1], 3.4, 0, TAU);
+  this.ctx.fillStyle = this.PAL.accent; this.ctx.fill();
+  this.txt('三维 · 正交 45°', a.x + 4, a.y + 14, this.fade(this.PAL.dim, .85), 10);
+};
+
+/* ----------------------------------------------------------------- rear stage */
+
+P.rearContact = function (pose) {
+  var K = this.K, R = this.MR.wheel.tyre_radius_mm, h = K.unit(pose.spinAxis);
+  var d = K.sub([0, 0, 1], K.mul(h, h[2])), l = K.len(d);
+  if (l < 1e-6) return [K.add(pose.wheelL, [0, 0, -R]), K.add(pose.wheelR, [0, 0, -R])];
+  var u = K.unit(d);
+  return [K.sub(pose.wheelL, K.mul(u, R)), K.sub(pose.wheelR, K.mul(u, R))];
+};
+
+P.rearGroundZ = function (pose) {
+  var c = this.rearContact(pose);
+  return (c[0][2] + c[1][2]) / 2;
+};
+
+P.rearIsoFloor = function (pose) {
+  var a = this.cam.area, c = this.rearContact(pose), z = (c[0][2] + c[1][2]) / 2;
+  if (this.R_Z_FACTORY === undefined) this.R_Z_FACTORY = this.rearGroundZ(this.axle.solve(0, 0));
+  var f = this.R_Z_FACTORY;
+  this.isoGrid(z, this.cam.foot, this.fade(this.PAL.dim, .22), 1);
+  if (Math.abs(z - f) > 1.5) {
+    this.isoGrid(f, this.cam.foot, this.fade(this.PAL.accent, .32), 1, [4, 5]);
+    this.txt('虚线为原厂接地面', a.x + 4, a.y + 27, this.fade(this.PAL.accent, .75), 9);
+  }
+  var pL = this.proj(c[0]), pR = this.proj(c[1]);
+  this.ctx.beginPath(); this.ctx.arc(pL[0], pL[1], 3.4, 0, TAU); this.ctx.fillStyle = this.PAL.accent; this.ctx.fill();
+  this.ctx.beginPath(); this.ctx.arc(pR[0], pR[1], 3.4, 0, TAU); this.ctx.fillStyle = this.PAL.alt; this.ctx.fill();
+  this.txt('三维 · 正交 45°', a.x + 4, a.y + 14, this.fade(this.PAL.dim, .85), 10);
+};
+
+P.rearGround = function (pose) {
+  var a = this.cam.area, c = this.rearContact(pose);
+  if (!this._RREF) this._RREF = this.axle.solve(0, 0);
+  var f = this.rearContact(this._RREF);
+  var y = Math.max(this.proj(c[0])[1], this.proj(c[1])[1]);
+  var yr = Math.max(this.proj(f[0])[1], this.proj(f[1])[1]);
+  var g = this.ctx.createLinearGradient(0, y, 0, a.y + a.h);
+  g.addColorStop(0, this.fade(this.PAL.dim, .22)); g.addColorStop(1, this.fade(this.PAL.dim, 0));
+  this.ctx.fillStyle = g;
+  this.ctx.fillRect(a.x, Math.min(y, a.y + a.h), a.w, Math.max(0, a.y + a.h - y));
+  this.seg([a.x, y], [a.x + a.w, y], this.fade(this.PAL.dim, .85), 1.4);
+  if (Math.abs(yr - y) > 1.5) {
+    this.seg([a.x, yr], [a.x + a.w, yr], this.fade(this.PAL.accent, .55), 1, [4, 5]);
+    this.txt('原厂接地面', a.x + a.w, yr - 5, this.fade(this.PAL.accent, .8), 10, 'right');
+  }
+};
+
+P.rearPlan = function (pose) {
+  var a = this.cam.area, K = this.K;
+  if (!this._RREF) this._RREF = this.axle.solve(0, 0);
+  var m = K.mul(K.add(pose.wheelL, pose.wheelR), .5);
+  var rm = K.mul(K.add(this._RREF.wheelL, this._RREF.wheelR), .5);
+  var c = this.proj(m), f = this.proj(rm);
+  this.seg([c[0], a.y + 6], [c[0], a.y + a.h], this.fade(this.T.dim, .3), 1, [5, 5]);
+  if (Math.abs(f[0] - c[0]) > 1.5) {
+    this.seg([f[0], a.y + 6], [f[0], a.y + a.h], this.fade(this.T.accent, .45), 1, [3, 6]);
+    this.txt('原厂轮位', f[0] + 5, a.y + 16, this.fade(this.T.accent, .75), 9.5);
+  }
   var ax = a.x + 14, ay = a.y + 24;
   this.seg([ax, ay], [ax, ay - 12], this.fade(this.T.dim, .85), 1.2);
   this.seg([ax - 3.4, ay - 8.4], [ax, ay - 12], this.fade(this.T.dim, .85), 1.2);
@@ -423,18 +786,97 @@ P.rail = function (pose, pills) {
 };
 
 P.pill = function (b) {
-  var c = this.ctx, P = this.PAL;
+  var c = this.ctx, P = this.PAL, col = b.col || P.accent;
   rrect(c, b.x + .5, b.y + .5, b.w - 1, b.h - 1, 8);
-  c.fillStyle = b.on ? P.accent : P.card2; c.fill();
-  c.strokeStyle = b.on ? P.accent : this.fade(P.dim, .45); c.lineWidth = 1; c.stroke();
+  c.fillStyle = b.on ? col : P.card2; c.fill();
+  c.strokeStyle = b.on ? col : this.fade(P.dim, .45); c.lineWidth = 1; c.stroke();
   this.txt(this.PRESETS[b.i].label, b.x + b.w / 2, b.y + b.h / 2 + 3.5,
-    b.on ? P.card : this.fade(P.dim, .95), 10.5, 'center', b.on);
+    b.on ? P.card : this.fade(P.dim, .95), b.fs || 10.5, 'center', b.on);
+};
+
+/* ----------------------------------------------------------------- rear rails
+ * Two wheel-height scales, one per side: the left rail hugs the left edge with the accent thumb,
+ * the right rail hugs the right edge with the blue secondary thumb. Each maps the full +-200 mm
+ * band across the stage height, so a finger still gets the whole card per wheel. */
+P.rearRailGeom = function (side) {
+  var top = 30, bot = Math.max(top + 80, this.H - 34);
+  var range = this.RANGE || [-200, 200];
+  return { x: side === 'L' ? 40 : this.W - 40, top: top, bot: bot, side: side,
+           pmm: (bot - top) / (range[1] - range[0]) };
+};
+P.rrelY = function (g, t) { return g.bot - (t - this.RANGE[0]) * g.pmm; };
+P.ryToRel = function (g, y) { return this.RANGE[0] + (g.bot - y) / g.pmm; };
+P.clampT = function (t) { return clamp(t, this.RANGE[0], this.RANGE[1]); };
+P.setRearRail = function (side, t) {
+  t = this.clampT(t);
+  if (side === 'L') this.tL = t; else this.tR = t;
+  this.draw();
+};
+P.setRear = function (tL, tR) { this.tL = this.clampT(tL); this.tR = this.clampT(tR); this.draw(); };
+
+P.rearRail = function (side, t, title, col) {
+  var g = this.rearRailGeom(side), yc = this.rrelY(g, t), left = side === 'L', sgn = left ? 1 : -1;
+  this.seg([g.x, g.top], [g.x, g.bot], this.fade(this.PAL.dim, .26), 9);
+  this.seg([g.x, this.rrelY(g, this.RANGE[1])], [g.x, this.rrelY(g, this.RANGE[0])],
+      this.fade(col, .3), 9);
+  for (var mm = Math.ceil(this.RANGE[0] / 25) * 25; mm <= this.RANGE[1]; mm += 25) {
+    var y = this.rrelY(g, mm);
+    this.seg([g.x + sgn * 8, y], [g.x + sgn * (mm % 50 ? 13 : 17), y],
+        this.fade(this.PAL.dim, mm % 50 ? .35 : .6), 1);
+    if (mm % 50 === 0) {
+      this.txt(mm === 0 ? '0' : (mm > 0 ? '+' : '−') + Math.abs(mm), g.x + sgn * 21, y + 3,
+          this.fade(this.PAL.dim, .85), 8.5, left ? 'left' : 'right');
+    }
+  }
+  /* the ride heights, ticked on the outer side where the pills name the same points */
+  for (var py = 0; py < this.PRESETS.length; py++) {
+    var yy = this.rrelY(g, this.PRESETS[py].rel);
+    this.seg([g.x - sgn * 6, yy], [g.x - sgn * 15, yy], this.fade(col, .55), 1.6);
+  }
+  this.seg([g.x - 7, g.top], [g.x + 7, g.top], this.fade(this.PAL.bad, .6), 2);
+  this.seg([g.x - 7, g.bot], [g.x + 7, g.bot], this.fade(this.PAL.dim, .55), 2);
+  var c = this.ctx;
+  c.beginPath(); c.arc(g.x, yc, THUMB_R, 0, TAU);
+  c.fillStyle = col; c.fill();
+  c.strokeStyle = this.PAL.card; c.lineWidth = 2.6; c.stroke();
+  c.beginPath(); c.arc(g.x, yc, 3.6, 0, TAU); c.fillStyle = this.PAL.card; c.fill();
+  this.txt(title, g.x, g.bot + 24, this.fade(this.PAL.dim, .95), 9.5, 'center');
+};
+
+P.rearLiftRows = function (g) {
+  var self = this;
+  var ys = this.PRESETS.map(function (p) { return self.rrelY(g, p.rel); }), step = 21, i;
+  for (i = 1; i < ys.length; i++) ys[i] = Math.max(ys[i], ys[i - 1] + step);
+  var over = ys[ys.length - 1] - g.bot;
+  if (over > 0) for (i = 0; i < ys.length; i++) ys[i] = Math.max(g.top, ys[i] - over);
+  return ys;
+};
+
+P.rearRails = function (pose) {
+  this.rearRail('L', pose.travelL, '左轮行程', this.PAL.accent);
+  this.rearRail('R', pose.travelR, '右轮行程', this.PAL.alt);
+  var ys = this.rearLiftRows(this.rearRailGeom('L'));
+  this._rpills = { L: [], R: [] };
+  for (var i = 0; i < this.PRESETS.length; i++) {
+    var pr = this.PRESETS[i];
+    ['L', 'R'].forEach(function (side) {
+      var x = side === 'L' ? 0 : this.W - RPILL_W;
+      var tr = side === 'L' ? pose.travelL : pose.travelR;
+      var b = { i: i, rel: pr.rel, side: side, on: Math.abs(pr.rel - tr) < 0.4,
+                x: x, y: ys[i] - 9.5, w: RPILL_W, h: 19,
+                tx: x, ty: ys[i] - 14, tw: RPILL_W, th: 28,
+                col: side === 'L' ? this.PAL.accent : this.PAL.alt, fs: 9.5 };
+      this._rpills[side].push(b);
+      this.pill(b);
+    }, this);
+  }
 };
 
 /* -------------------------------------------------------------- protractor */
 
 P.protractor = function (pose) {
   if (this.view === 'top') return this.toeWedge(pose);
+  if (this.view === 'iso') return;
   var K = this.K, cam = this.cam, front = this.view === 'front';
   var v = K.unit(K.sub(pose.ballUpper, pose.ballLower));
   var ref = front ? [0, 0, 1] : [1, 0, 0];
@@ -471,6 +913,72 @@ P.toeWedge = function (pose) {
     q[0] + (swing >= 0 ? 6 : -6), q[1] - 5, this.fade(P.txt, .9), 10.5, swing >= 0 ? 'left' : 'right');
 };
 
+/* ------------------------------------------------------------- rear angles
+ * 后视 shows each wheel's camber as the tilt of its own wheel-plane vertical against the
+ * plumb line, magnified so a fraction of a degree reads; 俯视 shows the axle's yaw in the
+ * ground plane (thrust angle) against the straight-across datum. No spec for 侧视 yet. */
+P.rearProtractor = function (pose) {
+  if (this.view === 'top') return this.rearThrustWedge(pose);
+  if (this.view === 'side' || this.view === 'iso') return;
+  this.rearCamberWedge(pose);
+};
+
+P.rearCamberWedge = function (pose) {
+  var K = this.K, a = this.cam.area, cam = this.cam, W = this.W;
+  var h = K.unit(pose.spinAxis), z = [0, 0, 1];
+  var u = K.unit(K.sub(z, K.mul(h, K.dot(h, z))));
+  var D = K.unit(K.add(z, K.mul(K.sub(u, z), CAMBER_GAIN)));
+  var r = Math.min(a.h * .26, 78);
+  var sides = [
+    { c: pose.wheelL, v: pose.camberL, name: '左外倾', col: this.PAL.accent },
+    { c: pose.wheelR, v: pose.camberR, name: '右外倾', col: this.PAL.alt }
+  ];
+  for (var i = 0; i < 2; i++) {
+    var s = sides[i], p = this.proj(s.c);
+    var q0 = [p[0], p[1] - r];
+    var q1 = [p[0] + K.dot(D, cam.right) * r, p[1] - K.dot(D, cam.up) * r];
+    this.seg([p[0], p[1]], q0, this.fade(this.PAL.dim, .5), 1, [4, 4]);
+    this.seg([p[0], p[1]], q1, s.col, 1.8);
+    var a0 = -Math.PI / 2;
+    var a1 = Math.atan2(-K.dot(D, cam.up), K.dot(D, cam.right));
+    var lo = Math.min(a0, a1), hi = Math.max(a0, a1);
+    this.ctx.beginPath(); this.ctx.arc(p[0], p[1], r * .68, lo, hi);
+    this.ctx.strokeStyle = this.fade(this.PAL.dim, .5); this.ctx.lineWidth = 1.1; this.ctx.stroke();
+    var val = signed(s.v, 2) + '°', label = s.name + ' ' + val;
+    var half = (s.name.length * 10 + 4 + val.length * 5.4) / 2;
+    var cx = Math.max(REAR_RAIL + 6 + half, Math.min(W - REAR_RAIL - 6 - half, p[0]));
+    var ly = Math.max(a.y + 14, Math.min(q1[1], q0[1]) - 8);
+    this.txt(label, cx, ly, this.fade(this.PAL.txt, .9), 10, 'center');
+  }
+};
+
+P.rearThrustWedge = function (pose) {
+  var K = this.K, a = this.cam.area, cam = this.cam;
+  var m = K.mul(K.add(pose.wheelL, pose.wheelR), .5);
+  var p = this.proj(m), s = pose.spinAxis, v = K.unit([s[0], s[1], 0]);
+  var r = Math.min(a.w, a.h) * .34;
+  var a0 = 0;                                            // straight across: +Y is screen right
+  var a1 = Math.atan2(-K.dot(v, cam.up), K.dot(v, cam.right));
+  var wrap = a1 - a0;
+  while (wrap > Math.PI) wrap -= TAU;
+  while (wrap < -Math.PI) wrap += TAU;
+  var swing = wrap * THRUST_GAIN;
+  this.seg(p, [p[0] + r, p[1]], this.fade(this.PAL.dim, .5), 1, [4, 4]);
+  var q = [p[0] + Math.cos(a0 + swing) * r, p[1] + Math.sin(a0 + swing) * r];
+  this.seg(p, q, this.PAL.accent, 1.8);
+  var lo = Math.min(a0, a0 + swing), hi = Math.max(a0, a0 + swing);
+  this.ctx.beginPath(); this.ctx.arc(p[0], p[1], r * .62, lo, hi);
+  this.ctx.strokeStyle = this.fade(this.PAL.dim, .55); this.ctx.lineWidth = 1.2; this.ctx.stroke();
+  var label = '后桥推力角 ' + signed(pose.thrust, 2) + '°（放大 ' + THRUST_GAIN + '×）';
+  var half = 0, j, ch;
+  for (j = 0; j < label.length; j++) {
+    ch = label.charCodeAt(j);
+    half += (ch > 255 ? 10.5 : 5.8) * .5;
+  }
+  var tx = Math.max(a.x + half, Math.min(a.x + a.w - half, p[0]));
+  this.txt(label, tx, Math.max(a.y + 14, p[1] - r - 10), this.fade(this.PAL.txt, .9), 10.5, 'center');
+};
+
 /* ---------------------------------------------------------------- readout */
 
 /** The four angle rows plus the two millimetre lines - app.js's #live and #hint, drawn here. */
@@ -503,6 +1011,35 @@ P.readout = function (pose) {
   var hx = this.RAIL + 20, hb = this.H - 6 - 4;
   this.txt('轮心行程：' + fmtMm(pose.travel - this.FAC, true), hx, hb - 17, T.txt, 11, 'left', true);
   this.txt('减震长度：' + fmtMm(pose.shockLength, false), hx, hb, T.txt, 11, 'left', true);
+};
+
+P.rearReadout = function (pose) {
+  var ctx = this.ctx, P = this.PAL, T = this.T, i, REF = this.REF || {};
+  var rows = [
+    [pose.camberL.toFixed(2) + '°', signed(pose.camberL - REF.camber_L_deg, 2) + '°'],
+    [pose.camberR.toFixed(2) + '°', signed(pose.camberR - REF.camber_R_deg, 2) + '°'],
+    [pose.thrust.toFixed(2) + '°', signed(pose.thrust - REF.thrust_deg, 2) + '°'],
+    [pose.track.toFixed(1) + 'mm', signed(pose.track - REF.track_mm, 1) + 'mm']
+  ];
+  var labels = ['左轮外倾', '右轮外倾', '后桥推力角', '轮距'];
+  var x0 = 80, y0 = LIVE.y0, px = 4, pt = 5, pb = 4, gx = 4, gy = 3;
+  var w = this.W - 160;
+  var cw = Math.max(38, (w - px * 2 - gx) / 2);
+  var rh = 26, h = pt + pb + rh * 2 + gy;
+  this._liveBox = { x: x0, y: y0, w: w, h: h, cw: cw };
+  rrect(ctx, x0, y0, w, h, 10);
+  ctx.fillStyle = this.fade(P.card2, .94); ctx.fill();
+  ctx.strokeStyle = this.fade(P.dim, .38); ctx.lineWidth = 1; ctx.stroke();
+  for (i = 0; i < 4; i++) {
+    var cx = x0 + px + (i % 2) * (cw + gx);
+    var cy = y0 + pt + Math.floor(i / 2) * (rh + gy);
+    this.txt(labels[i], cx, cy + 8, this.fade(P.dim, 1), 8);
+    this.txt(rows[i][1], cx + cw, cy + 8, this.fade(P.dim, .95), 8, 'right');
+    this.txt(rows[i][0], cx, cy + 23, P.txt, 12.5, 'left', true);
+  }
+  var hb = this.H - 6 - 4;
+  this.txt('左轮行程：' + fmtMm(pose.travelL, true), this.W / 2, hb - 17, T.txt, 11, 'center', true);
+  this.txt('右轮行程：' + fmtMm(pose.travelR, true), this.W / 2, hb, T.txt, 11, 'center', true);
 };
 
 /* ----------------------------------------------------------------- paint */
@@ -552,7 +1089,7 @@ P.cancelGlide = function () {
 };
 
 /** Presets jump with a short eased run, so the mechanism reads as moving rather than teleporting. */
-P.glideTo = function (rel) {
+P.glideTo = function (rel, onFrame) {
   var s = this.poseAtRel(this.clampRel(rel));
   if (!s) { this.setRel(rel); return; }
   this.cancelGlide();
@@ -561,6 +1098,21 @@ P.glideTo = function (rel) {
     var k = Math.min(1, (n - t0) / 260), e = 1 - Math.pow(1 - k, 3);
     self.th = from + (to - from) * e;
     self.draw();
+    if (onFrame) onFrame();
+    if (k < 1) self.glideId = self.o.raf(step);
+  })(t0);
+};
+
+/** Rear presets: both wheels glide to the marked ride height together. */
+P.glideRear = function (tL, tR, onFrame) {
+  tL = this.clampT(tL); tR = this.clampT(tR);
+  this.cancelGlide();
+  var self = this, a0 = this.tL, b0 = this.tR, t0 = this.o.now();
+  (function step(n) {
+    var k = Math.min(1, (n - t0) / 260), e = 1 - Math.pow(1 - k, 3);
+    self.tL = a0 + (tL - a0) * e; self.tR = b0 + (tR - b0) * e;
+    self.draw();
+    if (onFrame) onFrame();
     if (k < 1) self.glideId = self.o.raf(step);
   })(t0);
 };
@@ -570,6 +1122,16 @@ P.setView = function (v) {
   this.view = v;
   this.fit();
   this.draw();
+  return true;
+};
+
+P.setSusp = function (a) {
+  if (a !== 'front' && a !== 'rear') return false;
+  if (a === this.susp) return false;
+  this.cancelGlide();
+  this._drag = null; this.dragging = false;
+  this.susp = a;
+  if (this.W && this.H) { this.fit(); this.draw(); }
   return true;
 };
 
@@ -584,11 +1146,21 @@ P.presetAt = function (x, y) {
   return -1;
 };
 
+/** Rear has two pill columns; returns {side, i} or null. */
+P.rearPresetAt = function (x, y) {
+  var rp = this._rpills || { L: [], R: [] }, sides = ['L', 'R'], si, i, b;
+  for (si = 0; si < 2; si++) for (i = 0; i < rp[sides[si]].length; i++) {
+    b = rp[sides[si]][i];
+    if (x >= b.tx && x <= b.tx + b.tw && y >= b.ty && y <= b.ty + b.th) return { side: sides[si], i: b.i };
+  }
+  return null;
+};
+
 /** 轮胎在屏幕上的投影圆：轮心（胎面中面）投影，半径是毫米半径乘相机比例尺（正交投影）。 */
 P.wheelCircle = function () {
   var s = this.pose();
   if (!s || !this.cam) return null;
-  return { x: this.proj(this.tyreMid(s)), r: this.o.MESH.wheel.tyre_radius_mm * this.cam.px };
+  return { x: this.proj(this.tyreMid(s)), r: this.MESH.wheel.tyre_radius_mm * this.cam.px };
 };
 
 /** 按下点是否落在车轮附近——轮胎投影圆外再放宽一成半径加 6px 当手指余量。 */
@@ -599,9 +1171,21 @@ P.wheelAt = function (x, y) {
   return dx * dx + dy * dy <= r * r;
 };
 
+P.rearWheelAt = function (x, y) {
+  var s = this.pose();
+  if (!s || !this.cam) return false;
+  var R = this.MR.wheel.tyre_radius_mm * this.cam.px;
+  var r = R * 1.12 + 6, r2 = r * r;
+  var pL = this.proj(s.wheelL), pR = this.proj(s.wheelR);
+  var dLx = x - pL[0], dLy = y - pL[1];
+  var dRx = x - pR[0], dRy = y - pR[1];
+  return dLx * dLx + dLy * dLy <= r2 || dRx * dRx + dRy * dRy <= r2;
+};
+
 /** 'rail' on the rail column, 'wheel' only when the finger lands on the wheel, null otherwise. */
 P.beginDrag = function (x, y) {
   this.cancelGlide();
+  if (this.susp === 'rear') return this.rearDown(x, y);
   var g = this.railGeom();
   if (x > this.RAIL) {
     if (!this.wheelAt(x, y)) { this._drag = null; this.dragging = false; return null; }
@@ -618,9 +1202,40 @@ P.beginDrag = function (x, y) {
   return 'rail';
 };
 
+P.rearDown = function (x, y) {
+  var mode = 'wheel', side = null;
+  if (x <= REAR_RAIL) { mode = 'rail'; side = 'L'; }
+  else if (x >= this.W - REAR_RAIL) { mode = 'rail'; side = 'R'; }
+  else if (!this.rearWheelAt(x, y)) {
+    this._drag = null; this.dragging = false; return null;
+  }
+  this.dragging = true;
+  this._drag = { susp: 'rear', mode: mode, side: side, x: x, y: y, tL: this.tL, tR: this.tR };
+  if (mode === 'rail') {
+    var g = this.rearRailGeom(side), cur = side === 'L' ? this.tL : this.tR;
+    this._drag.g = g;
+    this._drag.grab = Math.abs(y - this.rrelY(g, cur)) <= THUMB_R + 8;
+    this._drag.t0 = cur;
+    if (!this._drag.grab) this.setRearRail(side, this.ryToRel(g, y));
+    else this.draw();
+  } else {
+    this.draw();
+  }
+  return mode;
+};
+
 P.moveDrag = function (x, y) {
   var d = this._drag;
   if (!d) return null;
+  if (d.susp === 'rear') {
+    if (d.mode === 'rail') {
+      this.setRearRail(d.side, d.grab ? d.t0 + (d.y - y) / d.g.pmm : this.ryToRel(d.g, y));
+    } else {
+      var dd = (d.y - y) / this.cam.px;
+      this.setRear(d.tL + dd, d.tR + dd);
+    }
+    return d.mode;
+  }
   if (d.mode === 'rail') {
     if (d.grab) this.setRel(d.rel0 + (d.y - y) / d.g.pmm);
     else this.setRel(this.yToRel(d.g, y));
