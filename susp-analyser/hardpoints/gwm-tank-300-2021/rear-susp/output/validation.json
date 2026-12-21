@@ -1,0 +1,576 @@
+{
+  "asymmetry": {
+    "ul_front": {
+      "left": [
+        2507.77,
+        -338.29,
+        138.0
+      ],
+      "right_mirrored": [
+        2508.42,
+        -332.18,
+        138.08
+      ],
+      "delta": [
+        -0.65,
+        -6.11,
+        -0.07
+      ],
+      "dist_mm": 6.14
+    },
+    "ul_rear": {
+      "left": [
+        2798.14,
+        -240.09,
+        156.61
+      ],
+      "right_mirrored": [
+        2798.86,
+        -234.41,
+        154.58
+      ],
+      "delta": [
+        -0.72,
+        -5.68,
+        2.03
+      ],
+      "dist_mm": 6.08
+    },
+    "ll_front": {
+      "left": [
+        2124.87,
+        -560.43,
+        -56.83
+      ],
+      "right_mirrored": [
+        2126.09,
+        -557.34,
+        -57.39
+      ],
+      "delta": [
+        -1.22,
+        -3.08,
+        0.57
+      ],
+      "dist_mm": 3.37
+    },
+    "ll_rear": {
+      "left": [
+        2794.41,
+        -560.53,
+        -91.44
+      ],
+      "right_mirrored": [
+        2795.03,
+        -555.9,
+        -89.27
+      ],
+      "delta": [
+        -0.62,
+        -4.63,
+        -2.17
+      ],
+      "dist_mm": 5.15
+    },
+    "length_upper_delta_mm": 0.19,
+    "length_lower_delta_mm": 0.74
+  },
+  "mounts": {
+    "link_ul_front_chassis": {
+      "xyz": [
+        2507.8,
+        -338.3,
+        138.0
+      ],
+      "axis": [
+        -0.0722,
+        0.9973,
+        0.0129
+      ],
+      "surfaces": [
+        {
+          "part": "link_ul",
+          "dist_min_mm": 7.43,
+          "nearest_normal": [
+            -0.43,
+            -0.18,
+            0.88
+          ],
+          "n_within_12mm": 50,
+          "frac_perp_12mm": 1.0
+        },
+        {
+          "part": "chassis",
+          "dist_min_mm": 26.03,
+          "nearest_normal": [
+            -0.7,
+            0.71,
+            -0.05
+          ],
+          "n_within_12mm": 0,
+          "frac_perp_12mm": 0.0
+        }
+      ]
+    },
+    "link_ul_rear_axle": {
+      "xyz": [
+        2798.1,
+        -240.1,
+        156.6
+      ],
+      "axis": [
+        -0.0657,
+        0.9978,
+        0.003
+      ],
+      "surfaces": [
+        {
+          "part": "link_ul",
+          "dist_min_mm": 9.31,
+          "nearest_normal": [
+            0.94,
+            0.32,
+            -0.1
+          ],
+          "n_within_12mm": 66,
+          "frac_perp_12mm": 1.0
+        },
+        {
+          "part": "axle",
+          "dist_min_mm": 24.83,
+          "nearest_normal": [
+            0.34,
+            -0.94,
+            0.06
+          ],
+          "n_within_12mm": 0,
+          "frac_perp_12mm": 0.0
+        }
+      ]
+    },
+    "link_ll_front_chassis": {
+      "xyz": [
+        2124.9,
+        -560.4,
+        -56.8
+      ],
+      "axis": [
+        0.0033,
+        0.9998,
+        -0.0191
+      ],
+      "surfaces": [
+        {
+          "part": "link_ll",
+          "dist_min_mm": 15.08,
+          "nearest_normal": [
+            0.69,
+            0.21,
+            0.69
+          ],
+          "n_within_12mm": 0,
+          "frac_perp_12mm": 1.0
+        },
+        {
+          "part": "chassis",
+          "dist_min_mm": 30.89,
+          "nearest_normal": [
+            -0.04,
+            -1.0,
+            0.01
+          ],
+          "n_within_12mm": 0,
+          "frac_perp_12mm": 0.0
+        }
+      ]
+    },
+    "link_ll_rear_axle": {
+      "xyz": [
+        2794.4,
+        -560.5,
+        -91.4
+      ],
+      "axis": [
+        0.0012,
+        0.9999,
+        -0.0137
+      ],
+      "surfaces": [
+        {
+          "part": "link_ll",
+          "dist_min_mm": 17.16,
+          "nearest_normal": [
+            -0.25,
+            0.05,
+            -0.97
+          ],
+          "n_within_12mm": 0,
+          "frac_perp_12mm": 1.0
+        },
+        {
+          "part": "axle",
+          "dist_min_mm": 29.91,
+          "nearest_normal": [
+            0.46,
+            0.88,
+            0.11
+          ],
+          "n_within_12mm": 0,
+          "frac_perp_12mm": 0.0
+        }
+      ]
+    },
+    "link_ur_front_chassis": {
+      "xyz": [
+        2508.4,
+        -332.2,
+        138.1
+      ],
+      "axis": [
+        -0.0626,
+        0.998,
+        -0.0008
+      ],
+      "surfaces": [
+        {
+          "part": "link_ur",
+          "dist_min_mm": 7.54,
+          "nearest_normal": [
+            -0.43,
+            -0.16,
+            0.89
+          ],
+          "n_within_12mm": 51,
+          "frac_perp_12mm": 1.0
+        },
+        {
+          "part": "chassis",
+          "dist_min_mm": 24.26,
+          "nearest_normal": [
+            0.3,
+            -0.95,
+            -0.04
+          ],
+          "n_within_12mm": 0,
+          "frac_perp_12mm": 0.0
+        }
+      ]
+    },
+    "link_ur_rear_axle": {
+      "xyz": [
+        2798.9,
+        -234.4,
+        154.6
+      ],
+      "axis": [
+        -0.0657,
+        0.9978,
+        0.0042
+      ],
+      "surfaces": [
+        {
+          "part": "link_ur",
+          "dist_min_mm": 9.32,
+          "nearest_normal": [
+            0.95,
+            0.31,
+            -0.11
+          ],
+          "n_within_12mm": 65,
+          "frac_perp_12mm": 1.0
+        },
+        {
+          "part": "axle",
+          "dist_min_mm": 19.51,
+          "nearest_normal": [
+            0.29,
+            -0.94,
+            0.2
+          ],
+          "n_within_12mm": 0,
+          "frac_perp_12mm": 0.0
+        }
+      ]
+    },
+    "link_lr_front_chassis": {
+      "xyz": [
+        2126.1,
+        -557.3,
+        -57.4
+      ],
+      "axis": [
+        0.0007,
+        0.9998,
+        -0.0178
+      ],
+      "surfaces": [
+        {
+          "part": "link_lr",
+          "dist_min_mm": 22.5,
+          "nearest_normal": [
+            0.77,
+            0.09,
+            0.63
+          ],
+          "n_within_12mm": 0,
+          "frac_perp_12mm": 1.0
+        },
+        {
+          "part": "chassis",
+          "dist_min_mm": 27.64,
+          "nearest_normal": [
+            -0.04,
+            -1.0,
+            0.01
+          ],
+          "n_within_12mm": 0,
+          "frac_perp_12mm": 0.0
+        }
+      ]
+    },
+    "link_lr_rear_axle": {
+      "xyz": [
+        2795.0,
+        -555.9,
+        -89.3
+      ],
+      "axis": [
+        -0.0042,
+        0.9999,
+        -0.0114
+      ],
+      "surfaces": [
+        {
+          "part": "link_lr",
+          "dist_min_mm": 14.9,
+          "nearest_normal": [
+            -0.22,
+            0.32,
+            0.92
+          ],
+          "n_within_12mm": 0,
+          "frac_perp_12mm": 1.0
+        },
+        {
+          "part": "axle",
+          "dist_min_mm": 27.03,
+          "nearest_normal": [
+            -0.02,
+            -0.97,
+            -0.25
+          ],
+          "n_within_12mm": 0,
+          "frac_perp_12mm": 0.0
+        }
+      ]
+    },
+    "panhard_left_axle": {
+      "xyz": [
+        2905.1,
+        -485.3,
+        33.8
+      ],
+      "axis": [
+        0.9993,
+        -0.0025,
+        -0.0361
+      ],
+      "surfaces": [
+        {
+          "part": "panhard",
+          "dist_min_mm": 15.6,
+          "nearest_normal": [
+            0.06,
+            -0.68,
+            0.74
+          ],
+          "n_within_12mm": 0,
+          "frac_perp_12mm": 1.0
+        },
+        {
+          "part": "axle",
+          "dist_min_mm": 25.3,
+          "nearest_normal": [
+            0.99,
+            0.1,
+            -0.09
+          ],
+          "n_within_12mm": 0,
+          "frac_perp_12mm": 0.0
+        }
+      ]
+    },
+    "panhard_right_chassis": {
+      "xyz": [
+        2909.2,
+        554.1,
+        40.4
+      ],
+      "axis": [
+        0.9996,
+        0.0032,
+        -0.0265
+      ],
+      "surfaces": [
+        {
+          "part": "panhard",
+          "dist_min_mm": 12.52,
+          "nearest_normal": [
+            -0.1,
+            0.46,
+            -0.88
+          ],
+          "n_within_12mm": 0,
+          "frac_perp_12mm": 1.0
+        },
+        {
+          "part": "chassis",
+          "dist_min_mm": 25.22,
+          "nearest_normal": [
+            0.99,
+            0.12,
+            -0.05
+          ],
+          "n_within_12mm": 0,
+          "frac_perp_12mm": 0.0
+        }
+      ]
+    },
+    "shock_upper_chassis": {
+      "xyz": [
+        2508.3,
+        -563.6,
+        290.3
+      ],
+      "axis": [
+        0.9405,
+        0.0164,
+        0.3395
+      ],
+      "surfaces": [
+        {
+          "part": "shock",
+          "dist_min_mm": 19.89,
+          "nearest_normal": [
+            -0.46,
+            -0.52,
+            -0.72
+          ],
+          "n_within_12mm": 0,
+          "frac_perp_12mm": 0.0
+        },
+        {
+          "part": "chassis",
+          "dist_min_mm": 28.58,
+          "nearest_normal": [
+            -0.07,
+            -0.99,
+            0.14
+          ],
+          "n_within_12mm": 0,
+          "frac_perp_12mm": 1.0
+        }
+      ]
+    },
+    "shock_lower_axle": {
+      "xyz": [
+        2688.3,
+        -644.4,
+        -162.2
+      ],
+      "axis": [
+        0.9999,
+        0.0013,
+        0.0114
+      ],
+      "surfaces": [
+        {
+          "part": "shock",
+          "dist_min_mm": 9.33,
+          "nearest_normal": [
+            0.21,
+            -0.9,
+            -0.38
+          ],
+          "n_within_12mm": 49,
+          "frac_perp_12mm": 0.98
+        },
+        {
+          "part": "axle",
+          "dist_min_mm": 4.84,
+          "nearest_normal": [
+            -0.11,
+            0.98,
+            0.18
+          ],
+          "n_within_12mm": 416,
+          "frac_perp_12mm": 0.98
+        }
+      ]
+    }
+  },
+  "derived": {
+    "camber_left_recalc": 0.18,
+    "toe_left_recalc": 0.06,
+    "thrust_recalc": 0.06,
+    "camber_left_ok": true,
+    "toe_left_ok": true,
+    "thrust_ok": true,
+    "axle_vs_wheel_deg": 0.04,
+    "track_from_point_mm": -1610.0,
+    "shock_len_mm": 493.64,
+    "panhard_len_mm": 1039.43
+  },
+  "fit_quality": {
+    "link_ul_front": {
+      "rms": 0.481,
+      "n": 4974,
+      "r": 30.744
+    },
+    "link_ul_rear": {
+      "rms": 0.503,
+      "n": 5044,
+      "r": 30.601
+    },
+    "link_ur_front": {
+      "rms": 0.486,
+      "n": 4996,
+      "r": 30.707
+    },
+    "link_ur_rear": {
+      "rms": 0.509,
+      "n": 5176,
+      "r": 30.538
+    },
+    "link_ll_front": {
+      "rms": 0.247,
+      "n": 3916,
+      "r": 28.598
+    },
+    "link_ll_rear": {
+      "rms": 0.266,
+      "n": 4209,
+      "r": 28.632
+    },
+    "link_lr_front": {
+      "rms": 0.271,
+      "n": 4223,
+      "r": 28.545
+    },
+    "link_lr_rear": {
+      "rms": 0.318,
+      "n": 4742,
+      "r": 28.634
+    },
+    "panhard_left": {
+      "rms": 0.267,
+      "n": 2767,
+      "r": 23.043
+    },
+    "panhard_right": {
+      "rms": 0.279,
+      "n": 3356,
+      "r": 23.148
+    }
+  }
+}

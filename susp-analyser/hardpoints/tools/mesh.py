@@ -10,7 +10,7 @@ import numpy as np
 from stlutil import load_stl, weld
 import workspace
 
-PARTS = {
+PARTS_FRONT = {
     'chassis':  '悬架_底盘_安装基准.stl',
     'uca':      '悬架_上控制臂.stl',
     'lca':      '悬架_下控制臂.stl',
@@ -26,6 +26,64 @@ PARTS = {
     'arbbrk':   '悬架_防倾杆安装座.stl',
     'arblink':  '悬架_防倾杆连杆.stl',
 }
+
+PARTS_REAR = {
+    'chassis':  '悬架_底盘_安装基准.stl',
+    'wheel':    '悬架_车轮.stl',
+    'shock':    '悬架_减振器.stl',
+    'link_ul':  '悬架_左侧上连杆.stl',
+    'link_ll':  '悬架_左侧下连杆.stl',
+    'link_ur':  '悬架_右侧上连杆.stl',
+    'link_lr':  '悬架_右侧下连杆.stl',
+    'axle':     '悬架_后桥桥壳.stl',
+    'panhard':  '悬架_止推杆.stl',
+    'halfshaft': '悬架_半轴法兰.stl',
+    'spring':   '悬架_弹簧.stl',
+    'bumpstop': '悬架_弹簧限位块.stl',
+    'arb':      '悬架_防倾杆.stl',
+    'arbbrk':   '悬架_防倾杆安装座.stl',
+    'arblink':  '悬架_防倾杆连杆.stl',
+}
+
+PARTS_BY_AXLE = {'front-susp': PARTS_FRONT, 'rear-susp': PARTS_REAR}
+
+
+class _PartsProxy(object):
+    """PARTS[a] follows the active workspace: front and rear use different STL sets."""
+
+    def _d(self):
+        try:
+            axle = workspace.active().axle
+        except Exception:
+            axle = 'front-susp'
+        return PARTS_BY_AXLE.get(axle, PARTS_FRONT)
+
+    def __getitem__(self, key):
+        return self._d()[key]
+
+    def __iter__(self):
+        return iter(self._d())
+
+    def __len__(self):
+        return len(self._d())
+
+    def __contains__(self, key):
+        return key in self._d()
+
+    def get(self, key, default=None):
+        return self._d().get(key, default)
+
+    def keys(self):
+        return self._d().keys()
+
+    def values(self):
+        return self._d().values()
+
+    def items(self):
+        return self._d().items()
+
+
+PARTS = _PartsProxy()
 
 _CACHE = {}
 

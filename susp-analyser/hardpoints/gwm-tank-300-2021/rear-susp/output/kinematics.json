@@ -1,0 +1,113 @@
+{
+  "reference": {
+    "d_mm": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "rotation_rad": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "roll_deg": 0.0,
+    "pitch_deg": 0.0,
+    "yaw_deg": 0.0,
+    "axle_centre": [
+      2749.8,
+      0.0,
+      -10.6
+    ],
+    "wheel_L": [
+      2749.8,
+      -805.0,
+      -10.6
+    ],
+    "wheel_R": [
+      2749.8,
+      805.0,
+      -10.6
+    ],
+    "spin_axis": [
+      0.0011,
+      1.0,
+      0.0031
+    ],
+    "camber_L_deg": 0.1776,
+    "camber_R_deg": -0.1776,
+    "toe_L_deg": 0.063,
+    "toe_R_deg": -0.063,
+    "thrust_deg": 0.063,
+    "shock_L_mm": 493.6445,
+    "shock_R_mm": 493.6445,
+    "link_residuals_mm": {
+      "link_ul": 0.0,
+      "link_ll": 0.0,
+      "link_ur": 0.0,
+      "link_lr": 0.0,
+      "panhard": 0.0
+    },
+    "link_error_mm": 0.0,
+    "height_error_mm": 0.0,
+    "track_mm": 1610.0,
+    "points": {
+      "ul": [
+        2798.1,
+        -240.1,
+        156.6
+      ],
+      "ll": [
+        2794.4,
+        -560.5,
+        -91.4
+      ],
+      "ur": [
+        2798.9,
+        234.4,
+        154.6
+      ],
+      "lr": [
+        2795.0,
+        555.9,
+        -89.3
+      ],
+      "panhard": [
+        2905.1,
+        -485.3,
+        33.8
+      ],
+      "shock_L": [
+        2688.3,
+        -644.4,
+        -162.2
+      ],
+      "shock_R": [
+        2688.3,
+        644.4,
+        -162.2
+      ]
+    }
+  },
+  "link_lengths_mm": {
+    "link_ul": 307.02,
+    "link_ll": 670.39,
+    "link_ur": 306.96,
+    "link_lr": 669.66,
+    "panhard": 1039.43
+  },
+  "shock_closed_mm": [
+    493.64,
+    493.64
+  ],
+  "travel_range_mm": [
+    -200.0,
+    200.0
+  ],
+  "grid_41x41_max_link_error_mm": 14.7655,
+  "grid_41x41_max_height_error_mm": 0.0004,
+  "grid_failures": 0,
+  "max_link_error_heave_mm": 9.2841,
+  "max_link_error_roll_mm": 6.314,
+  "max_link_error_corner_mm": 14.5453,
+  "travel_step": 5.0
+}
