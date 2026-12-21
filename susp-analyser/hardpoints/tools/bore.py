@@ -42,7 +42,8 @@ def ring_bore(C, N, axis, ctr, half, r_lo=6, r_hi=45, n_dot_max=0.30,
         return None
     rng = np.random.RandomState(seed)
     best = None
-    idx = rng.choice(len(Q), size=(min(ransac_iters, len(Q)), 3), replace=False)
+    n_tri = min(ransac_iters, max(1, len(Q) // 3))
+    idx = np.array([rng.choice(len(Q), 3, replace=False) for _ in range(n_tri)])
     for tri in idx:
         cx, cy, r = circle_fit_ls(Q[tri])
         if not (r_lo < r < r_hi):
