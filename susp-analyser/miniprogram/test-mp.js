@@ -285,14 +285,14 @@ function plotBands(ops) { return ops.filter((o) => o.type === 'rect').map((o) =>
       v + ' 单图拉满整行: ' + names.join(',') + ' 带宽 ' + bw.map(Math.round).join('/') + ' / 画布宽 ' + page._cell.w);
   }
 });
-ok(nodes['#stage'].ctx.rec.bad.length === 0, '三个视角均无非法绘制参数');
+ok(nodes['#stage'].ctx.rec.bad.length === 0, '四个视角均无非法绘制参数');
 
-/* 视角开关已改成画布控件：核对它落在右上角、三个按钮各自命中、且真实触摸链路能切换。 */
+/* 视角开关已改成画布控件：核对它落在右上角、四个按钮各自命中、且真实触摸链路能切换。 */
 const vb = stage._viewBox;
 ok(vb && vb.x > stage.RAIL && vb.y >= 0 && vb.x + vb.w < stage.W && vb.y + vb.h < stage.H,
   '视角开关画在画布右上角 ' + [vb.x, vb.y, vb.w, vb.h].map((x) => x.toFixed(0)).join(','));
 ok(vb.xs.every((b) => stage.viewAt((b.a + b.b) / 2, vb.y + vb.h / 2) === b.v),
-  '三个按钮各自命中自己的视角');
+  '四个按钮各自命中自己的视角');
 ok(stage.viewAt(vb.x - 30, vb.y + 4) === null && stage.viewAt(vb.x + 10, vb.y + vb.h + 40) === null,
   '开关范围外不误触');
 onStage('touchstart', (vb.xs[1].a + vb.xs[1].b) / 2, vb.y + vb.h / 2);
@@ -354,6 +354,538 @@ ok(cp.bad.length === 0, '曲线图无非法颜色 / NaN');
 page.onShareAppMessage();
 page.onShareTimeline();
 ok(/v=front&theme=gold/.test(page.onShareAppMessage().path), '分享路径带回当前视角与配色');
+
+/* --------------------------------------------------------- extra pages */
+function makePage(opts) {
+  const pg = Object.create(null);
+  Object.keys(cfg).forEach((k) => { pg[k] = cfg[k]; });
+  pg.data = JSON.parse(JSON.stringify(cfg.data));
+  pg.setData = function (d, cb) {
+    Object.keys(d || {}).forEach((key) => {
+      const parts = key.split('.');
+      let o = pg.data;
+      while (parts.length > 1) o = o[parts.shift()];
+      o[parts[0]] = d[key];
+    });
+    if (cb) cb();
+  };
+  pg.onLoad(opts || {});
+  pg.onReady();
+  return pg;
+}
+function onStageOf(pg, type, x, y) {
+  const r = LAYOUT['#stage'];
+  const dy = (pg._scroll || 0) - (pg._scrollAt || 0);
+  pg.onTouch(touch(type, [{ x: x + r.left, y: y + r.top - dy }]));
+}
+function stageOpsFrom(n) { return nodes['#stage'].ctx.rec.ops.slice(n); }
+function plotOpsFrom(n) { return nodes['#plot'].ctx.rec.ops.slice(n); }
+function hasText(ops, x) {
+  return ops.some((o) => o.type === 'text' && (x instanceof RegExp ? x.test(o.text) : o.text === x));
+}
+const sgn = (v, d) => (v >= 0 ? '+' : '−') + Math.abs(v).toFixed(d);
+const dot3 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const THEME = require(p.join(DIST, 'engine', 'theme.js'));
+const PAL = THEME.palette('gold');
+const THR = 13;
+function badAll(pg) {
+  return nodes['#stage'].ctx.rec.bad
+    .concat(pg.stage && pg.stage.soft ? pg.stage.soft.ctx.rec.bad : [])
+    .concat(nodes['#plot'].ctx.rec.bad);
+}
+function switchView(pg, st, idx) {
+  const b = st._viewBox.xs[idx], cy = st._viewBox.y + st._viewBox.h / 2;
+  const s0 = nodes['#stage'].ctx.rec.ops.length, p0 = nodes['#plot'].ctx.rec.ops.length;
+  onStageOf(pg, 'touchstart', (b.a + b.b) / 2, cy);
+  const sops = stageOpsFrom(s0), pops = plotOpsFrom(p0);
+  onStageOf(pg, 'touchend', (b.a + b.b) / 2, cy);
+  return { sops: sops, pops: pops };
+}
+
+/* ------------------------------------------------------------- step five */
+console.log('\n--- ⑤ 三维视角（前悬架）');
+const S2 = Math.SQRT2 / 2;
+const iso0s = nodes['#stage'].ctx.rec.ops.length, iso0p = nodes['#plot'].ctx.rec.ops.length;
+const P1 = makePage({ v: 'iso' });
+const isoOps = stageOpsFrom(iso0s), isoPlot = plotOpsFrom(iso0p);
+const st1 = P1.stage, c1 = st1.cam;
+ok(st1.view === 'iso' && P1.data.view === 'iso', '?v=iso 直接启动到三维');
+ok(st1._viewLabels.join('/') === '前视/侧视/俯视/三维', '视角开关四个按钮: ' + st1._viewLabels.join('/'));
+ok(st1._viewBox.xs.length === 4 &&
+   st1._viewBox.xs.every((b) => st1.viewAt((b.a + b.b) / 2, st1._viewBox.y + st1._viewBox.h / 2) === b.v),
+  '四个按钮各自命中');
+ok(Math.abs(Math.hypot(c1.fwd[0], c1.fwd[1], c1.fwd[2]) - 1) < 1e-9, '三维相机基向量仍是单位向量');
+ok(dot3(c1.fwd, [0.5, 0.5, -S2]) > .999 &&
+   dot3(c1.up, [0.5, 0.5, S2]) > .999 && dot3(c1.right, [S2, -S2, 0]) > .999,
+  '三维沿 45° 斜向俯视，right/up 同步转 45°');
+near(st1.rel(), 0, 0.6, '三维启动轮心行程 ≈ 0');
+ok(isoPlot.some((o) => o.type === 'text' && o.y === 17 && o.text === '主销内倾') &&
+   isoPlot.some((o) => o.type === 'text' && o.y === 17 && o.text === '前轮外倾'),
+  '三维仍画主销内倾/前轮外倾两张图');
+ok(hasText(isoOps, '三维 · 正交 45°'), '舞台标注 三维 · 正交 45°');
+ok(isoOps.filter((o) => o.type === 'text' && o.text === '主销内倾').length === 1 &&
+   isoOps.filter((o) => o.type === 'text' && o.text === '主销后倾').length === 1 &&
+   !hasText(isoOps, /原厂接地面|行驶方向|放大 12×/),
+  '三维不画主销弧、地平线或俯视基准（标签只剩读数里那份）');
+const gridCol = THEME.fade(PAL.dim, .22);
+const grid1 = isoOps.filter((o) => o.type === 'stroke' && o.style === gridCol);
+const a1 = c1.area;
+ok(grid1.length >= 8 && grid1.every((o) => o.path.length === 2 && o.path.every((q) =>
+    q.x >= a1.x - .01 && q.x <= a1.x + a1.w + .01 && q.y >= a1.y - .01 && q.y <= a1.y + a1.h + .01)),
+  '地面网格已画且逐段裁进取景区: ' + grid1.length + ' 段');
+const dots1 = isoOps.filter((o) => o.type === 'fill' && o.path.length === 1 && o.path[0].r === 3.4);
+ok(dots1.length === 1 && dots1[0].style === PAL.accent, '接地圆点在网格上以主色标出');
+ok(isoOps.filter((o) => o.type === 'fill' && o.path.length === 1 && o.path[0].r === THR).length === 1,
+  '单轨滑块的拇指在三维里照常绘制');
+ok(badAll(P1).length === 0, '三维渲染无非法颜色 / NaN');
+
+const wc1 = st1.wheelCircle(), r1a = st1.rel();
+onStageOf(P1, 'touchstart', wc1.x[0], wc1.x[1]);
+ok(st1._drag && st1._drag.mode === 'wheel', '三维里按在胎面上识别为 wheel');
+onStageOf(P1, 'touchmove', wc1.x[0], wc1.x[1] - 40);
+onStageOf(P1, 'touchend', wc1.x[0], wc1.x[1] - 40);
+const r1b = st1.rel();
+near(r1b, r1a + 40 / c1.px, 0.6, '三维里上拖 40px 抬高对应毫米数');
+const vb1 = st1._viewBox;
+onStageOf(P1, 'touchstart', (vb1.xs[0].a + vb1.xs[0].b) / 2, vb1.y + vb1.h / 2);
+onStageOf(P1, 'touchend', (vb1.xs[0].a + vb1.xs[0].b) / 2, vb1.y + vb1.h / 2);
+ok(st1.view === 'front' && P1.data.view === 'front' && dot3(st1.cam.fwd, [1, 0, 0]) > .999,
+  '点画布上的「前视」切回前视');
+near(st1.rel(), r1b, 1e-6, '切视角保持轮心高度');
+ok(P1._charts.keys().join('/') === 'sai_deg/camber_deg', '切回前视仍是双图');
+P1.onUnload();
+
+const L0s = nodes['#stage'].ctx.rec.ops.length, L0p = nodes['#plot'].ctx.rec.ops.length;
+const P2 = makePage({ v: 'iso', lift: '2.5' });
+const lop = stageOpsFrom(L0s), lpl = plotOpsFrom(L0p);
+ok(P2.stage.view === 'iso' && P2.stage.susp === 'front', '?v=iso&lift=2.5 启动为三维前悬架');
+near(P2.stage.rel(), -63.5, 0.05, '?v=iso&lift=2.5 落到 2.5″');
+const dashCol = THEME.fade(PAL.accent, .32);
+ok(lop.some((o) => o.type === 'stroke' && o.style === dashCol && o.dash &&
+   o.dash.join() === '4,5' && o.path.length === 2),
+  '升高后原厂接地面以主色虚网格垫在下方');
+ok(hasText(lop, '虚线为原厂接地面'), '并标注 虚线为原厂接地面');
+ok(badAll(P2).length === 0, '2.5″ 三维下颜色全部合法');
+const stray2 = lop.filter((o) => o.type === 'text' &&
+  (o.x < -2 || o.x > P2.stage.W + 2 || o.y < -6 || o.y > P2.stage.H + 6));
+ok(stray2.length === 0, '三维标签均未掉出画布' +
+  (stray2.length ? ': ' + stray2.slice(0, 4).map((s) => s.text).join(' ') : ''));
+ok(lpl.some((o) => o.type === 'text' && o.y === 17 && o.text === '主销内倾'), '三维曲线仍在');
+P2.onUnload();
+
+/* -------------------------------------------------------------- step six */
+console.log('\n--- ⑥ 后悬架：整体桥、双滑轨、后视/俯视/侧视/三维');
+const R0s = nodes['#stage'].ctx.rec.ops.length, R0p = nodes['#plot'].ctx.rec.ops.length;
+const R = makePage({ susp: 'rear' });
+const rops = stageOpsFrom(R0s), rplot = plotOpsFrom(R0p);
+const rs = R.stage, rpal = rs.PAL, rref = rs.REF;
+ok(R.data.susp === 'rear' && rs.susp === 'rear', '?susp=rear 启动即后悬架');
+ok(rs._viewLabels.join('/') === '后视/侧视/俯视/三维', '后悬架视角按钮: ' + rs._viewLabels.join('/'));
+const rc = rs.cam;
+ok(dot3(rc.fwd, [-1, 0, 0]) > .999 && dot3(rc.up, [0, 0, 1]) > .999 && dot3(rc.right, [0, 1, 0]) > .999,
+  '后视站在车桥后方朝前看，+Z 朝上，车右在屏幕右侧');
+ok(rs.rasm && rs.rasm.faces > 0, '后悬架整体桥灰模已装配: ' + (rs.rasm ? rs.rasm.faces : 0) + ' faces');
+const rp0 = rs.pose();
+near(rp0.camberL, rref.camber_L_deg, .001, '原厂左外倾与扫描拟合一致');
+near(rp0.camberR, rref.camber_R_deg, .001, '原厂右外倾与扫描拟合一致');
+near(rp0.thrust, rref.thrust_deg, .001, '原厂推力角与扫描拟合一致');
+near(rp0.track, rref.track_mm, .01, '原厂轮距读作 1610 mm');
+near(rp0.shockL, rref.shock_L_mm, .01, '左减震眼距读作扫描值');
+const gL = rs.rearRailGeom('L'), gR = rs.rearRailGeom('R');
+ok(gL.x === 40 && gR.x === rs.W - 40, '两条滑轨贴着左右外侧列 x=' + gL.x + '/' + gR.x);
+ok(rs.RANGE[0] === -200 && rs.RANGE[1] === 200, '后悬架行程范围 −200..+200mm');
+ok(gL.bot - gL.top > rs.H * .8, '每条轨道占满舞台高度 ' + (gL.bot - gL.top).toFixed(0) + 'px');
+ok(Math.abs((gL.bot - gL.top) / 400 - gL.pmm) < 1e-9 &&
+   Math.abs(rs.rrelY(gL, -200) - gL.bot) < 1e-9 && Math.abs(rs.rrelY(gL, 200) - gL.top) < 1e-9,
+  '±200mm 端到端映射到轨道两端');
+const thumbAt = (ops, x) => ops.filter((o) => o.type === 'fill' && o.path.length === 1 &&
+  o.path[0].r === THR && Math.abs(o.path[0].x - x) < .01).pop();
+const rthL = thumbAt(rops, gL.x), rthR = thumbAt(rops, gR.x);
+ok(!!rthL && !!rthR && rthL.style === PAL.accent && rthR.style === PAL.alt,
+  '左拇指主色、右拇指次色（alt）');
+ok(rthL && Math.abs(rthL.path[0].y - rs.rrelY(gL, 0)) < .01 &&
+   rthR && Math.abs(rthR.path[0].y - rs.rrelY(gR, 0)) < .01, '两枚拇指都在 0 刻度上');
+ok(hasText(rops, '左轮行程') && hasText(rops, '右轮行程'), '两条轨道各自标注 左轮行程 / 右轮行程');
+ok(rops.some((o) => o.type === 'text' && /^左外倾 [+−]\d+\.\d\d°$/.test(o.text)) &&
+   rops.some((o) => o.type === 'text' && /^右外倾 [+−]\d+\.\d\d°$/.test(o.text)),
+  '后视标出左右外倾角');
+['左轮外倾', '右轮外倾', '后桥推力角', '轮距'].forEach((t) => {
+  ok(rops.some((o) => o.type === 'text' && o.text === t), '读数行: ' + t);
+});
+ok(hasText(rops, rp0.camberL.toFixed(2) + '°') && hasText(rops, rp0.camberR.toFixed(2) + '°') &&
+   hasText(rops, rp0.thrust.toFixed(2) + '°') && hasText(rops, rp0.track.toFixed(1) + 'mm'),
+  '读数数值与求解器一致');
+ok(rops.some((o) => o.type === 'text' && /^左轮行程：[+−]\d{3}\.\dmm$/.test(o.text)) &&
+   rops.some((o) => o.type === 'text' && /^右轮行程：[+−]\d{3}\.\dmm$/.test(o.text)),
+  '两条行程读数写明左右轮');
+ok(R._charts.keys().join('/') === 'camber', '后视曲线为左右外倾角');
+const rpl = rplot.filter((o) => o.type === 'stroke' && o.path.length > 60);
+ok(rpl.length === 2 && rpl.some((l) => l.style === rpal.accent) && rpl.some((l) => l.style === rpal.alt),
+  '左右外倾双曲线同轴绘制（主色/次色）');
+ok(rplot.some((o) => o.type === 'text' && o.y === 17 && o.text === '左右车轮外倾角'),
+  '曲线名画在画布顶端');
+ok(hasText(rplot, '右高') && hasText(rplot, '左高'), '横轴为左右轮高差');
+ok(hasText(rplot, /^左 [-+−]?\d+\.\d\d°$/) && hasText(rplot, /^右 [-+−]?\d+\.\d\d°$/) &&
+   hasText(rplot, /^轮高差 [+−]\d+\.\d mm$/), '曲线下方印左右外倾与轮高差');
+ok(rplot.some((o) => o.type === 'text' && /mm$/.test(o.text)) &&
+   rplot.filter((o) => o.type === 'text' && /°$/.test(o.text)).length >= 3, '双轴刻度带单位');
+ok(badAll(R).length === 0, '后悬架模式颜色全部合法');
+const strayR = rops.filter((o) => o.type === 'text' &&
+  (o.x < -2 || o.x > rs.W + 2 || o.y < -6 || o.y > rs.H + 6));
+ok(strayR.length === 0, '后视舞台文字均未掉出画布');
+
+/* the two rails drag independently */
+let sFrom = nodes['#stage'].ctx.rec.ops.length;
+const yL0 = rs.rrelY(gL, 0);
+onStageOf(R, 'touchstart', gL.x, yL0 + 4);
+ok(rs._drag && rs._drag.mode === 'rail' && rs._drag.side === 'L', '左轨按下识别为左滑轨');
+onStageOf(R, 'touchmove', gL.x, yL0 + 4 - 50);
+ok(rs.tL > 20 && rs.tR === 0, '左轨只抬左轮: L=' + rs.tL.toFixed(1) + ' R=' + rs.tR.toFixed(1));
+near(rs.tL, 50 / gL.pmm, .05, '左轨逐像素跟手');
+let rdraw = stageOpsFrom(sFrom);
+ok(hasText(rdraw, /^左轮行程：\+/) && hasText(rdraw, /^右轮行程：\+000\.0mm$/),
+  '只有左轮读数移动');
+onStageOf(R, 'touchend', gL.x, yL0 - 46);
+const yR0 = rs.rrelY(gR, 0);
+onStageOf(R, 'touchstart', gR.x, yR0 + 4);
+onStageOf(R, 'touchmove', gR.x, yR0 + 4 + 40);
+ok(rs.tR < -15 && Math.abs(rs.tL - 50 / gL.pmm) < .1,
+  '右轨只动右轮: R=' + rs.tR.toFixed(1) + ' / L=' + rs.tL.toFixed(1));
+onStageOf(R, 'touchend', gR.x, yR0 + 44);
+const rp2 = rs.pose();
+ok(rp2.camberL < rp0.camberL - 1 && rp2.camberR > rp0.camberR + 1,
+  '左高右低让整体桥侧倾: 外倾 ' + rp0.camberL.toFixed(2) + '°/' + rp0.camberR.toFixed(2) + '° -> ' +
+  rp2.camberL.toFixed(2) + '°/' + rp2.camberR.toFixed(2) + '°');
+
+/* dragging the wheel heaves both wheels together */
+const tbL = rs.tL, tbR = rs.tR;
+const pwc = rs.proj(rs.pose().wheelL);
+onStageOf(R, 'touchstart', pwc[0], pwc[1]);
+ok(rs._drag && rs._drag.mode === 'wheel', '按在车轮投影上识别为 wheel（整体桥共同升降）');
+onStageOf(R, 'touchmove', pwc[0], pwc[1] - 4);
+ok(rs.tL - tbL > 3 && Math.abs((rs.tL - tbL) - (rs.tR - tbR)) < 1e-6,
+  '拖动模型让两轮同量升高 (+' + (rs.tL - tbL).toFixed(1) + ' mm)');
+onStageOf(R, 'touchend', pwc[0], pwc[1] - 4);
+
+/* pills on both rails */
+ok(rs.PRESETS.map((pr) => pr.rel.toFixed(1)).join('/') === '0.0/-38.1/-50.8/-63.5/-76.2',
+  '五档升高落在 −25.4mm 分度上: ' + rs.PRESETS.map((pr) => pr.label).join('/'));
+const rowsR = rs.rearLiftRows(rs.rearRailGeom('L'));
+ok(rowsR.every((y, i) => y >= gL.top && y <= gL.bot && (!i || y - rowsR[i - 1] >= 20)),
+  '两侧药丸行不重叠且不出轨');
+ok(rs._rpills.L.every((b) => b.x === 0 && b.w === 25) &&
+   rs._rpills.R.every((b) => b.x === rs.W - 25 && b.w === 25),
+  '药丸列贴住左右外缘 0 / ' + (rs.W - 25));
+sFrom = nodes['#stage'].ctx.rec.ops.length;
+const pb = rs._rpills.L[3];
+const hitP = rs.rearPresetAt(pb.tx + 5, pb.ty + 10);
+ok(hitP && hitP.side === 'L' && hitP.i === 3, '左轨 2.5″ 药丸命中');
+onStageOf(R, 'touchstart', pb.tx + 5, pb.ty + 10);
+nodes['#stage'].flushRaf();
+ok(R._pill === true, '点按药丸后进入滑行状态');
+onStageOf(R, 'touchend', pb.tx + 5, pb.ty + 10);
+ok(Math.abs(rs.tL - rs.PRESETS[3].rel) < .05 && Math.abs(rs.tR - rs.PRESETS[3].rel) < .05,
+  '2.5″ 让两轮一起滑到 −63.5mm: ' + rs.tL.toFixed(2) + '/' + rs.tR.toFixed(2));
+rdraw = stageOpsFrom(sFrom);
+ok(hasText(rdraw, '左轮行程：−063.5mm') && hasText(rdraw, '右轮行程：−063.5mm'),
+  '两侧行程读数同步到 −063.5mm');
+ok(rs._rpills.L[3].on && rs._rpills.R[3].on &&
+   rs._rpills.L.filter((b) => b.on).length === 1 && rs._rpills.R.filter((b) => b.on).length === 1,
+  '两轨都只高亮 2.5″ 这一颗');
+
+/* views via the canvas switch: 侧视 / 俯视 / back to 后视 */
+const side = switchView(R, rs, 1);
+ok(R.data.view === 'side' && rs.view === 'side' && dot3(rs.cam.fwd, [0, 1, 0]) > .999,
+  '点「侧视」换到内侧面');
+ok(R._charts.keys().join('/') === 'placeholder', '侧视曲线为占位格');
+ok(hasText(side.pops, '侧视曲线（待定义）') && hasText(side.pops, /占位/) &&
+   hasText(side.pops, /减震长度 左 \d+\.\d \/ 右 \d+\.\d mm/) &&
+   hasText(side.pops, /减震 左 \d+\.\d mm \/ 右 \d+\.\d mm/), '占位格与减震长度已画入曲线卡');
+ok(side.pops.some((o) => o.type === 'stroke' && o.dash && o.dash.join() === '5,5'),
+  '占位框画了虚线');
+ok(!side.sops.some((o) => o.type === 'text' && /^左外倾 |^右外倾 |放大 10×/.test(o.text)),
+  '侧视不画外倾 / 推力角楔形');
+
+const top = switchView(R, rs, 2);
+ok(R._charts.keys().join('/') === 'thrust' && rs.view === 'top', '俯视曲线为后桥推力角');
+const tc = rs.cam;
+ok(dot3(tc.fwd, [0, 0, -1]) > .999 && dot3(tc.up, [-1, 0, 0]) > .999, '俯视仍俯视且车头朝上');
+const tp = top.pops.filter((o) => o.type === 'stroke' && o.path.length > 60);
+ok(tp.length === 1 && tp[0].style === rpal.accent, '推力角曲线是单条主色折线');
+ok(hasText(top.pops, /mm$/) && hasText(top.pops, /^基准 \d+\.\d\d°$/) &&
+   hasText(top.pops, /^偏差 [+−]\d+\.\d\d°$/), '横轴仍以轮高差为单位，下方印基准/偏差');
+ok(top.sops.some((o) => o.type === 'text' && /^后桥推力角 [+−]\d+\.\d\d°（放大 10×）$/.test(o.text)),
+  '俯视标出推力角与放大倍数');
+const thrustLbl = top.sops.filter((o) => o.type === 'text' && /^后桥推力角 [+−]/.test(o.text)).pop();
+ok(thrustLbl && thrustLbl.x > 0 && thrustLbl.x < rs.W && thrustLbl.y > 0 && thrustLbl.y < rs.H,
+  '推力角标签留在舞台内');
+ok(hasText(top.sops, '行驶方向') && !hasText(top.sops, /接地面/), '俯视用行驶方向代替地平线');
+const strayTop = top.sops.filter((o) => o.type === 'text' &&
+  (o.x < -2 || o.x > rs.W + 2 || o.y < -6 || o.y > rs.H + 6));
+ok(strayTop.length === 0, '俯视标签均未掉出画布');
+
+const rback = switchView(R, rs, 0);
+ok(rs.view === 'front' && R._charts.keys().join('/') === 'camber' && dot3(rs.cam.fwd, [-1, 0, 0]) > .999,
+  '点「后视」回到后视与外倾双曲线');
+ok(rback.sops.some((o) => o.type === 'text' && /^左外倾 /.test(o.text)), '后视重新画出外倾楔形');
+
+/* back to front on the same page */
+ok(/susp=rear/.test(R.shareQuery()), '后悬架分享路径带回 susp=rear');
+const nBack = nodes['#stage'].ctx.rec.ops.length;
+R.pickSusp('front');
+ok(R.data.susp === 'front' && rs.susp === 'front' && R._charts.keys().join('/') === 'sai_deg/camber_deg',
+  'pickSusp(front) 回到双叉臂与双图');
+ok(rs._viewLabels.join('/') === '前视/侧视/俯视/三维', '切回前悬架后首个视角按钮变回「前视」');
+ok(dot3(rs.cam.fwd, [1, 0, 0]) > .999, '前视重新朝车头后方看');
+near(rs.rel(), 0, 0.6, '前悬架行程保持原值');
+ok(!!thumbAt(stageOpsFrom(nBack), rs.railGeom().x), '前悬架单轨拇指重新出现在轨道上');
+ok(!/susp=rear/.test(R.shareQuery()), '切回前悬架后分享路径不再带 susp');
+R.onUnload();
+
+/* front -> rear through pickSusp on a fresh boot */
+const M = makePage({});
+const M0s = nodes['#stage'].ctx.rec.ops.length;
+M.pickSusp('rear');
+const mOps = stageOpsFrom(M0s);
+ok(M.data.susp === 'rear' && M.stage.susp === 'rear' &&
+   M._charts.keys().join('/') === 'camber', 'pickSusp(rear) 切到后悬架与外倾曲线');
+ok(M.stage._viewLabels.join('/') === '后视/侧视/俯视/三维', '视角按钮切到后悬架标签');
+ok(M.stage.rasm && M.stage.rasm.faces > 0 && badAll(M).length === 0,
+  '后悬架灰模按需装配且颜色合法');
+ok(hasText(mOps, '左轮行程') &&
+   !!thumbAt(mOps, M.stage.rearRailGeom('L').x), '后视滑轨与读数是切过去那一刻画出的');
+M.pickSusp({ currentTarget: { dataset: { a: 'front' } } });
+ok(M.data.susp === 'front' && M._charts.keys().join('/') === 'sai_deg/camber_deg' &&
+   !/susp=rear/.test(M.shareQuery()), 'bindtap 事件对象的 data-a 能切回前悬架');
+M.onUnload();
+
+/* rear 三维 deep link */
+const RI0s = nodes['#stage'].ctx.rec.ops.length, RI0p = nodes['#plot'].ctx.rec.ops.length;
+const RI = makePage({ susp: 'rear', v: 'iso' });
+const riOps = stageOpsFrom(RI0s), riPlot = plotOpsFrom(RI0p);
+const ris = RI.stage, ric = ris.cam;
+ok(ris.susp === 'rear' && ris.view === 'iso' && RI._charts.keys().join('/') === 'camber',
+  '后悬架三维深链接直接启动，曲线为外倾对');
+ok(dot3(ric.fwd, [-0.5, 0.5, -S2]) > .999 && dot3(ric.up, [-0.5, 0.5, S2]) > .999 &&
+   dot3(ric.right, [S2, S2, 0]) > .999, '后三维站在左后方 45° 俯视，车右朝屏幕右侧');
+ok(hasText(riOps, '三维 · 正交 45°'), '后悬架舞台标注 三维 · 正交 45°');
+ok(!riOps.some((o) => o.type === 'text' && /^左外倾 |^右外倾 |放大 10×|接地面|行驶方向/.test(o.text)),
+  '后三维不画外倾/推力角楔形、地平线或俯视基准');
+const riDots = riOps.filter((o) => o.type === 'fill' && o.path.length === 1 && o.path[0].r === 3.4);
+ok(riDots.length === 2 && riDots.some((d) => d.style === rpal.accent) &&
+   riDots.some((d) => d.style === rpal.alt), '左右接地圆点用主色 / 次色标出');
+const riGrid = riOps.filter((o) => o.type === 'stroke' && o.style === gridCol);
+const ria = ric.area;
+ok(riGrid.length >= 8 && riGrid.every((o) => o.path.length === 2 && o.path.every((q) =>
+    q.x >= ria.x - .01 && q.x <= ria.x + ria.w + .01 && q.y >= ria.y - .01 && q.y <= ria.y + ria.h + .01)),
+  '后三维地面网格已裁进取景区: ' + riGrid.length + ' 段');
+const riLines = riPlot.filter((o) => o.type === 'stroke' && o.path.length > 60);
+ok(riLines.length === 2 && riLines.some((l) => l.style === rpal.accent) &&
+   riLines.some((l) => l.style === rpal.alt), '外倾双曲线共用三维坐标轴');
+ok(badAll(RI).length === 0, '后三维颜色全部合法');
+const riStray = riOps.filter((o) => o.type === 'text' &&
+  (o.x < -2 || o.x > ris.W + 2 || o.y < -6 || o.y > ris.H + 6));
+ok(riStray.length === 0, '后三维标签均未掉出画布');
+const rigL = ris.rearRailGeom('L'), riyL = ris.rrelY(rigL, 0);
+const rit0L = ris.tL, rit0R = ris.tR;
+onStageOf(RI, 'touchstart', rigL.x, riyL + 4);
+onStageOf(RI, 'touchmove', rigL.x, riyL + 4 - 30);
+onStageOf(RI, 'touchend', rigL.x, riyL - 26);
+ok(ris.tL > rit0L + 10 && Math.abs(ris.tR - rit0R) < 1e-9,
+  '后三维里左轨单独拖动: L=' + ris.tL.toFixed(1) + ' R=' + ris.tR.toFixed(1));
+const riwc = ris.proj(ris.pose().wheelL), rit1L = ris.tL, rit1R = ris.tR;
+onStageOf(RI, 'touchstart', riwc[0], riwc[1]);
+ok(ris._drag && ris._drag.mode === 'wheel', '后三维按在车轮投影上进入整体拖动');
+onStageOf(RI, 'touchmove', riwc[0], riwc[1] - 4);
+const ridL = ris.tL - rit1L, ridR = ris.tR - rit1R;
+onStageOf(RI, 'touchend', riwc[0], riwc[1] - 4);
+ok(ridL > 3 && Math.abs(ridL - ridR) < 1e-6,
+  '后三维拖动模型让两轮同量升降 (+' + ridL.toFixed(1) + ' mm)');
+RI.onUnload();
+
+const RG = makePage({ susp: 'rear', theme: 'green' });
+ok(RG.stage.PAL.alt === '#1556aa' && RG.stage.susp === 'rear', '白绿主题的后悬架次色为 #1556aa');
+ok(badAll(RG).length === 0, '白绿后悬架无非法颜色');
+RG.onUnload();
+
+/* ----------------------------------------------------------- step seven */
+console.log('\n--- ⑦ 虚拟四轮定位（偏心螺丝滑块 / 原厂参照 / 复位 / 深链接）');
+const G_WB = require(p.join(DIST, 'engine', 'kinematics.js'));
+const wxml = fs.readFileSync(p.join(DIST, 'pages', 'index', 'index.wxml'), 'utf8');
+const wIxStage = wxml.indexOf('id="stage"'), wIxPlot = wxml.indexOf('id="plot"'),
+      wIxCurveSec = wxml.indexOf('四轮定位角度曲线'), wIxAdj = wxml.indexOf('四轮定位模拟');
+ok(wIxStage >= 0 && wIxAdj > wIxStage && wIxCurveSec > wIxAdj && wIxPlot > wIxCurveSec,
+  '四轮定位与网页版同位：在舞台卡片内、曲线卡之前');
+ok((wxml.match(/class="arow"/g) || []).length === 2 &&
+   !/class="ar"/.test(wxml.slice(wIxAdj)),
+  '滑块行用 .arow，不与车型下拉箭头的 .ar 重名');
+const wxss = fs.readFileSync(p.join(DIST, 'pages', 'index', 'index.wxss'), 'utf8');
+ok(/\.ar\s*\{[^}]*position:\s*absolute/.test(wxss) && /\.arow\s*\{/.test(wxss) &&
+   !/\.adj\s*\{[^}]*background/.test(wxss),
+  'wxss 中 .ar 只留给下拉三角，定位块是舞台卡内的分隔区而非独立卡片');
+ok(/wx:if="\{\{hasAdj && susp === 'front'\}\}"/.test(wxml) &&
+   /bindtap="onAdjHelp"/.test(wxml) && /bindtap="onAdjReset"/.test(wxml) &&
+   /bindchange="onAdjF"/.test(wxml) && /bindchange="onAdjR"/.test(wxml),
+  '模板含前悬架条件、两个滑块、复位与问号入口');
+ok(/滑块为安装孔内偏心螺丝/.test(wxml) && /灰虚线/.test(wxml), '说明文字在模板中（默认折叠）');
+
+const A0p = nodes['#plot'].ctx.rec.ops.length;
+const A = makePage({});
+const aInitPlot = plotOpsFrom(A0p);
+const as = A.stage;
+ok(A.data.hasAdj === true && A.data.adjNote === false, '? 提示默认折叠');
+ok(as.ADJ && Math.abs(as.sf - 5.02) < 1e-9 && Math.abs(as.sr + 0.65) < 1e-9,
+  '滑块起始于实测位置 +5.02 / −0.65 mm');
+near(A.data.adjF, 5.02, 0.001, '前滑块初值 +5.02');
+near(A.data.adjR, -0.65, 0.001, '后滑块初值 −0.65');
+ok(A.data.adjFv === '+5.02 mm' && A.data.adjRv === '−0.65 mm', '读数标签初值 +5.02 mm / −0.65 mm');
+ok(A.data.adjFr === '±9.39 mm' && A.data.adjRr === '±9.26 mm', '滑块旁印出实测孔位半行程');
+near(A.data.adjMinF, -9.39, 0, '前滑块范围 ±9.39');
+near(A.data.adjMaxR, 9.26, 0, '后滑块范围 ±9.26');
+ok(!as.adjShifted(), '原厂滑块未偏移');
+ok(!aInitPlot.some((o) => o.type === 'stroke' && o.dash && o.dash.join() === '3,3' && o.path.length > 40),
+  '原厂位置时曲线图上没有灰虚线参照');
+
+A.onAdjHelp();
+ok(A.data.adjNote === true, '点 ? 弹出说明');
+A.onAdjHelp();
+ok(A.data.adjNote === false, '再点 ? 收起说明');
+
+const deltaOps = (ops) => ops.filter((o) => o.type === 'text' && o.font === '9px sans-serif' &&
+  /^[+−][\d.]+[°′]$/.test(o.text));
+const expDelta = (key, val) => {
+  const a = as.SPEC[key], d = val - a.target_deg;
+  return a.as_minutes ? sgn(d * 60, 0) + '′' : sgn(d, 2) + '°';
+};
+
+/* move front pivot to the inboard end of the slot */
+let as0 = nodes['#stage'].ctx.rec.ops.length, ap0 = nodes['#plot'].ctx.rec.ops.length;
+A.onAdjF({ detail: { value: 9.39 } });
+let aOps = stageOpsFrom(as0), aPlot = plotOpsFrom(ap0);
+near(as.sf, 9.39, 0, '前滑块推到 +9.39mm');
+ok(as.adjShifted(), '标记为已偏移');
+ok(A.data.adjFv === '+9.39 mm', '前读数跟随到 +9.39 mm');
+const p1a = as.solve(as.th);
+near(p1a.travel - G.factory_travel_mm, 0, 0.02, '移动偏心螺丝保持轮心高度');
+near(p1a.sai, 12.0054, 0.01, '前 +9.39mm: 主销内倾');
+near(p1a.caster, 4.4184, 0.01, '前 +9.39mm: 主销后倾');
+near(p1a.camber, 0.0957, 0.01, '前 +9.39mm: 前轮外倾');
+near(p1a.toe, 0.1306, 0.01, '前 +9.39mm: 前轮前束');
+ok(hasText(aOps, p1a.sai.toFixed(2) + '°') && hasText(aOps, p1a.caster.toFixed(2) + '°') &&
+   hasText(aOps, p1a.camber.toFixed(2) + '°') && hasText(aOps, p1a.toe.toFixed(2) + '°'),
+  '画布读数重印四个角度');
+const d1 = deltaOps(aOps);
+ok(d1.length === 4 && d1.every((o) => o.style === as.PAL.good),
+  '+9.39mm / 后原厂：原厂高度下四项仍在公差内');
+const baseLines = aPlot.filter((o) => o.type === 'stroke' && o.dash && o.dash.join() === '3,3' &&
+  o.path.length >= 40 && o.path.length <= 61);
+const accentMain = aPlot.filter((o) => o.type === 'stroke' && o.path.length === 121 &&
+  o.style === as.PAL.accent);
+ok(baseLines.length === 2 && baseLines.every((o) => o.style !== as.PAL.accent),
+  '两张图各加一条灰虚线原厂安装位曲线（61 点）');
+ok(accentMain.length === 2, '两张图的主曲线仍为 121 点主色折线');
+
+/* swing the rear pivot outboard as well */
+as0 = nodes['#stage'].ctx.rec.ops.length; ap0 = nodes['#plot'].ctx.rec.ops.length;
+A.onAdjR({ detail: { value: -9.26 } });
+aOps = stageOpsFrom(as0); aPlot = plotOpsFrom(ap0);
+near(as.sr, -9.26, 0, '后滑块移至 −9.26mm');
+ok(A.data.adjRv === '−9.26 mm', '后读数印出 −9.26 mm');
+const p2a = as.solve(as.th);
+near(p2a.sai, 12.4841, 0.01, '两偏心都动: 主销内倾');
+near(p2a.caster, 5.2583, 0.01, '两偏心都动: 主销后倾');
+near(p2a.camber, 0.1070, 0.01, '两偏心都动: 前轮外倾');
+near(p2a.toe, 0.1203, 0.01, '两偏心都动: 前轮前束');
+
+/* 1.5″ lift: three angles green, toe stays out (tie rod fixed) */
+as0 = nodes['#stage'].ctx.rec.ops.length;
+const ap1 = as._pills[1];
+onStageOf(A, 'touchstart', ap1.tx + 8, ap1.ty + 14);
+nodes['#stage'].flushRaf();
+onStageOf(A, 'touchend', ap1.tx + 8, ap1.ty + 14);
+near(as.rel(), -38.1, 0.05, '点 1.5″ 落到 −38.1mm');
+const p3a = as.solve(as.th);
+near(p3a.sai, 12.7196, 0.01, '1.5″ +9.39/-9.26: 主销内倾');
+near(p3a.caster, 3.7988, 0.01, '1.5″ +9.39/-9.26: 主销后倾');
+near(p3a.camber, -0.1276, 0.01, '1.5″ +9.39/-9.26: 前轮外倾');
+near(p3a.toe, -0.2165, 0.01, '1.5″ +9.39/-9.26: 前轮前束');
+aOps = stageOpsFrom(as0);
+const d3 = deltaOps(aOps).slice(-4);
+ok(d3.length === 4 && d3.map((o) => o.style).join(',') ===
+   [as.PAL.good, as.PAL.good, as.PAL.good, as.PAL.bad].join(','),
+  '1.5″ 两偏心到极限：主销内倾/后倾/外倾绿，前束红');
+ok(d3[0].text === expDelta('sai_deg', p3a.sai) && d3[1].text === expDelta('caster_deg', p3a.caster) &&
+   d3[2].text === expDelta('camber_deg', p3a.camber) && d3[3].text === expDelta('toe_deg', p3a.toe),
+  '四项偏差读数: ' + d3.map((o) => o.text).join(' '));
+ok(hasText(aOps, '轮心行程：−038.1mm') && hasText(aOps, /^减震长度：/),
+  '读数与 1.5″ 药丸同步: ' + (aOps.filter((o) => o.type === 'text' &&
+    /^轮心行程：/.test(o.text)).pop() || {}).text);
+ok(as._pills[1].on, '1.5″ 药丸高亮');
+
+/* 2.0″: caster leaves the band */
+as0 = nodes['#stage'].ctx.rec.ops.length;
+const ap2 = as._pills[2];
+onStageOf(A, 'touchstart', ap2.tx + 8, ap2.ty + 14);
+nodes['#stage'].flushRaf();
+onStageOf(A, 'touchend', ap2.tx + 8, ap2.ty + 14);
+near(as.rel(), -50.8, 0.05, '2.0″ 落到 −50.8mm');
+const p4a = as.solve(as.th);
+const d4 = deltaOps(stageOpsFrom(as0)).slice(-4);
+ok(p4a.caster < 3.5 && d4[1].style === as.PAL.bad,
+  '2.0″ 到偏心极限后主销后倾 ' + p4a.caster.toFixed(2) + '° 已出公差');
+
+/* reset returns to factory mounts at the same ride height */
+ap0 = nodes['#plot'].ctx.rec.ops.length;
+A.onAdjReset();
+aPlot = plotOpsFrom(ap0);
+near(as.sf, 5.02, 0.001, '复位恢复前孔位 +5.02mm');
+near(as.sr, -0.65, 0.001, '复位恢复后孔位 −0.65mm');
+near(A.data.adjF, 5.02, 0.001, '前滑块回弹到 +5.02');
+near(A.data.adjR, -0.65, 0.001, '后滑块回弹到 −0.65');
+ok(A.data.adjFv === '+5.02 mm' && A.data.adjRv === '−0.65 mm', '读数同步回原厂');
+ok(!as.adjShifted(), '复位清除偏移标记');
+near(as.rel(), -50.8, 0.05, '复位保持 2.0″ 升高高度不跳变');
+const p5a = as.solve(as.th);
+const fw = new G_WB.Wishbone(G);
+const fp = fw.solveWheelHeight(G.spec_pose.wheel_centre[2] - 50.8);
+near(p5a.sai, fp.sai, 0.001, '复位后主销内倾与原厂安装位求解器一致');
+near(p5a.caster, fp.caster, 0.001, '复位后主销后倾与原厂安装位求解器一致');
+near(p5a.camber, fp.camber, 0.001, '复位后前轮外倾与原厂安装位求解器一致');
+near(p5a.toe, fp.toe, 0.001, '复位后前轮前束与原厂安装位求解器一致');
+ok(!aPlot.some((o) => o.type === 'stroke' && o.dash && o.dash.join() === '3,3' && o.path.length > 40),
+  '复位后灰虚线原厂参照消失');
+
+A.onAdjF({ detail: { value: 50 } });
+near(as.sf, 9.39, 0, '超出孔位的滑块值被夹到 +9.39mm');
+ok(A.data.adjFv === '+9.39 mm', '读数显示夹紧后的位置');
+ok(badAll(A).length === 0, '拖动偏心螺丝全程无非法颜色 / NaN');
+
+/* deep links */
+const D0s = nodes['#stage'].ctx.rec.ops.length, D0p = nodes['#plot'].ctx.rec.ops.length;
+const D = makePage({ sf: '9.39', sr: '-9.26', lift: '1.5' });
+const dOps = stageOpsFrom(D0s), dPlot = plotOpsFrom(D0p);
+near(D.stage.sf, 9.39, 0.001, '?sf=9.39 重开前偏心');
+near(D.stage.sr, -9.26, 0.001, '?sr=-9.26 重开后偏心');
+near(D.data.adjF, 9.39, 0.001, '前滑块取到深链接值');
+near(D.data.adjR, -9.26, 0.001, '后滑块取到深链接值');
+ok(D.data.adjFv === '+9.39 mm' && D.data.adjRv === '−9.26 mm', '读数显示深链接值');
+near(D.stage.rel(), -38.1, 0.05, '?lift=1.5 落到同一轮心高度');
+ok(hasText(dOps, '轮心行程：−038.1mm'), '深链接的行程读数一致');
+const dp = D.stage.solve(D.stage.th);
+near(dp.sai, 12.7196, 0.01, '深链接偏移姿态复现主销内倾');
+near(dp.caster, 3.7988, 0.01, '深链接偏移姿态复现主销后倾');
+ok(dPlot.some((o) => o.type === 'stroke' && o.dash && o.dash.join() === '3,3' &&
+   o.path.length >= 40 && o.path.length <= 61), '深链接启动时灰虚线参照已画');
+ok(dPlot.filter((o) => o.type === 'stroke' && o.path.length === 121 &&
+   o.style === D.stage.PAL.accent).length >= 2, '深链接启动时主曲线已画');
+const C2 = makePage({ sf: '99', sr: '-99' });
+near(C2.stage.sf, 9.39, 0.001, '?sf 超界夹到 +9.39mm');
+near(C2.stage.sr, -9.26, 0.001, '?sr 超界夹到 −9.26mm');
+ok(C2.data.adjFv === '+9.39 mm' && C2.data.adjRv === '−9.26 mm', '夹紧值同步到读数');
+const RX = makePage({ susp: 'rear' });
+ok(RX.data.hasAdj === true && RX.stage.susp === 'rear' && badAll(RX).length === 0,
+  '后悬架启动时定位卡片由模板隐藏，画布照常干净');
+D.onUnload(); C2.onUnload(); RX.onUnload(); A.onUnload();
 
 page.onUnload();
 console.log('\n' + (fails ? fails + ' 项失败' : '全部通过 · 主包 ' +
