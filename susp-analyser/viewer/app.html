@@ -11,13 +11,13 @@
      grey model has somewhere to float. */
   :root[data-theme="gold"] {
     --bg: #0b0b0e; --bg2: #121219; --card: #17171d; --card2: #1e1e26; --line: #2c2c38;
-    --txt: #ece7db; --dim: #8d8977; --accent: #d9a441;
+    --txt: #ece7db; --dim: #8d8977; --accent: #d9a441; --alt: #68b0ff;
     --good: #6fd08c; --bad: #e8705f;
     --shell: 160,168,182; --rubber: 92,96,110; --alpha: .30;
   }
   :root[data-theme="green"] {
     --bg: #e7eee8; --bg2: #f3f7f3; --card: #fbfdfb; --card2: #edf3ee; --line: #ccdad1;
-    --txt: #15241c; --dim: #62756a; --accent: #1d7a5b;
+    --txt: #15241c; --dim: #62756a; --accent: #1d7a5b; --alt: #1556aa;
     --good: #177a52; --bad: #b8402f;
     --shell: 74,90,100; --rubber: 118,128,136; --alpha: .24;
   }
@@ -40,6 +40,13 @@
   #app { padding-bottom: calc(22px + var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px))); }
   header { display: flex; align-items: baseline; justify-content: space-between; padding: 2px 4px 0; }
   header h1 { font-size: 15px; font-weight: 650; margin: 0; letter-spacing: .01em; }
+  /* Front / rear axle switch, same pill grammar as the view switch. */
+  #axle { flex: none; display: flex; padding: 2px; border: 1px solid var(--line); border-radius: 9px;
+    background: var(--card); align-self: center; }
+  #axle > * + * { margin-left: 2px; }
+  #axle button { border: 0; background: transparent; color: var(--dim); font: inherit;
+    font-size: 11.5px; padding: 4px 9px; border-radius: 7px; cursor: pointer; }
+  #axle button.on { background: var(--accent); color: var(--card); font-weight: 650; }
   .card { position: relative; background: var(--card); border: 1px solid var(--line);
     border-radius: 16px; box-shadow: 0 10px 28px rgba(0,0,0,.18); overflow: hidden;
     min-width: 0; }
@@ -111,6 +118,16 @@
   #hint { bottom: 6px; right: 10px; left: calc(var(--rail) + 12px); padding: 4px 8px;
     font-size: 11px; color: var(--dim); background: none; border: 0; line-height: 1.55; }
   #hint b { font-weight: 600; color: var(--txt); font-variant-numeric: tabular-nums; }
+  /* 后悬架 puts a second travel rail on the right, so both rails get the outer columns, each with
+     its own ride-height pills just outside it, and the hint sits between them. */
+  #board.rear #lifts { display: block; width: 100%; }
+  #board.rear #lifts button { width: 25px; padding: 0; font-size: 10px; }
+  #board.rear #lifts button.r.on { background: var(--alt); border-color: var(--alt); color: var(--card); }
+  #board.rear #hint { left: 84px; right: 84px; text-align: center; }
+  #board.rear #live { left: 80px; right: 80px; padding: 5px 4px 4px; grid-gap: 3px 4px; }
+  #board.rear #live .h > * + * { margin-left: 3px; }
+  #board.rear #live i, #board.rear #live em { font-size: 8px; letter-spacing: 0; white-space: nowrap; }
+  #board.rear #live b { font-size: 12.5px; }
 
   /* ---------------------------------------------------------------- card 3 */
   #curve { padding: 11px 12px 12px; }
@@ -135,6 +152,7 @@
 <div id="app">
   <header>
     <h1>悬架升高改装计算器</h1>
+    <div id="axle"><button data-a="front" class="on">前悬架</button><button data-a="rear">后悬架</button></div>
   </header>
 
   <section class="card" id="model">
@@ -177,7 +195,10 @@
 
 <script defer src="./geometry.js"></script>
 <script defer src="./kinematics.js"></script>
+<script defer src="./geometry_rear.js"></script>
+<script defer src="./kinematics_rear.js"></script>
 <script defer src="./meshes.js"></script>
+<script defer src="./meshes_rear.js"></script>
 <script defer src="./mesh3d.js"></script>
 <script defer src="./app.js"></script>
 </body>

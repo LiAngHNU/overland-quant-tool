@@ -130,6 +130,19 @@ const tyre = M3D.tyreShell(G, MESH.wheel);
   let mono2 = true;
   for (let i = 1; i < short.length; i++) if (short[i][0] < short[i - 1][0]) mono2 = false;
   ok(mono2 && short.length === sec.length, 'the tube still closes at the bump-stop length');
+  /* the rear live axle can pull its dampers well below 435 mm: the profile scales instead of folding */
+  const rearL = 310;
+  const fit = M3D.damperSection(rearL);
+  let mono3 = true, maxR = 0;
+  for (let i = 1; i < fit.length; i++) if (fit[i][0] < fit[i - 1][0]) mono3 = false;
+  for (const q of fit) maxR = Math.max(maxR, q[1]);
+  ok(mono3 && fit.length === sec.length && fit[0][0] === 0 &&
+     Math.abs(fit[fit.length - 1][0] - rearL) < 1e-9,
+    'a ' + rearL + ' mm rear damper still runs monotonically eye-to-eye');
+  near(M3D.damperMouth(rearL), M3D.DAMPER.bodyT * rearL / M3D.DAMPER.solid_mm, 1e-9,
+    'and its guide collar scales with the fitted body');
+  near(M3D.damperMouth(520), M3D.DAMPER.bodyT, 1e-9, 'while a normal damper keeps the scanned collar');
+  ok(maxR > 40 && maxR <= M3D.DAMPER.seatLowR + 1, 'spring seats keep their radii when fitted');
   console.log('      damper ' + nF + ' tri, ' + sec.length + ' section rows, ' + pans + ' seat rows');
 }
 

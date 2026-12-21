@@ -242,7 +242,8 @@ function boot(query) {
   docEl.getAttribute = function (k) { return this.attrs[k]; };
 
   vm.createContext(sandbox);
-  ['kinematics.js', 'geometry.js', 'meshes.js', 'mesh3d.js'].forEach((f) =>
+  ['kinematics.js', 'geometry.js', 'geometry_rear.js', 'kinematics_rear.js',
+    'meshes.js', 'meshes_rear.js', 'mesh3d.js'].forEach((f) =>
     vm.runInContext(fs.readFileSync(p.join(dir, f), 'utf8'), sandbox, { filename: f }));
   const t0 = Date.now();
   vm.runInContext(appScript, sandbox, { filename: 'app.js' });
@@ -624,11 +625,357 @@ ok(stray.length === 0, 'no canvas label falls outside the stage' +
     'back in 前视 the protractor measures the kingpin again, not the toe wedge');
 }
 
+/* ---- 12b. 后悬架: five-link live axle, two travel rails, its own charts ---- */
+{
+  const R = boot('?dbg=1'), T = R.sb.__app;
+  const ab = R.byId('axle').children;
+  ok(ab.length === 2 && ab[0].textContent === '前悬架' && ab[1].textContent === '后悬架',
+    'the header carries the 前悬架/后悬架 switch: ' + ab.map((b) => b.textContent).join(' '));
+  ok(ab[0].className === 'on' && T.susp() === 'front', '前悬架 starts active');
+  const n0 = R.stage.rec.ops.length, soft0 = R.soft.rec.fill;
+  ab[1].onclick();
+  const rops = () => R.stage.rec.ops.slice(n0);
+  ok(T.susp() === 'rear' && ab[1].className === 'on' && ab[0].className === '',
+    'tapping 后悬架 lights it and moves the page to the live axle');
+  ok(R.byId('board').className === 'rear', 'and the board switches to its rear layout');
+  ok(R.byId('views').children.map((b) => b.textContent).join('/') === '后视/侧视/俯视',
+    'the three views are relabelled 后视/侧视/俯视');
+  ok(R.soft.rec.fill - soft0 > 300, 'the rear shells rasterise offscreen: ' +
+    (R.soft.rec.fill - soft0) + ' fills per frame');
+
+  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const c = T.cam();
+  ok(dot(c.fwd, [-1, 0, 0]) > .999 && dot(c.up, [0, 0, 1]) > .999 && dot(c.right, [0, 1, 0]) > .999,
+    '后视 stands behind the axle and looks forward, +Z up, car right on screen right');
+
+  const pose = T.rear.pose(), ref = T.rear.reference;
+  near(pose.camberL, ref.camber_L_deg, .001, 'factory left camber matches the scan fit');
+  near(pose.camberR, ref.camber_R_deg, .001, 'factory right camber matches the scan fit');
+  near(pose.thrust, ref.thrust_deg, .001, 'factory thrust angle matches the scan fit');
+  near(pose.track, ref.track_mm, .01, 'factory track reads the scanned 1610 mm');
+  near(pose.shockL, ref.shock_L_mm, .01, 'and the damper eye-to-eye the scanned 493.6 mm');
+
+  const gL = T.rear.railGeom('L'), gR = T.rear.railGeom('R');
+  ok(gL.x === 40 && gR.x === SIZE.w - 40, 'two rails hug the outer columns at x=' + gL.x + ' / ' + gR.x);
+  ok(T.rear.range[0] === -200 && T.rear.range[1] === 200,
+    'the rear rails cover −200 .. +200 mm: ' + T.rear.range.join(' .. '));
+  ok(gL.bot - gL.top > SIZE.h * .8, 'each track spans the stage height (' +
+    (gL.bot - gL.top).toFixed(0) + ' px)');
+  ok(Math.abs((gL.bot - gL.top) / (T.rear.range[1] - T.rear.range[0]) - gL.pmm) < 1e-9,
+    'the rail maps the full ' + (T.rear.range[1] - T.rear.range[0]) + ' mm band end to end');
+  const thumbAt = (x) => rops().filter((o) => o.type === 'fill' && o.path.length === 1 &&
+    o.path[0].r === T.thumbR && Math.abs(o.path[0].x - x) < .01).pop();
+  const thL = thumbAt(gL.x), thR = thumbAt(gR.x);
+  ok(!!thL && !!thR, 'both rail thumbs are drawn at the factory height');
+  const ACC = themeVars('gold')['--accent'], ALT = themeVars('gold')['--alt'];
+  ok(!!ALT, 'the secondary blue is declared in the palette: ' + ALT);
+  ok(thL && thR && thL.style === ACC && thR.style === ALT,
+    'left thumb carries the accent, right thumb the secondary blue');
+  ok(thL && Math.abs(thL.path[0].y - T.rear.relY(gL, 0)) < .01 && thR &&
+     Math.abs(thR.path[0].y - T.rear.relY(gR, 0)) < .01, 'each thumb sits on the zero mark');
+  ok(rops().some((o) => o.type === 'text' && o.text === '左轮行程') &&
+     rops().some((o) => o.type === 'text' && o.text === '右轮行程'),
+    'each rail is titled 左轮行程 / 右轮行程');
+  ok(rops().some((o) => o.type === 'text' && /左外倾 [+−]\d+\.\d\d°$/.test(o.text)) &&
+     rops().some((o) => o.type === 'text' && /右外倾 [+−]\d+\.\d\d°$/.test(o.text)),
+    '后视 labels both wheel cambers on the stage');
+
+  const lr = R.byId('live').querySelectorAll('.r').map((r) => ({
+    i: r.querySelector('i').textContent, b: r.querySelector('b').textContent,
+    e: r.querySelector('em').textContent }));
+  ok(lr.map((x) => x.i).join('/') === '左轮外倾/右轮外倾/后桥推力角/轮距',
+    'the live panel now reads ' + lr.map((x) => x.i).join('/'));
+  ok(/^左轮行程：[+−]\d{3}\.\dmm$/.test(R.byId('read').textContent) &&
+     /^右轮行程：[+−]\d{3}\.\dmm$/.test(R.byId('len').textContent),
+    'the two travel readouts name their wheel: ' + R.byId('read').textContent + ' / ' +
+    R.byId('len').textContent);
+  near(parseFloat(lr[0].b), pose.camberL, .006, '左轮外倾 follows the solver');
+  near(parseFloat(lr[1].b), pose.camberR, .006, '右轮外倾 follows the solver');
+  near(parseFloat(lr[2].b), pose.thrust, .006, '后桥推力角 follows the solver');
+  near(parseFloat(lr[3].b), pose.track, .06, '轮距 follows the solver');
+  const pnum = (s) => parseFloat(String(s).replace('−', '-'));
+  near(pnum(lr[2].e), pose.thrust - ref.thrust_deg, .006, 'and prints its deviation from the scan');
+
+  ok(T.curves().join('/') === 'camber', '后视 charts both wheel cambers: ' + T.curves().join(' '));
+  ok(R.plots.length === 1, 'one full-width canvas carries the pair');
+  const co = R.plots[0].rec.ops;
+  const lines = co.filter((o) => o.type === 'stroke' && o.path.length > 60);
+  ok(lines.length === 2 && lines.some((l) => l.style === ACC) && lines.some((l) => l.style === ALT),
+    'the two camber curves share the axes in accent / blue: ' + lines.length + ' polylines');
+  ok(co.some((o) => o.type === 'text' && /右高/.test(o.text)) &&
+     co.some((o) => o.type === 'text' && /左高/.test(o.text)),
+    'the x axis is the left-minus-right wheel-height difference');
+  ok(co.some((o) => o.type === 'text' && /mm$/.test(o.text)) &&
+     co.filter((o) => o.type === 'text' && /°$/.test(o.text)).length >= 3,
+    'both axes carry units and the angle ticks are labelled');
+  const sp0 = R.plots[0].parent.querySelector('.spec');
+  ok(/左/.test(sp0.innerHTML) && /右/.test(sp0.innerHTML) && /轮高差/.test(sp0.innerHTML),
+    'the caption prints both cambers and the difference');
+  const noBad0 = R.stage.rec.bad.concat(R.soft.rec.bad,
+    [].concat.apply([], R.plots.map((x) => x.rec.bad)));
+  ok(noBad0.length === 0, 'every colour in 后悬架 mode parses: ' + noBad0.slice(0, 3).join(' | '));
+
+  /* the two rails drag independently */
+  const yL0 = T.rear.relY(gL, 0);
+  R.stage.fire('pointerdown', { pointerId: 1, clientX: gL.x, clientY: yL0 + 4 });
+  R.stage.fire('pointermove', { pointerId: 1, clientX: gL.x, clientY: yL0 + 4 - 50 });
+  const t1 = T.rear.t();
+  ok(t1.L > 20 && Math.abs(t1.R) < 1e-9, 'dragging the left rail lifts only the left wheel: L=' +
+    t1.L.toFixed(1) + ' R=' + t1.R.toFixed(1));
+  near(t1.L, 50 / gL.pmm, .05, 'and follows the finger pixel for pixel');
+  ok(/^左轮行程：\+/.test(R.byId('read').textContent) &&
+     /^右轮行程：\+000\.0mm$/.test(R.byId('len').textContent),
+    'only the left readout moves: ' + R.byId('read').textContent + ' / ' + R.byId('len').textContent);
+  R.stage.fire('pointerup', { pointerId: 1, clientX: gL.x, clientY: yL0 - 46 });
+  const yR0 = T.rear.relY(gR, 0);
+  R.stage.fire('pointerdown', { pointerId: 1, clientX: gR.x, clientY: yR0 + 4 });
+  R.stage.fire('pointermove', { pointerId: 1, clientX: gR.x, clientY: yR0 + 4 + 40 });
+  const t2 = T.rear.t();
+  ok(t2.R < -15 && Math.abs(t2.L - t1.L) < 1e-9, 'the right rail moves only the right wheel: R=' +
+    t2.R.toFixed(1) + ', L still ' + t2.L.toFixed(1));
+  R.stage.fire('pointerup', { pointerId: 1, clientX: gR.x, clientY: yR0 + 44 });
+  const pose2 = T.rear.pose();
+  ok(pose2.camberL < pose.camberL - 1 && pose2.camberR > pose.camberR + 1,
+    'left-up / right-down rolls the axle: camber swings ' + pose.camberL.toFixed(2) + '° / ' +
+    pose.camberR.toFixed(2) + '° -> ' + pose2.camberL.toFixed(2) + '° / ' +
+    pose2.camberR.toFixed(2) + '°');
+  const lr2 = R.byId('live').querySelectorAll('.r').map((r) => r.querySelector('b').textContent);
+  near(parseFloat(lr2[1]), pose2.camberR, .006, 'the live 右轮外倾 follows the roll');
+  near(parseFloat(lr2[0]), pose2.camberL, .006, 'the live 左轮外倾 follows the roll');
+
+  /* dragging the bare model heaves both wheels by the same amount */
+  const tb = T.rear.t(), n3 = R.stage.rec.ops.length;
+  R.stage.fire('pointerdown', { pointerId: 1, clientX: 218, clientY: 300 });
+  R.stage.fire('pointermove', { pointerId: 1, clientX: 218, clientY: 296 });
+  R.stage.fire('pointerup', { pointerId: 1, clientX: 218, clientY: 296 });
+  const ta = T.rear.t(), dL = ta.L - tb.L, dR = ta.R - tb.R;
+  ok(dL > 5 && Math.abs(dL - dR) < 1e-6, 'dragging the model heaves both wheels together (+' +
+    dL.toFixed(1) + ' mm each)');
+  const thL3 = R.stage.rec.ops.slice(n3).filter((o) => o.type === 'fill' && o.path.length === 1 &&
+    o.path[0].r === T.thumbR && Math.abs(o.path[0].x - gL.x) < .01).pop();
+  ok(thL3 && Math.abs(thL3.path[0].y - T.rear.relY(gL, ta.L)) < .01,
+    'the left thumb ran up with its wheel');
+
+  /* 侧视: placeholder cell */
+  const nSide = R.stage.rec.ops.length;
+  R.byId('views').children.filter((x) => x.dataset.v === 'side')[0].onclick();
+  ok(T.st.view === 'side' && dot(T.cam().fwd, [0, 1, 0]) > .999, 'tapping 侧视 looks inboard');
+  ok(T.curves().join('/') === 'placeholder', '侧视 carries the placeholder cell: ' +
+    T.curves().join(' '));
+  const po = R.plots[0].rec.ops;
+  ok(po.some((o) => o.type === 'text' && /占位/.test(o.text)) &&
+     R.plots[0].parent.querySelector('.spec').innerHTML.indexOf('占位') >= 0,
+    'the placeholder is labelled and captions the damper lengths');
+  ok(po.some((o) => o.type === 'stroke'), 'and draws its dashed frame');
+  ok(!R.stage.rec.ops.slice(nSide).some((o) => o.type === 'text' && /外倾|推力角/.test(o.text)),
+    '侧视 draws no rear angle wedge');
+
+  /* 俯视: thrust angle */
+  const nTop = R.stage.rec.ops.length;
+  R.byId('views').children.filter((x) => x.dataset.v === 'top')[0].onclick();
+  ok(T.st.view === 'top' && T.curves().join('/') === 'thrust', '俯视 charts the axle thrust angle');
+  const ct = T.cam();
+  ok(dot(ct.fwd, [0, 0, -1]) > .999 && dot(ct.up, [-1, 0, 0]) > .999,
+    '俯视 still looks down with the nose up');
+  const to = R.plots[0].rec.ops;
+  ok(to.filter((o) => o.type === 'stroke' && o.path.length > 60 && o.style === ACC).length === 1,
+    'the thrust curve is a single accent polyline');
+  ok(to.some((o) => o.type === 'text' && /mm$/.test(o.text)),
+    'and the x axis still labels the wheel-height difference');
+  const tap = R.stage.rec.ops.slice(nTop);
+  ok(tap.some((o) => o.type === 'text' && /后桥推力角 [+−]\d+\.\d\d°（放大 10×）/.test(o.text)),
+    'the plan view writes the thrust angle with its magnification');
+  const thrustLbl = tap.filter((o) => o.type === 'text' && /后桥推力角/.test(o.text)).pop();
+  ok(thrustLbl && thrustLbl.x > 0 && thrustLbl.x < SIZE.w && thrustLbl.y > 0 && thrustLbl.y < SIZE.h,
+    'and keeps the wedge label on stage at ' + (thrustLbl && thrustLbl.x.toFixed(0)) + ',' +
+    (thrustLbl && thrustLbl.y.toFixed(0)));
+  ok(tap.some((o) => o.type === 'text' && /行驶方向/.test(o.text)) &&
+     !tap.some((o) => o.type === 'text' && /接地面/.test(o.text)),
+    '俯视 drops the horizon for the straight-ahead datum');
+  const strayR = R.stage.rec.ops.filter((o) => o.type === 'text' &&
+    (o.x < -2 || o.x > SIZE.w + 2 || o.y < -6 || o.y > SIZE.h + 6));
+  ok(strayR.length === 0, 'no rear stage label falls outside the stage' +
+    (strayR.length ? ': ' + strayR.slice(0, 4).map((s) =>
+      s.text + '@' + s.x.toFixed(0) + ',' + s.y.toFixed(0)).join(' ') : ''));
+
+  /* back to 后视, then back to 前悬架 */
+  const frontBtn = R.byId('views').children.filter((x) => x.dataset.v === 'front')[0];
+  ok(frontBtn.textContent === '后视', 'the first view button reads 后视 in rear mode');
+  frontBtn.onclick();
+  ok(T.curves().join('/') === 'camber' && T.st.view === 'front', '后视 brings the camber pair back');
+  const nBack = R.stage.rec.ops.length;
+  ab[0].onclick();
+  ok(T.susp() === 'front' && ab[0].className === 'on' && ab[1].className === '',
+    'tapping 前悬架 returns to the double wishbone');
+  ok(R.byId('views').children[0].textContent === '前视', 'and the first view reads 前视 again');
+  ok(R.byId('board').className === '', 'the rear board class is cleared');
+  ok(T.curves().join('/') === 'sai_deg/camber_deg', 'the front chart row comes back: ' +
+    T.curves().join(' '));
+  const back = R.byId('live').querySelectorAll('.r').map((r) => r.querySelector('i').textContent);
+  ok(back.join('/') === '主销内倾/主销后倾/前轮外倾/前轮前束',
+    'the four front readings are back: ' + back.join(' '));
+  ok(/^轮心行程：/.test(R.byId('read').textContent) && /^减震长度：/.test(R.byId('len').textContent),
+    'and so are the front readouts');
+  ok(dot(T.cam().fwd, [1, 0, 0]) > .999, '前视 looks rearward into the front axle again');
+  const thumbBack = R.stage.rec.ops.slice(nBack).filter((o) => o.type === 'fill' &&
+    o.path.length === 1 && o.path[0].r === T.thumbR).pop();
+  ok(thumbBack && Math.abs(thumbBack.path[0].x - T.railGeom().x) < .01,
+    'and the single front rail thumb is back at x=' + T.railGeom().x);
+}
+
+/* ---- 12b2. rear ±200 bands, ride-height pills on both rails, and honest curve ranges ---- */
+{
+  const S = boot('?susp=rear'), T = S.sb.__app;
+  const gL = T.rear.railGeom('L'), gR = T.rear.railGeom('R');
+  ok(T.rear.range[0] === -200 && T.rear.range[1] === 200,
+    'the rear travel band is ' + T.rear.range.join(' .. ') + ' mm');
+  ok(Math.abs(T.rear.relY(gL, -200) - gL.bot) < 1e-9 &&
+     Math.abs(T.rear.relY(gL, 200) - gL.top) < 1e-9,
+    'the ±200 mm ends land on the rail ends');
+  ok(T.rear.presets.map((p) => p.rel.toFixed(1)).join('/') === '0.0/-38.1/-50.8/-63.5/-76.2',
+    'the five ride heights are ' + T.rear.presets.map((p) => p.label).join('/'));
+
+  const lb = S.byId('lifts').children;
+  const rows = T.rear.liftRows(gL);
+  ok(lb.length === 10 && lb.slice(0, 5).every((b) => b.dataset.side === 'L') &&
+     lb.slice(5).every((b) => b.dataset.side === 'R'),
+    'each rail owns its own column of five pills');
+  ok(lb.every((b, i) => Math.abs(parseFloat(b.style.top) - rows[i % 5]) < 0.06),
+    'both columns sit on the rail scale: ' + rows.map((y) => y.toFixed(0)).join(' '));
+  ok(lb[0].style.left === '0px' && lb[0].style.width === '25px' &&
+     lb[5].style.left === (SIZE.w - 25) + 'px' && lb[5].style.width === '25px',
+    'pill columns hug the outer edges at 0 / ' + (SIZE.w - 25));
+  ok(rows.every((y, i) => y >= gL.top && y <= gL.bot && (!i || y - rows[i - 1] >= 20)),
+    'no pill overlaps its neighbour or leaves the track');
+  ok(lb[0].className === 'on' && lb[5].className === 'r on' &&
+     lb.filter((b) => /(^|\s)on(\s|$)/.test(b.className)).length === 2,
+    'at factory each rail lights its 原厂 pill');
+
+  const tickAt = (g, x1, x2, y) => S.stage.rec.ops.some((o) => o.type === 'stroke' &&
+    o.path.length === 2 && Math.abs(o.path[0].y - y) < 0.01 && Math.abs(o.path[1].y - y) < 0.01 &&
+    Math.abs(o.path[0].x - x1) < 0.01 && Math.abs(o.path[1].x - x2) < 0.01);
+  const ticksOk = T.rear.presets.every((p) => {
+    const ty = T.rear.relY(gL, p.rel);
+    return tickAt(gL, gL.x - 6, gL.x - 15, ty) && tickAt(gR, gR.x + 6, gR.x + 15, ty);
+  });
+  ok(ticksOk, 'both rails tick all five ride heights');
+
+  /* drag the left rail to both ends of its new ±200 range */
+  S.stage.fire('pointerdown', { pointerId: 1, clientX: gL.x, clientY: gL.bot + 30 });
+  S.stage.fire('pointermove', { pointerId: 1, clientX: gL.x, clientY: gL.bot + 30 });
+  let t = T.rear.t();
+  ok(t.L === -200 && t.R === 0 &&
+     S.byId('read').textContent === '左轮行程：−200.0mm' &&
+     S.byId('len').textContent === '右轮行程：+000.0mm',
+    'left rail reaches full droop: ' + S.byId('read').textContent + ' / ' + S.byId('len').textContent);
+  S.stage.fire('pointermove', { pointerId: 1, clientX: gL.x, clientY: gL.top - 30 });
+  t = T.rear.t();
+  let p = T.rear.pose();
+  ok(t.L === 200 && t.R === 0 && S.byId('read').textContent === '左轮行程：+200.0mm',
+    'then the full +200 mm bump: ' + S.byId('read').textContent);
+  ok(p.heightError < 1e-3 && p.linkError < 20 && isFinite(p.thrust) && p.shockL < p.shockR,
+    'the solver holds the extended pose: linkErr=' + p.linkError.toFixed(1) +
+    ' mm, heightErr=' + p.heightError.toFixed(4) + ' mm');
+  S.stage.fire('pointerup', { pointerId: 1, clientX: gL.x, clientY: gL.top - 30 });
+
+  S.stage.fire('pointerdown', { pointerId: 1, clientX: gR.x, clientY: gR.bot + 30 });
+  S.stage.fire('pointermove', { pointerId: 1, clientX: gR.x, clientY: gR.bot + 30 });
+  t = T.rear.t();
+  ok(t.R === -200 && t.L === 200 &&
+     S.byId('len').textContent === '右轮行程：−200.0mm',
+    'the right rail drags independently to ' + S.byId('len').textContent);
+  S.stage.fire('pointerup', { pointerId: 1, clientX: gR.x, clientY: gR.bot + 30 });
+
+  /* tapping a pill glides both rails to that ride height and relights it */
+  lb[0].onclick(); S.sb.flushRaf();
+  t = T.rear.t();
+  ok(Math.abs(t.L) < 0.1 && Math.abs(t.R) < 0.1 &&
+     S.byId('read').textContent === '左轮行程：+000.0mm' &&
+     S.byId('len').textContent === '右轮行程：+000.0mm',
+    '原厂 returns both wheels to zero');
+  lb[8].onclick(); S.sb.flushRaf();
+  t = T.rear.t();
+  ok(Math.abs(t.L + 63.5) < 0.1 && Math.abs(t.R + 63.5) < 0.1 &&
+     S.byId('read').textContent === '左轮行程：−063.5mm' &&
+     S.byId('len').textContent === '右轮行程：−063.5mm',
+    '2.5″ glides both wheels to −63.5 mm');
+  ok(lb[3].className === 'on' && lb[8].className === 'r on' &&
+     lb.filter((b) => /(^|\s)on(\s|$)/.test(b.className)).length === 2,
+    'the 2.5″ pill lights on both rails, and only it');
+
+  /* solver values behind the curves: roll sweeps stay sub-degree in thrust, ±7° in camber */
+  const ax = T.rear.solver;
+  const pA = ax.solve(-100, 100), pB = ax.solve(100, -100), pC = ax.solve(200, 200);
+  near(pA.thrust, 0.221, .01, 'full roll one way: thrust +0.22°');
+  near(pB.thrust, -0.122, .01, 'full roll the other way: thrust −0.12°');
+  near(pA.camberL, 7.31, .03, 'and the left camber rides to +7.31°');
+  near(pB.camberL, -6.96, .03, 'or −6.96° in the opposite roll');
+  near(pC.shockL, 325.07, .3, 'the damper closes to ~325 mm at +200 mm heave');
+  ok(pA.heightError < 1e-3 && pB.heightError < 1e-3 && pC.heightError < 1e-3 &&
+     pA.linkError < 8 && pB.linkError < 8 && pC.linkError < 12,
+    'every extreme pose converges: max heightErr ' +
+    Math.max(pA.heightError, pB.heightError, pC.heightError).toFixed(5) + ' mm');
+
+  const axisVals = (rec) => rec.ops.filter((o) => o.type === 'text' && /^[-−]?\d+\.\d\d°$/.test(o.text))
+    .map((o) => parseFloat(o.text.replace('−', '-')));
+  const CT = boot('?susp=rear&v=top');
+  const tv = axisVals(CT.plots[0].rec);
+  ok(tv.length >= 3 && tv.every((v) => Math.abs(v) <= 0.5) && Math.max.apply(null, tv.map(Math.abs)) > 0.15,
+    '俯视 thrust axis is a sane sub-degree range: ' + tv.map((v) => v.toFixed(2)).join(' / '));
+  const CR = boot('?susp=rear');
+  const cv = axisVals(CR.plots[0].rec);
+  ok(cv.length >= 3 && cv.every((v) => Math.abs(v) <= 10) && Math.max.apply(null, cv.map(Math.abs)) >= 6,
+    '后视 camber axis spans the ±7° roll: ' + cv.map((v) => v.toFixed(2)).join(' / '));
+}
+
+/* ---- 12c. rear mode boots straight from the deep link in both themes ---- */
+[['?susp=rear', 'front', 'gold', 'camber', '后视'],
+ ['?susp=rear&v=side', 'side', 'gold', 'placeholder', '侧视'],
+ ['?susp=rear&v=top&theme=green', 'top', 'green', 'thrust', '俯视']].forEach((c) => {
+  let S;
+  try { S = boot(c[0]); } catch (e) { ok(false, c[4] + ': rear boot threw ' + e.message); return }
+  const U = S.sb.__app;
+  const b2 = S.stage.rec.bad.concat(S.soft.rec.bad,
+    [].concat.apply([], S.plots.map((x) => x.rec.bad)));
+  ok(b2.length === 0, c[4] + ': clean rear boot, ' + b2.length + ' bad colours');
+  ok(U.susp() === 'rear' && S.byId('board').className === 'rear',
+    c[4] + ': ?susp=rear lands on the live axle');
+  ok(U.curves().join('/') === c[3], c[4] + ': the rear chart row is ' + c[3]);
+  ok(S.byId('views').children.map((b) => b.textContent).join('/') === '后视/侧视/俯视',
+    c[4] + ': the view buttons carry the rear labels');
+  const on = S.byId('views').children.filter((b) => b.className === 'on')
+    .map((b) => b.dataset.v).join();
+  ok(on === c[1], c[4] + ': active view = ' + on);
+  ok(S.byId('live').querySelectorAll('.r').map((r) => r.querySelector('i').textContent).join('/') ===
+     '左轮外倾/右轮外倾/后桥推力角/轮距', c[4] + ': the rear live rows are written');
+  ok(S.byId('lifts').children.length === 10 &&
+     S.byId('lifts').children.slice(0, 5).map((b) => b.textContent).join('/') ===
+       '原厂/1.5″/2.0″/2.5″/3.0″' &&
+     S.byId('lifts').children.slice(5).map((b) => b.textContent).join('/') ===
+       '原厂/1.5″/2.0″/2.5″/3.0″' &&
+     S.byId('lifts').children.every((b, i) => b.dataset.side === (i < 5 ? 'L' : 'R')),
+    c[4] + ': both rails carry their five ride-height pills');
+  ok(S.byId('lifts').children.filter((b) => /(^|\s)on(\s|$)/.test(b.className)).length === 2,
+    c[4] + ': factory lights one pill per rail');
+  ok(/^左轮行程：\+000\.0mm$/.test(S.byId('read').textContent) &&
+     /^右轮行程：\+000\.0mm$/.test(S.byId('len').textContent),
+    c[4] + ': both travel readouts start at factory');
+  if (c[2] === 'green') {
+    ok(S.stage.rec.ops.some((o) => String(o.style).indexOf(HUES.green.arm) >= 0),
+      c[4] + ': 白绿 swaps the rear link overlay to rgb(' + HUES.green.arm + ')');
+  }
+  const stray = S.stage.rec.ops.filter((o) => o.type === 'text' &&
+    (o.x < -2 || o.x > SIZE.w + 2 || o.y < -6 || o.y > SIZE.h + 6));
+  ok(stray.length === 0, c[4] + ': no rear label falls off the stage' +
+    (stray.length ? ' - ' + stray.map((s) => s.text + '@' + s.x.toFixed(0)).join(' ') : ''));
+});
+
 /* ---- 13. the package stays legal for the 小红书 小工具 container ---- */
 {
   /* Comments talk about the capabilities the code must not call, so scan the code without them. */
   const code = (s) => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
-  const libs = ['geometry.js', 'kinematics.js', 'meshes.js', 'mesh3d.js', 'app.js']
+  const libs = ['geometry.js', 'kinematics.js', 'geometry_rear.js', 'kinematics_rear.js',
+    'meshes.js', 'meshes_rear.js', 'mesh3d.js', 'app.js']
     .map((f) => code(fs.readFileSync(p.join(dir, f), 'utf8'))).join('\n');
   const all = code(html) + '\n' + libs;
 
@@ -636,8 +983,8 @@ ok(stray.length === 0, 'no canvas label falls outside the stage' +
   ok(inline.length === 0, 'no inline <script>: the container CSP has no unsafe-inline' +
     (inline.length ? ' -> ' + inline.join(' ') : ''));
   const tags = html.match(/<script[^>]*>/g) || [];
-  ok(tags.length === 5 && tags.every((t) => /src="\.\/[\w.]+\.js"/.test(t)),
-    'all five scripts are same-origin relative files: ' + tags.length);
+  ok(tags.length === 8 && tags.every((t) => /src="\.\/[\w.]+\.js"/.test(t)),
+    'all eight scripts are same-origin relative files: ' + tags.length);
   ok(!/type="module"|<base\s|<iframe|<object|https?:\/\/[^"'\s]*\.(com|cn|net|org|io)\b/.test(html),
     'no module scripts, no <base>, no frame, no external host in the entry');
   ok(!/^\s*(import|export)\s/m.test(libs), 'no import / export in the delivered scripts');

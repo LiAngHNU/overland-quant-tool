@@ -1,14 +1,17 @@
 (function () {
 'use strict';
 var G = window.GEO, MESH = window.MESH, K = window.kin, M3D = window.M3D;
+var GR = window.GEO_REAR, MR = window.MESH_REAR;
 var app = document.getElementById('app');
-if (!G || !window.Wishbone || !M3D || !MESH) {
-  app.innerHTML = '<p style="padding:20px">缺少 geometry.js / kinematics.js / meshes.js / mesh3d.js，' +
-    '请先运行 hardpoints/gwm-tank-300-2021/front-susp/steps/41_export_js.py 与 50_meshes.py。</p>';
+if (!G || !window.Wishbone || !M3D || !MESH || !GR || !MR || !window.SolidAxle) {
+  app.innerHTML = '<p style="padding:20px">缺少 geometry.js / kinematics.js / geometry_rear.js / ' +
+    'kinematics_rear.js / meshes.js / meshes_rear.js / mesh3d.js，请先运行各 steps 目录下的导出脚本。</p>';
   return;
 }
 
 var wb = new window.Wishbone(G);
+var axle = new window.SolidAxle(GR);
+var RANGE = GR.travel_range_mm, REF = GR.reference;
 var FAC = G.factory_travel_mm, SPEC = G.align;
 
 /* The rail is a wheel-height scale, so its ends are the two limits that genuinely bind:
@@ -45,9 +48,15 @@ var VIEW_CURVES = { front: ['sai_deg', 'camber_deg'], side: ['caster_deg'], top:
 var VIEWS = { front: { f: [1, 0, 0], up: [0, 0, 1] },
               side: { f: [0, 1, 0], up: [0, 0, 1] },
               top: { f: [0, 0, -1], up: [-1, 0, 0] } };
+/* 后视 stands behind the axle and looks forward, so the car's right hand is on screen right -
+   the mirror image of the front view, which looks rearward into the nose. */
+var REAR_VIEWS = { front: { f: [-1, 0, 0], up: [0, 0, 1] },
+                   side: { f: [0, 1, 0], up: [0, 0, 1] },
+                   top: { f: [0, 0, -1], up: [-1, 0, 0] } };
 var RAIL = parseInt(css('--rail'), 10) || 112;
+var REAR_RAIL = 84;
 
-var st = { th: AT_SPEC.theta, view: 'front', zoom: 1 };
+var st = { susp: 'front', th: AT_SPEC.theta, view: 'front', zoom: 1, tL: 0, tR: 0 };
 
 /** Deep link, so one exact state can be shared or re-rendered: ?v=side&theme=green&lift=2.5 */
 function qp(k) {
@@ -82,6 +91,7 @@ function readPal() {
                               .28, .56, lightVec, .5);
   PAL.dim = css('--dim'); PAL.accent = css('--accent'); PAL.card = css('--card'); PAL.txt = css('--txt');
   PAL.bad = css('--bad');
+  PAL.alt = css('--alt') || (light ? '#1556aa' : '#68b0ff');
   /* the three overlay colours the layout calls for, held apart in both palettes */
   PAL.arm = { line: light ? 'rgba(21,86,170,.95)' : 'rgba(104,176,255,.95)',
               fill: light ? 'rgba(21,86,170,.13)' : 'rgba(104,176,255,.13)', w: 2 };
@@ -96,7 +106,12 @@ function readPal() {
 }
 
 var asm = new M3D.Assembly(G, MESH);
-function repaintTheme() { readPal(); asm.theme(PAL.metal, PAL.rubber, PAL.metal); }
+var rasm = new M3D.RearAssembly(GR, MR, { cap: 60000 });
+function repaintTheme() {
+  readPal();
+  asm.theme(PAL.metal, PAL.rubber, PAL.metal);
+  rasm.theme(PAL.metal, PAL.rubber, PAL.metal);
+}
 
 /* ---------------------------------------------------------------- camera
  * 前视 looks rearward, so camber and the kingpin's tilt open up; 侧视 looks inboard and opens up
@@ -104,6 +119,7 @@ function repaintTheme() { readPal(); asm.theme(PAL.metal, PAL.rubber, PAL.metal)
  * all. The first two keep world +Z as screen up; the third makes the nose up instead. */
 var cam = null;
 function fit(w, h) {
+  if (st.susp === 'rear') return fitRear(w, h);
   var V = VIEWS[st.view] || VIEWS.front;
   var inset = parseInt(css('--inset'), 10) || 88;   /* the media query moves the panel, not this */
   var f = V.f, r = K.unit(K.cross(f, V.up)), u = K.cross(r, f);
@@ -135,6 +151,51 @@ function fit(w, h) {
           px: Math.min(area.w / (hi[0] - lo[0]), area.h / (hi[1] - lo[1])) * .95 * st.zoom,
           cx: area.x + area.w / 2, cy: area.y + area.h / 2, area: area };
 }
+
+/* The five-link's envelope over the whole travel square, plus the fixed chassis eyes, solved
+   once: the camera only depends on the geometry, not on where the two wheels happen to sit. */
+var RPTS = null;
+function rearPoints() {
+  if (RPTS) return RPTS;
+  var pts = [], ts = [RANGE[0], 0, RANGE[1]], i, j, k, a;
+  var R = MR.wheel.tyre_radius_mm * 1.02, hw = MR.wheel.section_width_mm / 2;
+  for (i = 0; i < 3; i++) for (j = 0; j < 3; j++) {
+    var pose = axle.solve(ts[i], ts[j]);
+    pts.push(pose.centre, pose.wheelL, pose.wheelR);
+    for (k in pose.points) pts.push(pose.points[k]);
+    var h = K.unit(pose.spinAxis), e = Math.abs(h[2]) < .9 ? [0, 0, 1] : [1, 0, 0];
+    var u1 = K.unit(K.sub(e, K.mul(h, K.dot(e, h)))), u2 = K.cross(h, u1);
+    for (var side = 0; side < 2; side++) {
+      var c = side ? pose.wheelR : pose.wheelL;
+      for (a = -1; a <= 1; a += 2) {
+        var c0 = K.add(c, K.mul(h, a * hw));
+        for (k = 0; k < 24; k++) {
+          var t = k / 24 * 6.2832;
+          pts.push(K.add(c0, K.add(K.mul(u1, R * Math.cos(t)), K.mul(u2, R * Math.sin(t)))));
+        }
+      }
+    }
+  }
+  for (k in GR.chassis) pts.push(GR.chassis[k]);
+  return (RPTS = pts);
+}
+function fitRear(w, h) {
+  var V = REAR_VIEWS[st.view] || REAR_VIEWS.front;
+  var inset = parseInt(css('--inset'), 10) || 88;
+  var f = V.f, r = K.unit(K.cross(f, V.up)), u = K.cross(r, f);
+  var area = { x: REAR_RAIL + 4, y: inset, w: w - 2 * (REAR_RAIL + 4), h: h - inset - 30 };
+  var pts = rearPoints(), lo = [1e9, 1e9], hi = [-1e9, -1e9], i, a2, b2;
+  for (i = 0; i < pts.length; i++) {
+    a2 = K.dot(pts[i], r); b2 = K.dot(pts[i], u);
+    if (a2 < lo[0]) lo[0] = a2; if (a2 > hi[0]) hi[0] = a2;
+    if (b2 < lo[1]) lo[1] = b2; if (b2 > hi[1]) hi[1] = b2;
+  }
+  cam = { right: r, up: u, fwd: f,
+          target: K.add(K.mul(r, (lo[0] + hi[0]) / 2), K.mul(u, (lo[1] + hi[1]) / 2)),
+          off: [0, 0, 0],
+          px: Math.min(area.w / (hi[0] - lo[0]), area.h / (hi[1] - lo[1])) * .95 * st.zoom,
+          cx: area.x + area.w / 2, cy: area.y + area.h / 2, area: area };
+}
 function proj(p) { return M3D.project(cam, p); }
 
 /* ------------------------------------------------------------- mechanism */
@@ -157,7 +218,10 @@ function contact(pose) {
   if (l < 1e-6) return K.add(c, [0, 0, -R]);
   return K.sub(c, K.mul(K.unit(d), R));
 }
-function signed(v, d) { return (v >= 0 ? '+' : '−') + Math.abs(v).toFixed(d); }
+function signed(v, d) {
+  var r = Number(Math.abs(v).toFixed(d));
+  return (v < 0 && r > 0 ? '−' : '+') + r.toFixed(d);
+}
 
 /* ---------------------------------------------------------------- canvas */
 
@@ -180,6 +244,7 @@ function resize() {
 }
 
 function draw() {
+  if (st.susp === 'rear') return drawRear();
   var pose = wb.solve(st.th);
   if (!cam || !pose) return;
   var t0 = performance.now();
@@ -242,6 +307,69 @@ function txt(s, x, y, col, size, align) {
   ctx.fillText(s, x, y);
 }
 
+/* ------------------------------------------------------------- rear stage */
+
+function drawRear() {
+  var pose = axle.solve(st.tL, st.tR);
+  if (!cam) return;
+  var t0 = performance.now();
+
+  var g = ctx.createLinearGradient(0, 0, 0, H);
+  g.addColorStop(0, css('--card2')); g.addColorStop(1, css('--card'));
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+
+  sctx.save(); sctx.setTransform(1, 0, 0, 1, 0, 0); sctx.clearRect(0, 0, soft.width, soft.height);
+  sctx.restore();
+  rasm.draw(sctx, cam, pose, 1.1);
+  ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(soft, 0, 0, cv.width, cv.height);
+  ctx.restore();
+
+  if (st.view !== 'top') rearGround(pose); else rearPlan(pose);
+  rasm.overlay(ctx, cam, pose, { arm: PAL.arm, tube: PAL.tube, rod: PAL.rod, knu: PAL.knu, frame: PAL.frame });
+  rearProtractor(pose);
+  rearRails(pose);
+  rearLive(pose); rearCharts(pose);
+  ms = performance.now() - t0;
+}
+
+/* The rear wheel centre is the tyre mid-plane itself (ET 0), so the footprint sits straight below
+   the centre once the camber tilt is projected into the wheel plane. */
+function rearContact(pose) {
+  var R = MR.wheel.tyre_radius_mm, h = K.unit(pose.spinAxis);
+  var d = K.sub([0, 0, 1], K.mul(h, h[2])), l = K.len(d);
+  if (l < 1e-6) return [K.add(pose.wheelL, [0, 0, -R]), K.add(pose.wheelR, [0, 0, -R])];
+  var u = K.unit(d);
+  return [K.sub(pose.wheelL, K.mul(u, R)), K.sub(pose.wheelR, K.mul(u, R))];
+}
+var RREF_POSE = axle.solve(0, 0);
+function rearGround(pose) {
+  var a = cam.area, c = rearContact(pose), f = rearContact(RREF_POSE);
+  var y = Math.max(proj(c[0])[1], proj(c[1])[1]);
+  var yr = Math.max(proj(f[0])[1], proj(f[1])[1]);
+  var g = ctx.createLinearGradient(0, y, 0, a.y + a.h);
+  g.addColorStop(0, fade(PAL.dim, .22)); g.addColorStop(1, fade(PAL.dim, 0));
+  ctx.fillStyle = g; ctx.fillRect(a.x, Math.min(y, a.y + a.h), a.w, Math.max(0, a.y + a.h - y));
+  seg([a.x, y], [a.x + a.w, y], fade(PAL.dim, .85), 1.4);
+  if (Math.abs(yr - y) > 1.5) {
+    seg([a.x, yr], [a.x + a.w, yr], fade(PAL.accent, .55), 1, [4, 5]);
+    txt('原厂接地面', a.x + a.w, yr - 5, fade(PAL.accent, .8), 10, 'right');
+  }
+}
+function rearPlan(pose) {
+  var a = cam.area;
+  var m = K.mul(K.add(pose.wheelL, pose.wheelR), .5);
+  var rm = K.mul(K.add(RREF_POSE.wheelL, RREF_POSE.wheelR), .5);
+  var c = proj(m), f = proj(rm);
+  seg([c[0], a.y + 6], [c[0], a.y + a.h], fade(PAL.dim, .3), 1, [5, 5]);
+  if (Math.abs(f[0] - c[0]) > 1.5) {
+    seg([f[0], a.y + 6], [f[0], a.y + a.h], fade(PAL.accent, .45), 1, [3, 6]);
+    txt('原厂轮位', f[0] + 5, a.y + 16, fade(PAL.accent, .75), 9.5);
+  }
+  txt('↑ 行驶方向', a.x + 6, a.y + 15, fade(PAL.dim, .85), 10);
+}
+
 /* ------------------------------------------------------------------ rail
  * A wheel-height scale in its own right: the track runs the full stage and sets its own
  * millimetres-per-pixel, so a finger crossing the whole 300 mm of travel gets the entire card to
@@ -289,6 +417,84 @@ function rail(pose) {
   txt('轮心行程', g.x + 1, g.top - 11, fade(PAL.dim, .95), 9.5, 'center');
 }
 
+/* ------------------------------------------------------------------ rear rails
+ * Two wheel-height scales, one per side: the left rail hugs the left edge with the accent thumb,
+ * the right rail hugs the right edge with the blue secondary thumb. Each maps the full +-200 mm
+ * band across the stage height, so a finger still gets the whole card per wheel. The ride-height
+ * pills sit on the outer edge beside each rail, the same marks the front rail shows. */
+var RPILL_W = 25;
+function rearRailGeom(side) {
+  var top = 30, bot = Math.max(top + 80, H - 34);
+  return { x: side === 'L' ? 40 : W - 40, top: top, bot: bot, side: side,
+           pmm: (bot - top) / (RANGE[1] - RANGE[0]) };
+}
+function rrelY(g, t) { return g.bot - (t - RANGE[0]) * g.pmm; }
+function ryToRel(g, y) { return RANGE[0] + (g.bot - y) / g.pmm; }
+function clampT(t) { return Math.max(RANGE[0], Math.min(RANGE[1], t)); }
+function setRearRail(side, t) {
+  t = clampT(t);
+  if (side === 'L') st.tL = t; else st.tR = t;
+  draw();
+}
+function setRear(tL, tR) { st.tL = clampT(tL); st.tR = clampT(tR); draw(); }
+
+function rearRail(side, t, title, col) {
+  var g = rearRailGeom(side), yc = rrelY(g, t), left = side === 'L', sgn = left ? 1 : -1;
+  seg([g.x, g.top], [g.x, g.bot], fade(PAL.dim, .26), 9);
+  seg([g.x, rrelY(g, RANGE[1])], [g.x, rrelY(g, RANGE[0])], fade(col, .3), 9);
+  for (var mm = Math.ceil(RANGE[0] / 25) * 25; mm <= RANGE[1]; mm += 25) {
+    var y = rrelY(g, mm);
+    seg([g.x + sgn * 8, y], [g.x + sgn * (mm % 50 ? 13 : 17), y],
+        fade(PAL.dim, mm % 50 ? .35 : .6), 1);
+    if (mm % 50 === 0) {
+      txt(mm === 0 ? '0' : (mm > 0 ? '+' : '−') + Math.abs(mm), g.x + sgn * 21, y + 3,
+          fade(PAL.dim, .85), 8.5, left ? 'left' : 'right');
+    }
+  }
+  /* the ride heights, ticked on the outer side where the pills name the same points */
+  for (var py = 0; py < PRESETS.length; py++) {
+    var yy = rrelY(g, PRESETS[py].rel);
+    seg([g.x - sgn * 6, yy], [g.x - sgn * 15, yy], fade(col, .55), 1.6);
+  }
+  seg([g.x - 7, g.top], [g.x + 7, g.top], fade(PAL.bad, .6), 2);
+  seg([g.x - 7, g.bot], [g.x + 7, g.bot], fade(PAL.dim, .55), 2);
+  ctx.beginPath(); ctx.arc(g.x, yc, THUMB_R, 0, 6.2832);
+  ctx.fillStyle = col; ctx.fill();
+  ctx.strokeStyle = PAL.card; ctx.lineWidth = 2.6; ctx.stroke();
+  ctx.beginPath(); ctx.arc(g.x, yc, 3.6, 0, 6.2832); ctx.fillStyle = PAL.card; ctx.fill();
+  txt(title, g.x, g.bot + 24, fade(PAL.dim, .95), 9.5, 'center');
+}
+function rearRails(pose) {
+  rearRail('L', pose.travelL, '左轮行程', PAL.accent);
+  rearRail('R', pose.travelR, '右轮行程', PAL.alt);
+}
+/* Both rails share the same marked ride heights, so the pills stack on the left rail's scale and
+   the right column is their mirror image. Each pill lights when its own wheel sits on the mark;
+   tapping any of them glides both wheels to that ride height together. */
+function rearLiftRows(g) {
+  var ys = PRESETS.map(function (p) { return rrelY(g, p.rel); }), step = 21, i;
+  for (i = 1; i < ys.length; i++) ys[i] = Math.max(ys[i], ys[i - 1] + step);
+  var over = ys[ys.length - 1] - g.bot;
+  if (over > 0) for (i = 0; i < ys.length; i++) ys[i] = Math.max(g.top, ys[i] - over);
+  return ys;
+}
+var rearLiftBtns = null;
+function buildRearLifts() {
+  var chip = document.getElementById('lifts'), html = '';
+  ['L', 'R'].forEach(function (side) {
+    PRESETS.forEach(function (p) {
+      html += '<button data-side="' + side + '" data-rel="' + p.rel + '">' + p.label + '</button>';
+    });
+  });
+  chip.innerHTML = html;
+  rearLiftBtns = { L: [], R: [] };
+  [].forEach.call(chip.querySelectorAll('button'), function (b, i) {
+    var side = b.dataset.side, idx = i % PRESETS.length;
+    b.onclick = function () { glideRear(PRESETS[idx].rel, PRESETS[idx].rel); };
+    rearLiftBtns[side][idx] = b;
+  });
+}
+
 /* ------------------------------------------------------------- protractor
  * Put the angle the current view is looking at onto the drawing. SAI and caster are degrees-wide
  * and read at true scale; toe is under a degree, so 俯视 draws it at a gain and says so. */
@@ -330,10 +536,74 @@ function toeWedge(pose) {
       q[0] + (swing >= 0 ? 6 : -6), q[1] - 5, fade(PAL.txt, .9), 10.5, swing >= 0 ? 'left' : 'right');
 }
 
+/* ------------------------------------------------------------- rear angles
+ * 后视 shows each wheel's camber as the tilt of its own wheel-plane vertical against the
+ * plumb line, magnified so a fraction of a degree reads; 俯视 shows the axle's yaw in the
+ * ground plane (thrust angle) against the straight-across datum. No spec for 侧视 yet. */
+var CAMBER_GAIN = 5, THRUST_GAIN = 10;
+function rearProtractor(pose) {
+  if (st.view === 'top') return rearThrustWedge(pose);
+  if (st.view === 'side') return;
+  rearCamberWedge(pose);
+}
+function rearCamberWedge(pose) {
+  var a = cam.area, h = K.unit(pose.spinAxis), z = [0, 0, 1];
+  var u = K.unit(K.sub(z, K.mul(h, K.dot(h, z))));
+  var D = K.unit(K.add(z, K.mul(K.sub(u, z), CAMBER_GAIN)));
+  var r = Math.min(a.h * .26, 78);
+  var sides = [
+    { c: pose.wheelL, v: pose.camberL, name: '左外倾', col: PAL.accent },
+    { c: pose.wheelR, v: pose.camberR, name: '右外倾', col: PAL.alt }
+  ];
+  for (var i = 0; i < 2; i++) {
+    var s = sides[i], p = proj(s.c);
+    var q0 = [p[0], p[1] - r];
+    var q1 = [p[0] + K.dot(D, cam.right) * r, p[1] - K.dot(D, cam.up) * r];
+    seg([p[0], p[1]], q0, fade(PAL.dim, .5), 1, [4, 4]);
+    seg([p[0], p[1]], q1, s.col, 1.8);
+    var a0 = -Math.PI / 2;
+    var a1 = Math.atan2(-K.dot(D, cam.up), K.dot(D, cam.right));
+    var lo = Math.min(a0, a1), hi = Math.max(a0, a1);
+    ctx.beginPath(); ctx.arc(p[0], p[1], r * .68, lo, hi);
+    ctx.strokeStyle = fade(PAL.dim, .5); ctx.lineWidth = 1.1; ctx.stroke();
+    var val = signed(s.v, 2) + '°', label = s.name + ' ' + val;
+    var half = (s.name.length * 10 + 4 + val.length * 5.4) / 2;
+    var cx = Math.max(REAR_RAIL + 6 + half, Math.min(W - REAR_RAIL - 6 - half, p[0]));
+    var ly = Math.max(a.y + 14, Math.min(q1[1], q0[1]) - 8);
+    txt(label, cx, ly, fade(PAL.txt, .9), 10, 'center');
+  }
+}
+function rearThrustWedge(pose) {
+  var a = cam.area;
+  var m = K.mul(K.add(pose.wheelL, pose.wheelR), .5);
+  var p = proj(m), s = pose.spinAxis, v = K.unit([s[0], s[1], 0]);
+  var r = Math.min(a.w, a.h) * .34;
+  var a0 = 0;                                            // straight across: +Y is screen right
+  var a1 = Math.atan2(-K.dot(v, cam.up), K.dot(v, cam.right));
+  var wrap = a1 - a0;
+  while (wrap > Math.PI) wrap -= 6.2832;
+  while (wrap < -Math.PI) wrap += 6.2832;
+  var swing = wrap * THRUST_GAIN;
+  seg(p, [p[0] + r, p[1]], fade(PAL.dim, .5), 1, [4, 4]);
+  var q = [p[0] + Math.cos(a0 + swing) * r, p[1] + Math.sin(a0 + swing) * r];
+  seg(p, q, PAL.accent, 1.8);
+  var lo = Math.min(a0, a0 + swing), hi = Math.max(a0, a0 + swing);
+  ctx.beginPath(); ctx.arc(p[0], p[1], r * .62, lo, hi);
+  ctx.strokeStyle = fade(PAL.dim, .55); ctx.lineWidth = 1.2; ctx.stroke();
+  var label = '后桥推力角 ' + signed(pose.thrust, 2) + '°（放大 ' + THRUST_GAIN + '×）';
+  var half = 0, j, ch;
+  for (j = 0; j < label.length; j++) {
+    ch = label.charCodeAt(j);
+    half += (ch > 255 ? 10.5 : 5.8) * .5;
+  }
+  var tx = Math.max(a.x + half, Math.min(a.x + a.w - half, p[0]));
+  txt(label, tx, Math.max(a.y + 14, p[1] - r - 10), fade(PAL.txt, .9), 10.5, 'center');
+}
+
 /* ------------------------------------------------------------------ live */
 
 var liveRows = null, readEl = document.getElementById('read'), lenEl = document.getElementById('len');
-var liftBtns = null;
+var liftBtns = null, liveMode = '';
 /** Millimetres with the sign out front and the integer part padded, so a stack of readings keeps
     its decimal point in one column: +000.0mm, −038.1mm, +201.5mm. */
 function fmtMm(v, sign) {
@@ -353,6 +623,7 @@ function live(pose) {
   var box = document.getElementById('live'), rel = pose.travel - FAC;
   readEl.textContent = '轮心行程：' + fmtMm(rel, true);
   lenEl.textContent = '减震长度：' + fmtMm(pose.shockLength, false);
+  if (liveMode !== 'front') { liveMode = 'front'; liveRows = null; liftBtns = null; }
   if (!liftBtns) {
     var chip = document.getElementById('lifts');
     chip.innerHTML = PRESETS.map(function (p) {
@@ -387,6 +658,45 @@ function live(pose) {
   });
 }
 
+var R_LIVE = ['左轮外倾', '右轮外倾', '后桥推力角', '轮距'];
+function rearLive(pose) {
+  readEl.textContent = '左轮行程：' + fmtMm(pose.travelL, true);
+  lenEl.textContent = '右轮行程：' + fmtMm(pose.travelR, true);
+  if (liveMode !== 'rear') {
+    liveMode = 'rear'; liveRows = null; liftBtns = null;
+    var box = document.getElementById('live');
+    box.innerHTML = R_LIVE.map(function () {
+      return '<div class="r"><div class="h"><i></i><em></em></div><b></b></div>';
+    }).join('');
+    liveRows = [].map.call(box.querySelectorAll('.r'), function (r) {
+      return { i: r.querySelector('i'), b: r.querySelector('b'), e: r.querySelector('em') };
+    });
+    liveRows.forEach(function (r, i) { r.i.textContent = R_LIVE[i]; });
+    buildRearLifts();
+  }
+  var ys = rearLiftRows(rearRailGeom('L')), li;
+  for (li = 0; li < PRESETS.length; li++) {
+    var bl = rearLiftBtns.L[li], br = rearLiftBtns.R[li];
+    bl.style.top = br.style.top = ys[li].toFixed(1) + 'px';
+    bl.style.left = '0px'; bl.style.width = RPILL_W + 'px';
+    br.style.left = (W - RPILL_W) + 'px'; br.style.width = RPILL_W + 'px';
+    bl.className = Math.abs(PRESETS[li].rel - pose.travelL) < 0.4 ? 'on' : '';
+    br.className = 'r' + (Math.abs(PRESETS[li].rel - pose.travelR) < 0.4 ? ' on' : '');
+  }
+  var vals = [
+    [pose.camberL.toFixed(2) + '°', signed(pose.camberL - REF.camber_L_deg, 2) + '°'],
+    [pose.camberR.toFixed(2) + '°', signed(pose.camberR - REF.camber_R_deg, 2) + '°'],
+    [pose.thrust.toFixed(2) + '°', signed(pose.thrust - REF.thrust_deg, 2) + '°'],
+    [pose.track.toFixed(1) + 'mm', signed(pose.track - REF.track_mm, 1) + 'mm']
+  ];
+  vals.forEach(function (v, i) {
+    var r = liveRows[i];
+    r.b.textContent = v[0];
+    r.e.textContent = v[1];
+    r.e.className = '';
+  });
+}
+
 /* ------------------------------------------------------------------ charts
  * One chart per angle the current view is about, so 前视 carries 内倾 and 外倾 side by side while
  * 侧视 and 俯视 each take the whole row. Same x axis for all of them: wheel height against the
@@ -406,9 +716,10 @@ function series() {
   return (SER = { t: t, s: s });
 }
 
-var CHARTS = null;
+var CHARTS = null, RCHARTS = null;
 function chartKeys() { return VIEW_CURVES[st.view] || ['sai_deg']; }
 function buildCharts() {
+  RCHARTS = null;
   var keys = chartKeys(), box = document.getElementById('plots');
   box.innerHTML = keys.map(function (k) {
     return '<div class="cell"><div class="ph">' + CURVE_NAME[k] + '</div>' +
@@ -500,6 +811,143 @@ function specText(a) {
                       : a.target_deg.toFixed(1) + '° ± ' + a.tol_deg.toFixed(1) + '°';
 }
 
+/* ------------------------------------------------------------- rear charts
+ * Same card, rear series. The x axis is the wheel-height difference tL - tR with the mean height
+ * held at the factory pose: every point on it is one roll pose the two rails can reach, and the
+ * marker reads straight off the two thumbs. 后视 plots both cambers against that difference,
+ * 俯视 plots the axle thrust angle, 侧视 is a labelled placeholder until its angle is chosen. */
+var RSER = null;
+function rearSeries() {
+  if (RSER) return RSER;
+  var n = 81, d = [], s = { camberL: [], camberR: [], thrust: [] };
+  for (var i = 0; i < n; i++) {
+    var diff = -200 + 400 * i / (n - 1);
+    var p = axle.solve(diff / 2, -diff / 2);
+    d.push(diff);
+    s.camberL.push(p.camberL); s.camberR.push(p.camberR); s.thrust.push(p.thrust);
+  }
+  return (RSER = { d: d, s: s });
+}
+var R_TITLE = { camber: '左右车轮外倾角', placeholder: '侧视曲线（待定义）', thrust: '后桥推力角' };
+function rearChartKeys() {
+  if (st.view === 'top') return ['thrust'];
+  if (st.view === 'side') return ['placeholder'];
+  return ['camber'];
+}
+function buildRearCharts() {
+  CHARTS = null;
+  var keys = rearChartKeys(), box = document.getElementById('plots');
+  box.innerHTML = keys.map(function (k) {
+    return '<div class="cell"><div class="ph">' + R_TITLE[k] + '</div>' +
+      '<canvas></canvas><div class="spec"></div></div>';
+  }).join('');
+  RCHARTS = [].map.call(box.querySelectorAll('.cell'), function (cell, i) {
+    var cv = cell.querySelector('canvas');
+    return { key: keys[i], cv: cv, c2: cv.getContext('2d'), spec: cell.querySelector('.spec'),
+             w: 0, h: 0 };
+  });
+}
+function rearCharts(pose) {
+  if (!RCHARTS) buildRearCharts();
+  RCHARTS.forEach(function (c) { rearChart(c, pose); });
+}
+function rearChart(cell, pose) {
+  var w = cell.cv.clientWidth, h = cell.cv.clientHeight;
+  if (!w || !h) return;
+  if (w !== cell.w || h !== cell.h) {
+    cell.w = w; cell.h = h;
+    cell.cv.width = Math.round(w * dpr); cell.cv.height = Math.round(h * dpr);
+  }
+  var p2 = cell.c2;
+  p2.setTransform(dpr, 0, 0, dpr, 0, 0);
+  p2.clearRect(0, 0, w, h);
+  if (cell.key === 'placeholder') return rearPlaceholder(cell, pose, w, h);
+
+  var x0 = 38, x1 = w - 10, y0 = 12, y1 = h - 22;
+  var S = rearSeries(), series, cols, i, j;
+  if (cell.key === 'camber') {
+    series = [S.s.camberL, S.s.camberR]; cols = [PAL.accent, PAL.alt];
+  } else {
+    series = [S.s.thrust]; cols = [PAL.accent];
+  }
+  var lo = 1e9, hi = -1e9;
+  for (i = 0; i < series.length; i++) for (j = 0; j < series[i].length; j++) {
+    var v = series[i][j];
+    if (v < lo) lo = v; if (v > hi) hi = v;
+  }
+  lo = Math.min(lo, 0); hi = Math.max(hi, 0);
+  var pad = Math.max((hi - lo) * .12, .05);
+  lo -= pad; hi += pad;
+  var X = function (v) { return x0 + (v - S.d[0]) / (S.d[S.d.length - 1] - S.d[0]) * (x1 - x0); };
+  var Y = function (v) { return y1 - (v - lo) / ((hi - lo) || 1) * (y1 - y0); };
+
+  p2.setLineDash([4, 4]); p2.strokeStyle = fade(PAL.dim, .5); p2.lineWidth = 1;
+  p2.beginPath(); p2.moveTo(x0, Y(0)); p2.lineTo(x1, Y(0)); p2.stroke();
+  p2.setLineDash([]);
+
+  p2.font = '9.5px system-ui'; p2.textAlign = 'right'; p2.textBaseline = 'middle';
+  [hi, 0, lo].forEach(function (v) {
+    p2.fillStyle = fade(PAL.dim, .9);
+    p2.fillText(v.toFixed(2) + '°', x0 - 5, Y(v));
+  });
+  p2.textBaseline = 'alphabetic';
+  [[S.d[0], 'left'], [0, 'center'], [S.d[S.d.length - 1], 'right']].forEach(function (v) {
+    p2.textAlign = v[1];
+    p2.fillStyle = fade(PAL.dim, .9);
+    p2.fillText((v[0] > 0 ? '+' : '') + v[0].toFixed(0) + (v[1] === 'right' ? ' mm' : ''),
+                X(v[0]), h - 6);
+  });
+  p2.textAlign = 'center';
+  p2.fillStyle = fade(PAL.dim, .6);
+  p2.fillText('右高', X(-100), y0 + 6);
+  p2.fillText('左高', X(100), y0 + 6);
+  p2.strokeStyle = fade(PAL.dim, .35); p2.lineWidth = 1;
+  p2.beginPath(); p2.moveTo(X(0), y0); p2.lineTo(X(0), y1); p2.stroke();
+
+  for (i = 0; i < series.length; i++) {
+    p2.beginPath();
+    for (j = 0; j < series[i].length; j++) {
+      j ? p2.lineTo(X(S.d[j]), Y(series[i][j])) : p2.moveTo(X(S.d[j]), Y(series[i][j]));
+    }
+    p2.strokeStyle = cols[i]; p2.lineWidth = 2; p2.lineJoin = 'round'; p2.stroke();
+  }
+
+  var diff = pose.travelL - pose.travelR, cx = X(diff);
+  p2.setLineDash([2, 3]); p2.strokeStyle = fade(PAL.dim, .55);
+  p2.beginPath(); p2.moveTo(cx, y0); p2.lineTo(cx, y1); p2.stroke(); p2.setLineDash([]);
+  var cur = cell.key === 'camber' ? [pose.camberL, pose.camberR] : [pose.thrust];
+  for (i = 0; i < cur.length; i++) {
+    p2.beginPath(); p2.arc(cx, Y(cur[i]), 4, 0, 6.2832);
+    p2.fillStyle = cols[i]; p2.fill();
+    p2.strokeStyle = PAL.card; p2.lineWidth = 1.6; p2.stroke();
+  }
+
+  if (cell.key === 'camber') {
+    cell.spec.innerHTML = '<span>左 <b>' + pose.camberL.toFixed(2) + '°</b></span>' +
+      '<span>右 <b>' + pose.camberR.toFixed(2) + '°</b></span>' +
+      '<span>轮高差 <b>' + signed(diff, 1) + ' mm</b></span>';
+  } else {
+    cell.spec.innerHTML = '<span><b>' + pose.thrust.toFixed(2) + '°</b> <i>基准 ' +
+      REF.thrust_deg.toFixed(2) + '°</i></span><span>偏差 ' +
+      signed(pose.thrust - REF.thrust_deg, 2) + '°</span>';
+  }
+}
+function rearPlaceholder(cell, pose, w, h) {
+  var p2 = cell.c2;
+  p2.setLineDash([5, 5]); p2.strokeStyle = fade(PAL.dim, .45); p2.lineWidth = 1;
+  p2.beginPath(); p2.moveTo(12, 16); p2.lineTo(w - 12, 16); p2.lineTo(w - 12, h - 28);
+  p2.lineTo(12, h - 28); p2.closePath(); p2.stroke(); p2.setLineDash([]);
+  p2.font = '11.5px system-ui'; p2.textAlign = 'center'; p2.textBaseline = 'middle';
+  p2.fillStyle = fade(PAL.dim, .95);
+  p2.fillText('侧视曲线占位 · 待定义', w / 2, h / 2 - 6);
+  p2.font = '9.5px system-ui';
+  p2.fillStyle = fade(PAL.dim, .8);
+  p2.fillText('减震长度 左 ' + pose.shockL.toFixed(1) + ' / 右 ' + pose.shockR.toFixed(1) + ' mm',
+              w / 2, h / 2 + 12);
+  cell.spec.innerHTML = '<span>占位</span><span>减震 <b>左 ' + pose.shockL.toFixed(1) +
+    ' mm</b> <b>右 ' + pose.shockR.toFixed(1) + ' mm</b></span>';
+}
+
 /* --------------------------------------------------------------- inverse */
 
 function curRel() { return wb.solve(st.th).travel - FAC; }
@@ -530,6 +978,18 @@ function glideTo(rel) {
     if (k < 1) glideRAF = requestAnimationFrame(step);
   })(t0);
 }
+/** Rear presets: both wheels glide to the marked ride height together. */
+function glideRear(tL, tR) {
+  tL = clampT(tL); tR = clampT(tR);
+  cancelAnimationFrame(glideRAF);
+  var a0 = st.tL, b0 = st.tR, t0 = performance.now();
+  (function step(now) {
+    var k = Math.min(1, (now - t0) / 260), e = 1 - Math.pow(1 - k, 3);
+    st.tL = a0 + (tL - a0) * e; st.tR = b0 + (tR - b0) * e;
+    draw();
+    if (k < 1) glideRAF = requestAnimationFrame(step);
+  })(t0);
+}
 
 /* ---------------------------------------------------------------- inputs */
 
@@ -538,9 +998,23 @@ function stagePt(e) {
   var r = cv.getBoundingClientRect();
   return { x: e.clientX - r.left, y: e.clientY - r.top };
 }
+function rearDown(e) {
+  var p = stagePt(e), mode = 'wheel', side = null;
+  if (p.x <= REAR_RAIL) { mode = 'rail'; side = 'L'; }
+  else if (p.x >= W - REAR_RAIL) { mode = 'rail'; side = 'R'; }
+  drag = { susp: 'rear', mode: mode, side: side, x: p.x, y: p.y, tL: st.tL, tR: st.tR };
+  if (mode === 'rail') {
+    var g = rearRailGeom(side), cur = side === 'L' ? st.tL : st.tR;
+    drag.g = g;
+    drag.grab = Math.abs(p.y - rrelY(g, cur)) <= THUMB_R + 8;
+    drag.t0 = cur;
+    if (!drag.grab) setRearRail(side, ryToRel(g, p.y));
+  }
+}
 cv.addEventListener('pointerdown', function (e) {
   cv.setPointerCapture(e.pointerId);
   cancelAnimationFrame(glideRAF);
+  if (st.susp === 'rear') { rearDown(e); return; }
   var p = stagePt(e), g = railGeom();
   drag = { mode: p.x <= RAIL ? 'rail' : 'wheel', x: p.x, y: p.y, th: st.th, g: g };
   if (drag.mode === 'rail') {
@@ -553,6 +1027,16 @@ cv.addEventListener('pointerdown', function (e) {
 cv.addEventListener('pointermove', function (e) {
   if (!drag) return;
   var p = stagePt(e);
+  if (drag.susp === 'rear') {
+    if (drag.mode === 'rail') {
+      setRearRail(drag.side, drag.grab ? drag.t0 + (drag.y - p.y) / drag.g.pmm
+                                       : ryToRel(drag.g, p.y));
+    } else {
+      var d = (drag.y - p.y) / cam.px;
+      setRear(drag.tL + d, drag.tR + d);
+    }
+    return;
+  }
   if (drag.mode === 'rail') {
     if (drag.grab) setRel(drag.rel0 + (drag.y - p.y) / drag.g.pmm);
     else setRel(yToRel(drag.g, p.y));
@@ -566,13 +1050,21 @@ cv.addEventListener('wheel', function (e) {
   if (e.shiftKey) {
     st.zoom = Math.max(.65, Math.min(2.2, st.zoom * (e.deltaY < 0 ? 1.08 : .92)));
     fit(W, H); draw();
+  } else if (st.susp === 'rear') {
+    var d = -e.deltaY / 400;
+    setRear(st.tL + d, st.tR + d);
   } else {
     setRel(curRel() - e.deltaY / 400);
   }
 }, { passive: false });
 window.addEventListener('keydown', function (e) {
   var d = e.key === 'ArrowUp' ? 1 : e.key === 'ArrowDown' ? -1 : 0;
-  if (d) { e.preventDefault(); setRel(curRel() + d * (e.shiftKey ? 25 : 5)); }
+  if (!d) return;
+  e.preventDefault();
+  if (st.susp === 'rear') {
+    var s = d * (e.shiftKey ? 25 : 5);
+    setRear(st.tL + s, st.tR + s);
+  } else setRel(curRel() + d * (e.shiftKey ? 25 : 5));
 });
 
 function setView(v) {
@@ -581,11 +1073,30 @@ function setView(v) {
   [].forEach.call(document.querySelectorAll('#views button'), function (x) {
     x.className = x.dataset.v === v ? 'on' : '';
   });
-  buildCharts();
+  if (st.susp === 'rear') buildRearCharts(); else buildCharts();
   fit(W, H); draw();
 }
 [].forEach.call(document.querySelectorAll('#views button'), function (b) {
   b.onclick = function () { setView(b.dataset.v); };
+});
+function setSusp(a) {
+  if (a !== 'front' && a !== 'rear') return;
+  cancelAnimationFrame(glideRAF);
+  drag = null;
+  st.susp = a;
+  [].forEach.call(document.querySelectorAll('#axle button'), function (b) {
+    b.className = b.dataset.a === a ? 'on' : '';
+  });
+  document.getElementById('board').className = a === 'rear' ? 'rear' : '';
+  [].forEach.call(document.querySelectorAll('#views button'), function (b) {
+    if (b.dataset.v === 'front') b.textContent = a === 'rear' ? '后视' : '前视';
+  });
+  if (a === 'rear') { CHARTS = null; buildRearCharts(); }
+  else { RCHARTS = null; buildCharts(); }
+  fit(W, H); draw();
+}
+[].forEach.call(document.querySelectorAll('#axle button'), function (b) {
+  b.onclick = function () { setSusp(b.dataset.a); };
 });
 var nightBtn = document.getElementById('night');
 /* One switch, two palettes: night on is the dark 黑金 set, off is the daylight 白绿. */
@@ -638,11 +1149,23 @@ function setTheme(t) {
   var t = linked;
   if (t === 'green' || t === 'gold') document.documentElement.setAttribute('data-theme', t);
   if (VIEWS[qp('v')]) st.view = qp('v');
+  if (qp('susp') === 'rear') {
+    st.susp = 'rear';
+    document.getElementById('board').className = 'rear';
+    [].forEach.call(document.querySelectorAll('#axle button'), function (b) {
+      b.className = b.dataset.a === 'rear' ? 'on' : '';
+    });
+    [].forEach.call(document.querySelectorAll('#views button'), function (b) {
+      if (b.dataset.v === 'front') b.textContent = '后视';
+    });
+  }
   /* ?lift keeps its old meaning - inches of body lift - so it lands on the droop side. */
-  var lf = parseFloat(qp('lift'));
-  if (isFinite(lf)) {
-    var s = poseAtRel(clampRel(-lf * 25.4));
-    if (s) st.th = s.theta;
+  if (st.susp === 'front') {
+    var lf = parseFloat(qp('lift'));
+    if (isFinite(lf)) {
+      var s = poseAtRel(clampRel(-lf * 25.4));
+      if (s) st.th = s.theta;
+    }
   }
   repaintTheme();
   [].forEach.call(document.querySelectorAll('#views button'), function (x) {
@@ -665,10 +1188,27 @@ if (window.location.search.indexOf('dbg') >= 0) {
     railGeom: railGeom, relY: relY, yToRel: yToRel, thumbR: THUMB_R, railWidth: RAIL,
     rel: function () { return wb.solve(st.th).travel - FAC; },
     domain: [REL_DROP, REL_BUMP], stroke: [MECH_DROP, BUMP_STOP], presets: PRESETS,
-    et: ET, views: VIEWS, curves: function () { return CHARTS.map(function (c) { return c.key; }); } };
+    et: ET, views: VIEWS,
+    curves: function () {
+      var cs = st.susp === 'rear' ? RCHARTS : CHARTS;
+      return cs ? cs.map(function (c) { return c.key; }) : [];
+    },
+    susp: function () { return st.susp; }, setSusp: setSusp,
+    rear: { solver: axle, G: GR, MESH: MR, views: REAR_VIEWS, range: RANGE, reference: REF,
+            presets: PRESETS, railWidth: REAR_RAIL, railGeom: rearRailGeom, relY: rrelY,
+            yToRel: ryToRel, liftRows: rearLiftRows,
+            t: function () { return { L: st.tL, R: st.tR }; },
+            pose: function () { return axle.solve(st.tL, st.tR); },
+            contact: rearContact,
+            curves: function () { return RCHARTS ? RCHARTS.map(function (c) { return c.key; }) : []; } } };
   setInterval(function () {
-    console.log('faces ' + asm.faces + ' in ' + asm.runs + ' fills, ' + ms.toFixed(1) + ' ms, θ=' +
-      (st.th * 180 / Math.PI).toFixed(2) + '°, travel=' + (wb.solve(st.th).travel - FAC).toFixed(1));
+    if (st.susp === 'rear') {
+      console.log('rear faces ' + rasm.faces + ' in ' + rasm.runs + ' fills, ' + ms.toFixed(1) +
+        ' ms, tL=' + st.tL.toFixed(1) + ', tR=' + st.tR.toFixed(1));
+    } else {
+      console.log('faces ' + asm.faces + ' in ' + asm.runs + ' fills, ' + ms.toFixed(1) + ' ms, θ=' +
+        (st.th * 180 / Math.PI).toFixed(2) + '°, travel=' + (wb.solve(st.th).travel - FAC).toFixed(1));
+    }
   }, 2000);
 }
 })();
