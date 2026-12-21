@@ -1,0 +1,187 @@
+{
+  "units": "mm",
+  "inboard": "+Y",
+  "note": "obround slot in the two chassis bracket plates (YZ plane); bolt travel = arc half + slot radius - sleeve radius; s measured from slot centre along axis, positive inboard",
+  "front": {
+    "inboard_sign": "+s = inboard (+Y)",
+    "hardpoint": [
+      -237.4,
+      -350.7,
+      -52.7
+    ],
+    "slot_centre_yz": [
+      -355.71,
+      -52.17
+    ],
+    "slot_axis_yz": [
+      0.999958,
+      -0.00913
+    ],
+    "slot_tilt_deg": -0.523,
+    "arc_half_mm": 8.97,
+    "slot_radius_mm": 8.53,
+    "slot_width_mm": 17.07,
+    "slot_length_mm": 35.01,
+    "sleeve_radius_mm": 8.12,
+    "sleeve_centre_yz": [
+      -350.38,
+      -52.38
+    ],
+    "sleeve_x_range": [
+      -266.8,
+      -199.4
+    ],
+    "sleeve_rms_mm": 0.178,
+    "half_travel_mm": 9.39,
+    "travel_mm": 18.77,
+    "current_mm": 5.02,
+    "current_from_bore_mm": 5.33,
+    "room_inboard_mm": 4.37,
+    "room_outboard_mm": 14.41,
+    "plates": [
+      {
+        "x_cluster": [
+          -281.1,
+          -269.4
+        ],
+        "n_faces": 1285,
+        "inner": {
+          "cy": -356.0858454098819,
+          "cz": -51.64954313796188,
+          "phi_deg": -0.6520982699900847,
+          "a": 8.913284632470154,
+          "r": 8.54241143539423,
+          "n_in": 381,
+          "n": 479,
+          "frac": 0.7954070981210856,
+          "rms": 0.05067217431582452,
+          "inlier_tol": 0.5
+        },
+        "inner_x_range": [
+          -272.9,
+          -270.0
+        ]
+      },
+      {
+        "x_cluster": [
+          -196.4,
+          -185.7
+        ],
+        "n_faces": 1630,
+        "inner": {
+          "cy": -355.4941675064703,
+          "cz": -52.48747387143734,
+          "phi_deg": -0.44631981411747673,
+          "a": 9.004814153950353,
+          "r": 8.527547835950562,
+          "n_in": 640,
+          "n": 802,
+          "frac": 0.7980049875311721,
+          "rms": 0.06455783723535904,
+          "inlier_tol": 0.5
+        },
+        "inner_x_range": [
+          -196.3,
+          -193.4
+        ]
+      }
+    ]
+  },
+  "rear": {
+    "inboard_sign": "+s = inboard (+Y)",
+    "hardpoint": [
+      196.3,
+      -356.0,
+      -49.6
+    ],
+    "slot_centre_yz": [
+      -355.36,
+      -49.84
+    ],
+    "slot_axis_yz": [
+      0.999333,
+      -0.036512
+    ],
+    "slot_tilt_deg": -2.092,
+    "arc_half_mm": 8.67,
+    "slot_radius_mm": 8.75,
+    "slot_width_mm": 17.51,
+    "slot_length_mm": 34.86,
+    "sleeve_radius_mm": 8.17,
+    "sleeve_centre_yz": [
+      -355.79,
+      -49.41
+    ],
+    "sleeve_x_range": [
+      155.2,
+      229.0
+    ],
+    "sleeve_rms_mm": 0.206,
+    "half_travel_mm": 9.26,
+    "travel_mm": 18.53,
+    "current_mm": -0.65,
+    "current_from_bore_mm": -0.44,
+    "room_inboard_mm": 9.91,
+    "room_outboard_mm": 8.61,
+    "plates": [
+      {
+        "x_cluster": [
+          147.3,
+          150.0
+        ],
+        "n_faces": 300,
+        "inner": {
+          "cy": -355.1820515920132,
+          "cz": -48.92549600851283,
+          "phi_deg": 1.173913750709172,
+          "a": 10.2456388252681,
+          "r": 9.299999999999999,
+          "n_in": 103,
+          "n": 137,
+          "frac": 0.7518248175182481,
+          "rms": 0.178868581715241,
+          "inlier_tol": 0.5
+        },
+        "inner_x_range": [
+          148.3,
+          149.9
+        ],
+        "outer_only": {
+          "cy": -354.9863229223227,
+          "cz": -49.38435941253759,
+          "phi_deg": -0.7820558118437626,
+          "a": 8.985325924167519,
+          "r": 10.56861003520313,
+          "n_in": 291,
+          "n": 300,
+          "frac": 0.97,
+          "rms": 0.07389148665775258,
+          "inlier_tol": 0.5
+        }
+      },
+      {
+        "x_cluster": [
+          231.7,
+          237.3
+        ],
+        "n_faces": 877,
+        "inner": {
+          "cy": -355.3585655245617,
+          "cz": -49.8355444148971,
+          "phi_deg": -2.092472501879406,
+          "a": 8.674344798229388,
+          "r": 8.754383374463387,
+          "n_in": 293,
+          "n": 358,
+          "frac": 0.8184357541899442,
+          "rms": 0.17322403827555327,
+          "inlier_tol": 0.5
+        },
+        "inner_x_range": [
+          232.1,
+          235.0
+        ]
+      }
+    ]
+  }
+}

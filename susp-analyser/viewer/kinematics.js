@@ -81,8 +81,12 @@
   }
 
   /* hp: {uca_mount:[f,r], lca_mount:[f,r], kingpin:[upper,lower], shock:[upper,lower],
-          wheel_centre:[x,y,z], spin_axis:[x,y,z], side:'left'|'right'} */
-  function Wishbone(hp) {
+          wheel_centre:[x,y,z], spin_axis:[x,y,z], side:'left'|'right', lca_adjust:{front,rear}}
+     shift: optional {front,rear} eccentric-bolt positions in mm from each slot's centre (+inboard).
+     The two lower pivots slide along their slots in the chassis bracket; the arm itself is rigid,
+     so its ball joint and damper eye ride along on the minimal rotation that carries the old
+     pivot line onto the new one. */
+  function Wishbone(hp, shift) {
     var left = (hp.side || 'left') === 'left';
     this.out = left ? -1 : 1;
 
@@ -92,6 +96,22 @@
     this.su = hp.shock[0]; this.sl0 = hp.shock[1];
     this.w0 = hp.wheel_centre;
     this.h0 = unit(hp.spin_axis || [0, this.out, 0]);
+    this.adj = hp.lca_adjust || null;
+    this.shift = this.adj && shift ? { front: shift.front, rear: shift.rear } : null;
+    this.armMove = null;
+    if (this.shift) {
+      var lf0 = this.lf, lr0 = this.lr, f = this.adj.front, r = this.adj.rear;
+      var df = this.shift.front - f.current_mm, dr = this.shift.rear - r.current_mm;
+      this.lf = add(lf0, [0, f.slot_axis_yz[0] * df, f.slot_axis_yz[1] * df]);
+      this.lr = add(lr0, [0, r.slot_axis_yz[0] * dr, r.slot_axis_yz[1] * dr]);
+      var m0 = mul(add(lf0, lr0), 0.5), m1 = mul(add(this.lf, this.lr), 0.5);
+      var Rm = swing(sub(lr0, lf0), sub(this.lr, this.lf));
+      var tA = sub(m1, matVec(Rm, m0));
+      var carry = function (p) { return add(matVec(Rm, p), tA); };
+      this.bl0 = carry(this.bl0);
+      this.sl0 = carry(this.sl0);
+      this.armMove = { M: Rm, T: tA };
+    }
 
     this.aU = unit(sub(this.ur, this.uf));
     this.aL = unit(sub(this.lr, this.lf));

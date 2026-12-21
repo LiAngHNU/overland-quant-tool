@@ -264,8 +264,25 @@
     var thU = Math.atan2(K.dot(d, wb.cu.e2), K.dot(d, wb.cu.e1));
     var R = K.swing(wb.k0, pose.kingpin);
     var swing = { M: R, T: K.sub(pose.ballLower, K.matVec(R, wb.bl0)) };
+    /* The scanned lower arm is modelled at its factory pivot position; when the eccentrics
+       have moved those pivots the arm shell first follows the rigid arm shift, then swings
+       about the shifted pivot line. */
+    var lca = about(wb.aL, wb.lf, pose.theta);
+    if (wb.armMove) {
+      var Rm = wb.armMove.M, Mt = lca.M;
+      var MM = [], i, j, kk, s;
+      for (i = 0; i < 3; i++) {
+        MM.push([]);
+        for (j = 0; j < 3; j++) {
+          s = 0;
+          for (kk = 0; kk < 3; kk++) s += Mt[i][kk] * Rm[kk][j];
+          MM[i].push(s);
+        }
+      }
+      lca = { M: MM, T: K.add(K.matVec(Mt, wb.armMove.T), lca.T) };
+    }
     return {
-      lca: about(wb.aL, wb.lf, pose.theta),
+      lca: lca,
       uca: about(wb.aU, wb.uf, thU),
       knuckle: swing,
       wheel: swing,

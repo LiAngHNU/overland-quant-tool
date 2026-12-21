@@ -42,6 +42,7 @@ geo = {
                       else round(float(val), 4)) for k, val in kn['spec_pose'].items()},
     'droop_mm': round(float(kn['droop_mm']), 1),
     'bump_mm': round(float(kn['bump_mm']), 1),
+    'lca_adjust': kn.get('lca_adjust'),
 }
 
 os.makedirs(VIEW, exist_ok=True)

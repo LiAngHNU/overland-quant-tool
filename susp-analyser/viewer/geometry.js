@@ -328,5 +328,41 @@ window.GEO = {
     "kingpin_length": 497.0662
   },
   "droop_mm": -152.4,
-  "bump_mm": 226.3
+  "bump_mm": 226.3,
+  "lca_adjust": {
+    "front": {
+      "slot_centre_yz": [
+        -355.71,
+        -52.17
+      ],
+      "slot_axis_yz": [
+        0.999958,
+        -0.00913
+      ],
+      "half_travel_mm": 9.39,
+      "current_mm": 5.02,
+      "slot_length_mm": 35.01,
+      "slot_width_mm": 17.07,
+      "sleeve_radius_mm": 8.12,
+      "room_inboard_mm": 4.37,
+      "room_outboard_mm": 14.41
+    },
+    "rear": {
+      "slot_centre_yz": [
+        -355.36,
+        -49.84
+      ],
+      "slot_axis_yz": [
+        0.999333,
+        -0.036512
+      ],
+      "half_travel_mm": 9.26,
+      "current_mm": -0.65,
+      "slot_length_mm": 34.86,
+      "slot_width_mm": 17.51,
+      "sleeve_radius_mm": 8.17,
+      "room_inboard_mm": 9.91,
+      "room_outboard_mm": 8.61
+    }
+  }
 };

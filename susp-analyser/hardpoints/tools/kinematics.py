@@ -58,7 +58,7 @@ class Wishbone:
     """
 
     def __init__(self, uca_mount, lca_mount, kingpin, shock, wheel_centre,
-                 spin_axis=None, side='left'):
+                 spin_axis=None, side='left', adjust=None, shift=None):
         self.uf, self.ur = np.asarray(uca_mount[0], float), np.asarray(uca_mount[1], float)
         self.lf, self.lr = np.asarray(lca_mount[0], float), np.asarray(lca_mount[1], float)
         self.bu0, self.bl0 = np.asarray(kingpin[0], float), np.asarray(kingpin[1], float)
@@ -67,6 +67,25 @@ class Wishbone:
         self.out = -1.0 if side == 'left' else 1.0
         s = np.array([0.0, self.out, 0.0]) if spin_axis is None else np.asarray(spin_axis, float)
         self.h0 = unit(s)
+        # Eccentric bolts slide the two lower pivots along their slots in the chassis bracket;
+        # the arm is rigid, so its ball joint and damper eye ride along on the minimal rotation.
+        self.adjust = adjust
+        self.shift = dict(shift) if (adjust is not None and shift is not None) else None
+        self.arm_move = None
+        if self.shift is not None:
+            lf0, lr0 = self.lf.copy(), self.lr.copy()
+            f, r = adjust['front'], adjust['rear']
+            df = float(shift['front']) - float(f['current_mm'])
+            dr = float(shift['rear']) - float(r['current_mm'])
+            uf, ur = np.array(f['slot_axis_yz'], float), np.array(r['slot_axis_yz'], float)
+            self.lf = lf0 + np.array([0.0, uf[0] * df, uf[1] * df])
+            self.lr = lr0 + np.array([0.0, ur[0] * dr, ur[1] * dr])
+            m0, m1 = 0.5 * (lf0 + lr0), 0.5 * (self.lf + self.lr)
+            Rm = swing(lr0 - lf0, self.lr - self.lf)
+            tA = m1 - Rm @ m0
+            self.bl0 = Rm @ self.bl0 + tA
+            self.sl0 = Rm @ self.sl0 + tA
+            self.arm_move = (Rm, tA)
 
         self.a_u = unit(self.ur - self.uf)
         self.a_l = unit(self.lr - self.lf)
@@ -238,11 +257,12 @@ class Wishbone:
         return self.solve(0.5 * (lo + hi))
 
 
-def from_hardpoints(hp, side='left', spin_axis=None):
+def from_hardpoints(hp, side='left', spin_axis=None, adjust=None, shift=None):
     """Build a Wishbone straight from output/hardpoints.json."""
     P = {r['id']: np.array(r['xyz'], float) for r in hp['points'] if r['xyz']}
     return Wishbone((P['uca_front_chassis'], P['uca_rear_chassis']),
                     (P['lca_front_chassis'], P['lca_rear_chassis']),
                     (P['bj_upper'], P['bj_lower']),
                     (P['shock_upper_chassis'], P['shock_lower_lca']),
-                    P['wheel_centre'], spin_axis=spin_axis, side=side)
+                    P['wheel_centre'], spin_axis=spin_axis, side=side,
+                    adjust=adjust, shift=shift)

@@ -137,6 +137,26 @@ for inc in (0.0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0):
           % (inc, lm, r['travel_mm'], r['sai_deg'], r['caster_deg'],
              r['camber_deg'], r['toe_deg'], r['shock_length']))
 
+# Eccentric-bolt slots, measured in 37_mount_slots.py, define the horizontal adjustment range
+# of the two lower-arm pivots.  A zero offset from the measured position must reproduce the
+# fixed-pivot solver exactly, otherwise the adjustment maths is wrong.
+slot_path = os.path.join(W.out, 'mount_slots.json')
+lca_adjust = None
+if os.path.isfile(slot_path):
+    slots = json.load(open(slot_path, encoding='utf-8'))
+    keys = ('slot_centre_yz', 'slot_axis_yz', 'half_travel_mm', 'current_mm',
+            'slot_length_mm', 'slot_width_mm', 'sleeve_radius_mm',
+            'room_inboard_mm', 'room_outboard_mm')
+    lca_adjust = {k: {kk: slots[k][kk] for kk in keys} for k in ('front', 'rear')}
+    s_zero = from_hardpoints(hp, spin_axis=spin, adjust=slots,
+                             shift={k: slots[k]['current_mm'] for k in ('front', 'rear')})
+    r_zero = s_zero.solve(0.0)
+    print('\n=== eccentric-bolt shift reproduces the fixed-pivot solve at zero offset ===')
+    for k in ('ball_lower', 'ball_upper', 'wheel_centre', 'shock_lower', 'kingpin'):
+        print('  %-13s delta = %.2e mm' % (k, np.linalg.norm(r_zero[k] - ref[k])))
+    print('  SAI %.2f caster %.2f camber %.2f toe %.2f' %
+          (r_zero['sai_deg'], r_zero['caster_deg'], r_zero['camber_deg'], r_zero['toe_deg']))
+
 out = dict(reference=ref, window_deg=[float(np.degrees(lo)), float(np.degrees(hi))],
            bump_mm=float(s.solve(lo)['travel_mm']), droop_mm=float(s.solve(hi)['travel_mm']),
            caster_gradient_deg_per_25mm=round(float(g[0] * 25), 3),
@@ -146,7 +166,7 @@ out = dict(reference=ref, window_deg=[float(np.degrees(lo)), float(np.degrees(hi
                           fit_deg=round(float(bz[k]), 4)) for k in TARGET},
            factory_lift_mm=round(float(lift0), 2),
            lift_range_mm=[round(float(min(lift_lo, lift_hi)), 1), round(float(max(lift_lo, lift_hi)), 1)],
-           lifts=lifts)
+           lifts=lifts, lca_adjust=lca_adjust)
 with open(W.out_file('kinematics.json'), 'w', encoding='utf-8') as f:
     json.dump(out, f, ensure_ascii=False, indent=2, default=lambda a: np.asarray(a).tolist())
 print('\nwrote', W.out_file('kinematics.json'))
