@@ -121,9 +121,19 @@
   /* 模拟四轮定位: the two eccentric-bolt sliders sit under the stage. They only mean something
      for the front double wishbone, so the rear layout hides the block. */
   #adj { position: relative; margin-top: 9px; padding-top: 9px; border-top: 1px solid var(--line); }
-  #adj .ah { display: flex; align-items: center; margin-bottom: 5px; }
+  #adj .ah { display: flex; align-items: center; margin-bottom: 0; }
+  #adj.open .ah { margin-bottom: 5px; }
+  #adjToggle { display: flex; align-items: center; border: 0; background: transparent; padding: 0;
+    color: var(--dim); font: inherit; cursor: pointer; }
+  #adjToggle i { font-style: normal; width: 0; height: 0; margin-right: 6px;
+    border-left: 4.5px solid transparent; border-right: 4.5px solid transparent;
+    border-top: 5.5px solid var(--dim); transition: transform .16s; }
+  #adj.open #adjToggle i { transform: rotate(180deg); }
   #adj .ah span { font-size: 11px; font-weight: 650; letter-spacing: .08em; color: var(--dim); }
-  #adjHelp { flex: none; margin-left: 6px; width: 17px; height: 17px; padding: 0;
+  #adj .adjBody { display: none; }
+  #adj.open .adjBody { display: block; }
+  #adj .ah2 { display: flex; align-items: center; margin-bottom: 5px; }
+  #adjHelp { flex: none; width: 17px; height: 17px; padding: 0;
     border: 1px solid var(--line); border-radius: 50%; background: var(--card2); color: var(--dim);
     font: 650 11px/1 -apple-system, "PingFang SC", system-ui, sans-serif; cursor: pointer; }
   #adjHelp.on { background: var(--accent); border-color: var(--accent); color: var(--card); }
@@ -157,12 +167,12 @@
   #adj .uc input { width: 14px; height: 14px; margin: 0 7px 0 0; accent-color: var(--accent); }
   /* The explanation stays folded behind the ? until asked for; it opens as a popover over the
      controls so the card does not jump when toggled. */
-  #adjNote { display: none; position: absolute; left: 0; right: 0; top: 31px; z-index: 5;
+  #adjNote { display: none; position: absolute; left: 0; right: 0; top: 55px; z-index: 5;
     margin: 0; padding: 8px 10px; background: var(--card2); border: 1px solid var(--line);
     border-radius: 10px; box-shadow: 0 8px 20px rgba(0,0,0,.24); font-size: 10.5px;
     line-height: 1.55; color: var(--txt); }
   #adjNote.show { display: block; }
-  #adjNote::before { content: ''; position: absolute; top: -5px; left: 84px; width: 8px;
+  #adjNote::before { content: ''; position: absolute; top: -5px; left: 8px; width: 8px;
     height: 8px; background: var(--card2); border-left: 1px solid var(--line);
     border-top: 1px solid var(--line); transform: rotate(45deg); }
   #board.rear + #adj { display: none; }
@@ -185,13 +195,29 @@
      侧视 gets caster and trail side by side. */
   .plots { display: flex; flex-wrap: wrap; }
   .plots > * + * { margin-left: 10px; }
-  .plots .cell { flex: 1 1 0; min-width: 0; }
+  .plots .cell { position: relative; flex: 1 1 0; min-width: 0; }
   .plots.tri .cell.half { flex: 1 1 calc(50% - 5px); }
   .plots.tri .cell.full { flex: 1 1 100%; margin-left: 0; margin-top: 10px; }
   .plots.quad .cell { flex: 1 1 calc(50% - 5px); }
   .plots.quad .cell:nth-child(3) { margin-left: 0; }
   .plots.quad .cell:nth-child(n+3) { margin-top: 10px; }
-  .plots .ph { font-size: 11.5px; font-weight: 600; margin: 0 0 2px; }
+  .plots .ph { display: flex; align-items: center; font-size: 11.5px; font-weight: 600;
+    margin: 0 0 2px; }
+  .plots .ph span { flex: 1; min-width: 0; }
+  .plots .q { flex: none; width: 17px; height: 17px; margin-left: 6px; padding: 0;
+    border: 1px solid var(--line); border-radius: 50%; background: var(--card2); color: var(--dim);
+    font: 650 11px/1 -apple-system, "PingFang SC", system-ui, sans-serif; cursor: pointer; }
+  .plots .q.on { background: var(--accent); border-color: var(--accent); color: var(--card); }
+  .plots .desc { display: none; position: absolute; left: 0; right: 0; top: 19px; bottom: 0;
+    z-index: 4; overflow-y: auto; margin-top: 0; padding: 7px 8px; border: 1px solid var(--line);
+    border-radius: 8px; background: var(--card2); font-size: 10.5px; line-height: 1.5;
+    color: var(--txt); box-shadow: 0 8px 18px rgba(0, 0, 0, .28); }
+  .plots .desc.show { display: block; }
+  .plots .desc p { margin: 0; }
+  .plots .desc p + p { margin-top: 4px; }
+  .plots .desc em { font-style: normal; display: inline-block; margin-right: 5px; padding: 0 4px;
+    border-radius: 4px; background: var(--line); color: var(--dim); font-size: 9.5px;
+    font-weight: 600; }
   .plots canvas { display: block; width: 100%; height: 158px; }
   .plots .spec { font-size: 10.5px; color: var(--dim); margin-top: 3px; display: flex;
     flex-wrap: wrap; justify-content: space-between; }
@@ -240,44 +266,50 @@
     </div>
     <div id="adj">
       <div class="ah">
-        <span>模拟四轮定位</span>
-        <button id="adjHelp" type="button" aria-label="查看说明" aria-controls="adjNote" aria-expanded="false">?</button>
-        <button id="adjAlign" type="button">一键四轮定位</button>
-        <button id="adjReset" type="button">复位原厂</button>
+        <button id="adjToggle" type="button" aria-controls="adjBody" aria-expanded="false">
+          <i></i><span>模拟四轮定位</span>
+        </button>
       </div>
-      <label class="uc" for="adjUca"><input id="adjUca" type="checkbox">使用可调上控制臂</label>
-      <div class="ar frozen" id="adjUFRow">
-        <div class="ak"><span>上控制臂前安装点</span><i id="adjUFr">±20 mm</i><b id="adjUFv">+0.00 mm</b></div>
-        <input id="adjUF" type="range" min="-20" max="20" step="0.01" value="0" disabled
-               aria-label="上控制臂前安装点位置">
+      <div class="adjBody" id="adjBody">
+        <div class="ah2">
+          <button id="adjHelp" type="button" aria-label="查看说明" aria-controls="adjNote" aria-expanded="false">?</button>
+          <button id="adjAlign" type="button">一键四轮定位</button>
+          <button id="adjReset" type="button">复位原厂</button>
+        </div>
+        <label class="uc" for="adjUca"><input id="adjUca" type="checkbox">使用可调上控制臂</label>
+        <div class="ar frozen" id="adjUFRow">
+          <div class="ak"><span>上控制臂前安装点</span><i id="adjUFr">±20 mm</i><b id="adjUFv">+0.00 mm</b></div>
+          <input id="adjUF" type="range" min="-20" max="20" step="0.01" value="0" disabled
+                 aria-label="上控制臂前安装点位置">
+        </div>
+        <div class="ar frozen" id="adjURRow">
+          <div class="ak"><span>上控制臂后安装点</span><i id="adjURr">±20 mm</i><b id="adjURv">+0.00 mm</b></div>
+          <input id="adjUR" type="range" min="-20" max="20" step="0.01" value="0" disabled
+                 aria-label="上控制臂后安装点位置">
+        </div>
+        <label class="uc" for="adjLca"><input id="adjLca" type="checkbox">使用可调下控制臂</label>
+        <div class="ar">
+          <div class="ak"><span>下控制臂前安装点</span><i id="adjFr">±9.39 mm</i><b id="adjFv">+5.02 mm</b></div>
+          <input id="adjF" type="range" min="-9.39" max="9.39" step="0.01" value="5.02"
+                 aria-label="下控制臂前安装点位置">
+        </div>
+        <div class="ar">
+          <div class="ak"><span>下控制臂后安装点</span><i id="adjRr">±9.26 mm</i><b id="adjRv">−0.65 mm</b></div>
+          <input id="adjR" type="range" min="-9.26" max="9.26" step="0.01" value="-0.65"
+                 aria-label="下控制臂后安装点位置">
+        </div>
+        <p id="adjNote">下控制臂滑块为安装孔内偏心螺丝相对孔心的位置：未勾选“使用可调下控制臂”时为原厂孔位范围，勾选后扩大到 ±20 mm。上控制臂滑块为可调上支臂安装点相对原厂位置的偏移（+ 向车内），未勾选“使用可调上控制臂”时处于冻结状态。前束由转向拉杆调整，本模型保持转向拉杆不变；“一键四轮定位”在当前勾选允许的范围内自动求解使主销内倾、主销后倾与前轮外倾最接近原厂值的位置；曲线图中的灰虚线为原厂安装位参照。</p>
       </div>
-      <div class="ar frozen" id="adjURRow">
-        <div class="ak"><span>上控制臂后安装点</span><i id="adjURr">±20 mm</i><b id="adjURv">+0.00 mm</b></div>
-        <input id="adjUR" type="range" min="-20" max="20" step="0.01" value="0" disabled
-               aria-label="上控制臂后安装点位置">
-      </div>
-      <label class="uc" for="adjLca"><input id="adjLca" type="checkbox">使用可调下控制臂</label>
-      <div class="ar">
-        <div class="ak"><span>下控制臂前安装点</span><i id="adjFr">±9.39 mm</i><b id="adjFv">+5.02 mm</b></div>
-        <input id="adjF" type="range" min="-9.39" max="9.39" step="0.01" value="5.02"
-               aria-label="下控制臂前安装点位置">
-      </div>
-      <div class="ar">
-        <div class="ak"><span>下控制臂后安装点</span><i id="adjRr">±9.26 mm</i><b id="adjRv">−0.65 mm</b></div>
-        <input id="adjR" type="range" min="-9.26" max="9.26" step="0.01" value="-0.65"
-               aria-label="下控制臂后安装点位置">
-      </div>
-      <p id="adjNote">下控制臂滑块为安装孔内偏心螺丝相对孔心的位置：未勾选“使用可调下控制臂”时为原厂孔位范围，勾选后扩大到 ±20 mm。上控制臂滑块为可调上支臂安装点相对原厂位置的偏移（+ 向车内），未勾选“使用可调上控制臂”时处于冻结状态。前束由转向拉杆调整，本模型保持转向拉杆不变；“一键四轮定位”在当前勾选允许的范围内自动求解使主销内倾、主销后倾与前轮外倾最接近原厂值的位置；曲线图中的灰虚线为原厂安装位参照。</p>
     </div>
   </section>
 
   <section class="card" id="curve">
-    <h2>定位角度、Scrub 与主销几何曲线</h2>
+    <h2>悬架几何图表</h2>
     <div class="plots quad" id="plots">
-      <div class="cell"><div class="ph">主销内倾</div><canvas></canvas><div class="spec"></div></div>
-      <div class="cell"><div class="ph">前轮外倾</div><canvas></canvas><div class="spec"></div></div>
-      <div class="cell"><div class="ph">Scrub 横向位移</div><canvas></canvas><div class="spec"></div></div>
-      <div class="cell"><div class="ph">主销偏距</div><canvas></canvas><div class="spec"></div></div>
+      <div class="cell"><div class="ph"><span>主销内倾</span><button class="q" type="button" aria-label="查看主销内倾说明" aria-expanded="false">?</button></div><canvas></canvas><div class="spec"></div><div class="desc"></div></div>
+      <div class="cell"><div class="ph"><span>前轮外倾</span><button class="q" type="button" aria-label="查看前轮外倾说明" aria-expanded="false">?</button></div><canvas></canvas><div class="spec"></div><div class="desc"></div></div>
+      <div class="cell"><div class="ph"><span>横向位移</span><button class="q" type="button" aria-label="查看横向位移说明" aria-expanded="false">?</button></div><canvas></canvas><div class="spec"></div><div class="desc"></div></div>
+      <div class="cell"><div class="ph"><span>主销偏距</span><button class="q" type="button" aria-label="查看主销偏距说明" aria-expanded="false">?</button></div><canvas></canvas><div class="spec"></div><div class="desc"></div></div>
     </div>
   </section>
 </div>

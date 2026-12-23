@@ -161,6 +161,11 @@ function onStage(type, x, y) {
   const dy = (page._scroll || 0) - (page._scrollAt || 0);
   page.onTouch(touch(type, [{ x: x + r.left, y: y + r.top - dy }]));
 }
+function onPlotOf(pg, x, y) {
+  const r = pg._plotRect;
+  const dy = (pg._scroll || 0) - (pg._plotScrollAt || 0);
+  pg.onPlotTouch(touch('touchstart', [{ x: x + r.left, y: y + r.top - dy }]));
+}
 function pill(i) { return page.stage._pills[i]; }
 
 const page = Object.create(null);
@@ -279,8 +284,11 @@ function plotBands(ops) { return ops.filter((o) => o.type === 'rect').map((o) =>
   const want = { front: 4, side: 2, top: 1 }[v];
   ok(page.data.view === v && keys.length === want,
     v + ' 视角的曲线数量 ' + keys.length + ' -> ' + keys.join(','));
+  const qbtns = ops.filter((o) => o.type === 'text' && o.text === '?');
+  ok(qbtns.length === want && page._charts._btns.length === want,
+    v + ' 每张曲线图都画了一个 ? 按钮: ' + qbtns.length + ' / 命中区 ' + page._charts._btns.length);
   if (v === 'front') {
-    ok(names.join(',') === '主销内倾,前轮外倾,Scrub 横向位移,主销偏距' &&
+    ok(names.join(',') === '主销内倾,前轮外倾,横向位移,主销偏距' &&
        bw.length === 2 && bw.every((w) => Math.abs(w - 129) < 1),
       'front 2×2 排布: ' + names.join(',') + ' 带宽 ' + bw.map(Math.round).join('/'));
     ok(keys.join('/') === 'sai_deg/camber_deg/scrub_mm/kp_offset_mm',
@@ -341,7 +349,7 @@ console.log('\n--- 物理一致性：与 GEO.lifts 冻结表逐项核对');
   near(pose.track, row.track_mm, 0.6, inch + '″ 轮距');
   near(pose.shockLength, row.shock_length, 0.6, inch + '″ 减震长度');
   near(stage.scrub(pose), { 1.5: -9.308, 2: -12.665, 3: -19.035 }[inch], 0.05,
-    inch + '″ Scrub 横向位移（内移为负）');
+    inch + '″ 横向位移（内移为负）');
   near(stage.kpOffset(pose), { 1.5: -16.040, 2: -16.048, 3: -16.068 }[inch], 0.03,
     inch + '″ 主销偏距（外偏为负）');
   near(stage.trail(pose), { 1.5: 20.754, 2: 17.392, 3: 10.055 }[inch], 0.03,
@@ -389,7 +397,7 @@ ok(Array.isArray(S.s.kp_offset_mm) && S.s.kp_offset_mm.length === 121 &&
   Math.max.apply(null, S.s.kp_offset_mm).toFixed(1) + ' mm / ' +
   Math.min.apply(null, S.s.trail_mm).toFixed(1) + '..+' +
   Math.max.apply(null, S.s.trail_mm).toFixed(1) + ' mm');
-ok(hasText(cp.ops, 'Scrub 横向位移') && hasText(cp.ops, '零位=原厂高度') &&
+ok(hasText(cp.ops, '横向位移') && hasText(cp.ops, '零位=原厂高度') &&
    labels.some((t) => /^[-+−]?\d+\.\d mm$/.test(t)),
   '前视曲线卡画出 Scrub 图名、零位说明与当前毫米读数');
 ok(cp.ops.some((o) => o.type === 'text' && o.text === '0mm') &&
@@ -407,6 +415,61 @@ ok(hasText(scOps, 'Scrub：0.0 mm（原位）') &&
 ok(hasText(scOps, '主销偏距：−16.0 mm（外偏）') &&
    scOps.some((o) => o.type === 'text' && o.text === '主销偏距 −16.0 mm（外偏）'),
   '前视舞台读数与转向轴落地点标出主销偏距');
+
+/* 曲线图 ? 按钮：说明浮层画在同一块画布里，点按钮展开、点 × / 遮罩关闭。 */
+ok(page._charts._btns.length === 4 &&
+   page._charts._btns.map((b) => b.key).join('/') === 'sai_deg/camber_deg/scrub_mm/kp_offset_mm' &&
+   page._charts._btns.every((b) => b.x > 0 && b.x < page._plotRect.width &&
+     b.y > 0 && b.y < page._plotRect.height),
+  '前视四图 ? 按钮命中区与曲线一一对应并落在画布内');
+const hScrub = page._charts._btns.find((b) => b.key === 'scrub_mm');
+const hp0 = nodes['#plot'].ctx.rec.ops.length;
+onPlotOf(page, hScrub.x, hScrub.y);
+const scrubHelp = plotOpsFrom(hp0);
+const scrubHelpTxt = scrubHelp.filter((o) => o.type === 'text').map((o) => o.text).join('');
+ok(page._charts.helpKey === 'scrub_mm' &&
+   scrubHelpTxt.includes('横向位移') && scrubHelpTxt.includes('介绍') &&
+   scrubHelpTxt.includes('过大会怎样') && scrubHelpTxt.includes('过小会怎样') &&
+   scrubHelpTxt.includes('向外移动过大') && scrubHelpTxt.includes('向内移动过大'),
+  '点横向位移 ? 展开说明：介绍 / 过大会怎样 / 过小会怎样');
+const sm = page._charts._modal;
+ok(sm && sm.x >= 0 && sm.y >= 0 && sm.x + sm.w <= page._plotRect.width &&
+   sm.y + sm.h <= page._plotRect.height &&
+   scrubHelp.some((o) => o.type === 'rect' &&
+     o.w === page._plotRect.width && o.h === page._plotRect.height),
+  '说明浮层铺满整块曲线画布，卡片完整落在画布内');
+ok(scrubHelp.filter((o) => o.type === 'text').every((o) =>
+     o.x >= 0 && o.x <= page._plotRect.width && o.y >= 0 && o.y <= page._plotRect.height) &&
+   nodes['#plot'].ctx.rec.bad.length === 0,
+  '说明文字不出画布且无非法颜色 / NaN');
+const hp1 = nodes['#plot'].ctx.rec.ops.length;
+onPlotOf(page, sm.x + sm.w / 2, sm.y + sm.h / 2);
+ok(page._charts.helpKey === 'scrub_mm' && nodes['#plot'].ctx.rec.ops.length === hp1,
+  '点说明卡片内部不关闭也不重画');
+const hp2 = nodes['#plot'].ctx.rec.ops.length;
+onPlotOf(page, sm.close.x, sm.close.y);
+ok(page._charts.helpKey === null && nodes['#plot'].ctx.rec.ops.length > hp2,
+  '点 × 关闭说明并重画曲线');
+const hCamber = page._charts._btns.find((b) => b.key === 'camber_deg');
+onPlotOf(page, hCamber.x, hCamber.y);
+ok(page._charts.helpKey === 'camber_deg' &&
+   page._charts._modal && page._charts._modal.x > 0, '点前轮外倾 ? 打开对应说明');
+const hm = page._charts._modal;
+onPlotOf(page, 1, page._plotRect.height - 1);
+ok(page._charts.helpKey === null && hm.y + hm.h < page._plotRect.height - 1,
+  '点遮罩空白处也关闭说明');
+/* 页面滚过之后触点坐标仍要对上按钮。 */
+page.onPageScroll({ scrollTop: 140 });
+const hSai = page._charts._btns.find((b) => b.key === 'sai_deg');
+const hp3 = nodes['#plot'].ctx.rec.ops.length;
+onPlotOf(page, hSai.x, hSai.y);
+ok(page._charts.helpKey === 'sai_deg' && hasText(plotOpsFrom(hp3), '主销内倾') &&
+   hasText(plotOpsFrom(hp3), '过小会怎样'),
+  '页面滚过 140px 后点 ? 仍命中当前图并展开说明');
+onPlotOf(page, 1, page._plotRect.height - 1);
+page.onPageScroll({ scrollTop: 0 });
+ok(page._charts.helpKey === null, '滚动后点遮罩同样能关闭');
+
 const sbefore = nodes['#stage'].ctx.rec.ops.length;
 const spbefore = nodes['#plot'].ctx.rec.ops.length;
 page.pickView('side');
@@ -497,6 +560,12 @@ ok(isoPlot.some((o) => o.type === 'text' && o.y === 17 && o.text === '主销内�
    isoPlot.some((o) => o.type === 'text' && o.y === 17 && o.text === '前轮外倾'),
   '三维仍画主销内倾/前轮外倾两张图');
 ok(hasText(isoOps, '三维 · 正交 45°'), '舞台标注 三维 · 正交 45°');
+const wTmp = makeCtx(makeCanvas(364, 455));
+const isoFaces = st1.asm.faces;
+const fullIso = st1.asm.draw(wTmp, st1.cam, st1.wb, st1.pose(), st1.minPx());
+const bareIso = st1.asm.draw(wTmp, st1.cam, st1.wb, st1.pose(), st1.minPx(), { hideWheels: true });
+ok(isoFaces === bareIso && fullIso > bareIso,
+  '三维隐藏轮胎与轮毂: ' + isoFaces + ' faces（含车轮时 ' + fullIso + '）');
 ok(isoOps.filter((o) => o.type === 'text' && o.text === '主销内倾').length === 1 &&
    isoOps.filter((o) => o.type === 'text' && o.text === '主销后倾').length === 1 &&
    !hasText(isoOps, /原厂接地面|行驶方向|放大 12×/),
@@ -525,6 +594,10 @@ onStageOf(P1, 'touchstart', (vb1.xs[0].a + vb1.xs[0].b) / 2, vb1.y + vb1.h / 2);
 onStageOf(P1, 'touchend', (vb1.xs[0].a + vb1.xs[0].b) / 2, vb1.y + vb1.h / 2);
 ok(st1.view === 'front' && P1.data.view === 'front' && dot3(st1.cam.fwd, [1, 0, 0]) > .999,
   '点画布上的「前视」切回前视');
+const frontBare = st1.asm.draw(wTmp, st1.cam, st1.wb, st1.pose(), st1.minPx(), { hideWheels: true });
+const frontFull = st1.asm.draw(wTmp, st1.cam, st1.wb, st1.pose(), st1.minPx());
+ok(st1.asm.faces === frontFull && frontFull > frontBare,
+  '前视恢复车轮模型: ' + frontFull + ' faces（无车轮 ' + frontBare + '）');
 near(st1.rel(), r1b, 1e-6, '切视角保持轮心高度');
 ok(P1._charts.keys().join('/') === 'sai_deg/camber_deg/scrub_mm/kp_offset_mm', '切回前视仍是两角度 + Scrub + 主销偏距四图');
 P1.onUnload();
@@ -559,6 +632,9 @@ const rc = rs.cam;
 ok(dot3(rc.fwd, [-1, 0, 0]) > .999 && dot3(rc.up, [0, 0, 1]) > .999 && dot3(rc.right, [0, 1, 0]) > .999,
   '后视站在车桥后方朝前看，+Z 朝上，车右在屏幕右侧');
 ok(rs.rasm && rs.rasm.faces > 0, '后悬架整体桥灰模已装配: ' + (rs.rasm ? rs.rasm.faces : 0) + ' faces');
+const rTmp = makeCtx(makeCanvas(364, 455));
+ok(rs.rasm.draw(rTmp, rs.cam, rs.pose(), rs.minPx()) === rs.rasm.faces,
+  '后视保留左右车轮模型: ' + rs.rasm.faces + ' faces');
 const rp0 = rs.pose();
 near(rp0.camberL, rref.camber_L_deg, .001, '原厂左外倾与扫描拟合一致');
 near(rp0.camberR, rref.camber_R_deg, .001, '原厂右外倾与扫描拟合一致');
@@ -745,6 +821,11 @@ ok(ris.susp === 'rear' && ris.view === 'iso' && RI._charts.keys().join('/') === 
 ok(dot3(ric.fwd, [-0.5, 0.5, -S2]) > .999 && dot3(ric.up, [-0.5, 0.5, S2]) > .999 &&
    dot3(ric.right, [S2, S2, 0]) > .999, '后三维站在左后方 45° 俯视，车右朝屏幕右侧');
 ok(hasText(riOps, '三维 · 正交 45°'), '后悬架舞台标注 三维 · 正交 45°');
+const rIsoFaces = ris.rasm.faces, riTmp = makeCtx(makeCanvas(364, 455));
+const riFull = ris.rasm.draw(riTmp, ris.cam, ris.pose(), ris.minPx());
+const riBare = ris.rasm.draw(riTmp, ris.cam, ris.pose(), ris.minPx(), { hideWheels: true });
+ok(rIsoFaces === riBare && riFull > riBare,
+  '后三维隐藏左右轮胎与轮毂: ' + rIsoFaces + ' faces（含车轮时 ' + riFull + '）');
 ok(!riOps.some((o) => o.type === 'text' && /^左外倾 |^右外倾 |放大 10×|接地面|行驶方向/.test(o.text)),
   '后三维不画外倾/推力角楔形、地平线或俯视基准');
 const riDots = riOps.filter((o) => o.type === 'fill' && o.path.length === 1 && o.path[0].r === 3.4);
@@ -789,9 +870,11 @@ console.log('\n--- ⑦ 模拟四轮定位（四滑块 / 上下可调复选框 / 
 const G_WB = require(p.join(DIST, 'engine', 'kinematics.js'));
 const wxml = fs.readFileSync(p.join(DIST, 'pages', 'index', 'index.wxml'), 'utf8');
 const wIxStage = wxml.indexOf('id="stage"'), wIxPlot = wxml.indexOf('id="plot"'),
-      wIxCurveSec = wxml.indexOf('定位角度、Scrub 与主销几何曲线'), wIxAdj = wxml.indexOf('模拟四轮定位');
+      wIxCurveSec = wxml.indexOf('悬架几何图表'), wIxAdj = wxml.indexOf('模拟四轮定位');
 ok(wIxStage >= 0 && wIxAdj > wIxStage && wIxCurveSec > wIxAdj && wIxPlot > wIxCurveSec,
-  '模拟四轮定位与网页版同位：在舞台卡片内、曲线卡之前');
+  '模拟四轮定位与曲线区在舞台卡片内、曲线卡之前');
+ok(wIxCurveSec >= 0 && wxml.indexOf('定位角度、Scrub 与主销几何曲线') < 0,
+  '曲线区标题改为「悬架几何图表」');
 ok((wxml.match(/class="arow/g) || []).length === 4 &&
    (wxml.match(/<slider /g) || []).length === 4 &&
    !/class="ar"/.test(wxml.slice(wIxAdj)),
@@ -810,6 +893,14 @@ ok(/wx:if="\{\{hasAdj && susp === 'front'\}\}"/.test(wxml) &&
    /bindtap="onAdjAlign"/.test(wxml) && /一键四轮定位/.test(wxml) &&
    /bindchange="onAdjF"/.test(wxml) && /bindchange="onAdjR"/.test(wxml),
   '模板含前悬架条件、下支臂滑块、一键四轮定位、复位与问号入口');
+ok(/class="at" bindtap="onAdjToggle"/.test(wxml) &&
+   /class="chev \{\{adjOpen \? 'on' : ''\}\}"/.test(wxml) &&
+   /class="adjbody" wx:if="\{\{adjOpen\}\}"/.test(wxml) &&
+   /bindtouchstart="onPlotTouch"/.test(wxml),
+  '模拟四轮定位标题行可点击折叠，内容体按 adjOpen 显示；曲线画布接 touchstart');
+ok(/\.chev\s*\{/.test(wxss) && /\.chev\.on\s*\{[^}]*transform:\s*rotate/.test(wxss) &&
+   /\.ah\s*\{[^}]*margin-bottom:\s*0/.test(wxss),
+  '折叠箭头与标题行样式齐备');
 ok(/bindtap="onUcaToggle"/.test(wxml) && /使用可调上控制臂/.test(wxml) &&
    /bindtap="onLcaToggle"/.test(wxml) && /使用可调下控制臂/.test(wxml) &&
    /disabled="\{\{!ucaOn\}\}"/.test(wxml) &&
@@ -826,7 +917,8 @@ const A0p = nodes['#plot'].ctx.rec.ops.length;
 const A = makePage({});
 const aInitPlot = plotOpsFrom(A0p);
 const as = A.stage;
-ok(A.data.hasAdj === true && A.data.adjNote === false, '? 提示默认折叠');
+ok(A.data.hasAdj === true && A.data.adjNote === false && A.data.adjOpen === false,
+  '模拟四轮定位默认折叠，? 提示默认收起');
 ok(as.ADJ && Math.abs(as.sf - 5.02) < 1e-9 && Math.abs(as.sr + 0.65) < 1e-9,
   '滑块起始于实测位置 +5.02 / −0.65 mm');
 near(A.data.adjF, 5.02, 0.001, '前滑块初值 +5.02');
@@ -849,6 +941,22 @@ A.onAdjHelp();
 ok(A.data.adjNote === true, '点 ? 弹出说明');
 A.onAdjHelp();
 ok(A.data.adjNote === false, '再点 ? 收起说明');
+
+/* 折叠面板：点标题展开并重新量取 #plot 位置；再点收起并连带收起说明。 */
+const savedPlotTop = LAYOUT['#plot'].top;
+LAYOUT['#plot'].top = 760;
+const at0 = nodes['#plot'].ctx.rec.ops.length;
+A.onAdjToggle();
+ok(A.data.adjOpen === true && A._plotRect && A._plotRect.top === 760 &&
+   nodes['#plot'].ctx.rec.ops.length > at0,
+  '点标题展开定位面板，重新量取曲线画布位置并重画');
+LAYOUT['#plot'].top = savedPlotTop;
+A.onAdjHelp();
+ok(A.data.adjOpen === true && A.data.adjNote === true, '展开后说明可打开');
+A.onAdjToggle();
+ok(A.data.adjOpen === false && A.data.adjNote === false &&
+   A._plotRect.top === savedPlotTop,
+  '再点标题收起面板，说明一并收起并复位画布测量');
 
 const deltaOps = (ops) => ops.filter((o) => o.type === 'text' && o.font === '9px sans-serif' &&
   /^[+−][\d.]+[°′]$/.test(o.text));
@@ -884,8 +992,8 @@ const scrubMain = aPlot.filter((o) => o.type === 'stroke' && o.path.length === 1
   o.style === as.PAL.alt);
 ok(baseLines.length === 4 && baseLines.every((o) => o.style !== as.PAL.accent),
   '四张图各加一条灰虚线原厂安装位曲线（61 点）');
-ok(accentMain.length === 3, '两张角度图与主销偏距图的主曲线仍是 121 点主色折线');
-ok(scrubMain.length === 1, 'Scrub 图的主曲线是 121 点次色折线');
+ok(accentMain.length === 4, '四张图的主曲线都是 121 点主色折线（含横向位移）');
+ok(scrubMain.length === 0, '横向位移不再使用次色折线');
 const aBase = as.baseSeries();
 ok(aBase && aBase.s.kp_offset_mm && aBase.s.kp_offset_mm.length === 61 &&
    aBase.s.kp_offset_mm[0] !== null && aBase.s.trail_mm && aBase.s.trail_mm.length === 61 &&
@@ -973,6 +1081,7 @@ const D = makePage({ sf: '9.39', sr: '-9.26', lift: '1.5' });
 const dOps = stageOpsFrom(D0s), dPlot = plotOpsFrom(D0p);
 near(D.stage.sf, 9.39, 0.001, '?sf=9.39 重开前偏心');
 near(D.stage.sr, -9.26, 0.001, '?sr=-9.26 重开后偏心');
+ok(D.data.adjOpen === true, '带安装点深链接时模拟四轮定位自动展开');
 near(D.data.adjF, 9.39, 0.001, '前滑块取到深链接值');
 near(D.data.adjR, -9.26, 0.001, '后滑块取到深链接值');
 ok(D.data.adjFv === '+9.39 mm' && D.data.adjRv === '−9.26 mm', '读数显示深链接值');
@@ -1242,12 +1351,75 @@ const UC1 = makePage({ uca: '1' });
 ok(UC1.data.ucaOn === true && UC1.stage.ucaOn === true &&
    UC1.stage.uf === 0 && UC1.stage.ur === 0 && !UC1.stage.adjShifted(),
   '?uca=1 单独出现时勾选但保持 0 位');
+ok(UD.data.adjOpen === true && UC1.data.adjOpen === true &&
+   UC0.data.adjOpen === true && C2.data.adjOpen === true &&
+   D.data.adjOpen === true,
+  '任一安装点参数深链接都自动展开定位面板');
+ok(M.data.adjOpen === false && A.data.adjOpen === false,
+  '无安装点参数时定位面板默认折叠');
 UD.onUnload(); UE.onUnload(); UF0.onUnload(); UC0.onUnload(); UC1.onUnload(); UCA.onUnload();
 
 const RX = makePage({ susp: 'rear' });
 ok(RX.data.hasAdj === true && RX.stage.susp === 'rear' && badAll(RX).length === 0,
   '后悬架启动时定位卡片由模板隐藏，画布照常干净');
 D.onUnload(); C2.onUnload(); RX.onUnload(); A.onUnload();
+
+/* 所有曲线图的 ? 说明：每个参数都有介绍 / 过大 / 过小，前/后悬架各视角均能展开。 */
+const HELP_TITLES = {
+  sai_deg: '主销内倾', caster_deg: '主销后倾', camber_deg: '前轮外倾', toe_deg: '前轮前束',
+  scrub_mm: '横向位移', kp_offset_mm: '主销偏距', trail_mm: '主销拖距',
+  camber: '左右车轮外倾角', thrust: '后桥推力角', placeholder: '侧视曲线（待定义）'
+};
+ok(Object.keys(HELP_TITLES).length === Object.keys(CHm.HELP).length &&
+   Object.keys(HELP_TITLES).every((k) => {
+     const h = CHm.HELP[k];
+     return h && h.intro && h.high && h.low;
+   }),
+  'HELP 覆盖全部曲线参数且三项说明齐全');
+function openHelpOf(pg, key) {
+  pg._charts.helpKey = null;
+  pg.paintCharts(true);
+  const b = pg._charts._btns.find((x) => x.key === key);
+  if (!b) return { ops: [], btn: null };
+  const from = nodes['#plot'].ctx.rec.ops.length;
+  onPlotOf(pg, b.x, b.y);
+  return { ops: plotOpsFrom(from), btn: b };
+}
+const HJ = makePage({});
+['front', 'side', 'top', 'iso'].forEach((v) => {
+  HJ.pickView(v);
+  const keys = HJ._charts.keys().slice();
+  let good = 0;
+  keys.forEach((k) => {
+    const r = openHelpOf(HJ, k);
+    const txt = r.ops.filter((o) => o.type === 'text').map((o) => o.text).join('');
+    const m = HJ._charts._modal;
+    if (r.btn && HJ._charts.helpKey === k && txt.includes(HELP_TITLES[k]) &&
+        txt.includes('介绍') && txt.includes('过大会怎样') && txt.includes('过小会怎样') &&
+        m && m.y + m.h <= HJ._plotRect.height) good++;
+  });
+  ok(good === keys.length,
+    '前悬架 ' + v + ' 视角每张图都能展开完整说明 (' + good + '/' + keys.length + ')');
+});
+HJ.pickSusp('rear');
+['front', 'side', 'top', 'iso'].forEach((v) => {
+  HJ.pickView(v);
+  const keys = HJ._charts.keys().slice();
+  let good = 0;
+  keys.forEach((k) => {
+    const r = openHelpOf(HJ, k);
+    const txt = r.ops.filter((o) => o.type === 'text').map((o) => o.text).join('');
+    const m = HJ._charts._modal;
+    if (r.btn && HJ._charts.helpKey === k && txt.includes(HELP_TITLES[k]) &&
+        txt.includes('介绍') && txt.includes('过大会怎样') && txt.includes('过小会怎样') &&
+        m && m.y + m.h <= HJ._plotRect.height &&
+        HJ._charts._btns.length === keys.length) good++;
+  });
+  ok(good === keys.length,
+    '后悬架 ' + v + ' 视角每张图都能展开完整说明 (' + good + '/' + keys.length + ')');
+});
+ok(badAll(HJ).length === 0, '后悬架各视角说明浮层无非法颜色 / NaN');
+HJ.onUnload();
 
 page.onUnload();
 console.log('\n' + (fails ? fails + ' 项失败' : '全部通过 · 主包 ' +

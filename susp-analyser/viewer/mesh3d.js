@@ -597,20 +597,24 @@
     return P;
   };
 
-  /** Queue every shell for one pose and paint it. Returns the face count filled. */
-  Assembly.prototype.draw = function (ctx, view, wb, pose, minPx) {
+  /** Queue every shell for one pose and paint it. opt.hideWheels omits the tyre and spokes.
+      Returns the face count filled. */
+  Assembly.prototype.draw = function (ctx, view, wb, pose, minPx, opt) {
     var K = global.kin;
     var P = poses(wb, pose);
     var axis = K.sub(wb.su, pose.shockLower);
     var tube = damperShell(this.damper, pose.shockLower, axis, pose.shockLength, this.segs);
     var pt = this.painter, thr = minPx === undefined ? 1.4 : minPx;
+    var hideWheels = opt && opt.hideWheels;
     pt.begin();
     var f = 0;
     f += pt.add(this.parts.knuckle, P.knuckle, view, this.metal, thr);
     f += pt.add(this.parts.lca, P.lca, view, this.metal, thr);
     f += pt.add(this.parts.uca, P.uca, view, this.metal, thr);
-    f += pt.add(this.tyre.tyre, P.wheel, view, this.rubber, thr);
-    f += pt.add(this.tyre.spokes, P.wheel, view, this.metal, thr);
+    if (!hideWheels) {
+      f += pt.add(this.tyre.tyre, P.wheel, view, this.rubber, thr);
+      f += pt.add(this.tyre.spokes, P.wheel, view, this.metal, thr);
+    }
     f += pt.add(tube, WORLD, view, this.tube, thr);
     pt.flush(ctx);
     this.faces = f; this.runs = pt.runs; this.poses = P;
@@ -662,9 +666,10 @@
     return { M: M, T: K.sub(fix, K.matVec(M, fix)) };
   };
 
-  RearAssembly.prototype.draw = function (ctx, view, pose, minPx) {
+  RearAssembly.prototype.draw = function (ctx, view, pose, minPx, opt) {
     var K = global.kin, pt = this.painter, thr = minPx === undefined ? 1.4 : minPx;
     var A = this.axlePose(pose), f = 0, lo, hi;
+    var hideWheels = opt && opt.hideWheels;
     pt.begin();
     f += pt.add(this.parts.axle, A, view, this.metal, thr);
     f += pt.add(this.parts.link_ul, this.linkPose('ul', pose), view, this.metal, thr);
@@ -672,10 +677,12 @@
     f += pt.add(this.parts.link_ur, this.linkPose('ur', pose), view, this.metal, thr);
     f += pt.add(this.parts.link_lr, this.linkPose('lr', pose), view, this.metal, thr);
     f += pt.add(this.parts.panhard, this.linkPose('panhard', pose), view, this.metal, thr);
-    f += pt.add(this.wheels.L.tyre, A, view, this.rubber, thr);
-    f += pt.add(this.wheels.L.spokes, A, view, this.metal, thr);
-    f += pt.add(this.wheels.R.tyre, A, view, this.rubber, thr);
-    f += pt.add(this.wheels.R.spokes, A, view, this.metal, thr);
+    if (!hideWheels) {
+      f += pt.add(this.wheels.L.tyre, A, view, this.rubber, thr);
+      f += pt.add(this.wheels.L.spokes, A, view, this.metal, thr);
+      f += pt.add(this.wheels.R.tyre, A, view, this.rubber, thr);
+      f += pt.add(this.wheels.R.spokes, A, view, this.metal, thr);
+    }
     lo = pose.points.shock_L; hi = this.GEO.chassis.shock_L;
     damperShell(this.damperL, lo, K.sub(hi, lo), pose.shockL, this.segs);
     f += pt.add(this.damperL, WORLD, view, this.tube, thr);

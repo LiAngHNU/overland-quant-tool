@@ -80,6 +80,7 @@ Page({
     adjURv: fmtShift(0),
     adjULim: '±' + UCA_RANGE + ' mm',
     adjNote: false,
+    adjOpen: false,
     ready: false,
     err: ''
   },
@@ -139,6 +140,9 @@ Page({
       patch.adjUF = this._uf; patch.adjUR = this._ur;
       patch.adjUFv = fmtShift(this._uf); patch.adjURv = fmtShift(this._ur);
     }
+    if (ADJ && (this._lcaOn || this._sf !== null || this._sr !== null || this._ucaOn)) {
+      patch.adjOpen = true;
+    }
     this.setData(patch);
     this.applyNav(this._theme);
     this._onResize = function () { self.remeasure(); };
@@ -160,6 +164,8 @@ Page({
       }
       self.boot(n.node, n);
       self._cell = cell(res[1]);
+      self._plotRect = res[1];
+      self._plotScrollAt = self._scroll || 0;
       if (self.data.view !== self.stage.view) self.stage.setView(self.data.view);
       if (self._lift !== null && self.stage.susp === 'front') self.stage.setRel(-self._lift * 25.4);
       self.syncAdj(true);
@@ -209,6 +215,7 @@ Page({
   pickView: function (v) {
     var self = this;
     if (!this.stage || !this.stage.setView(v)) return;
+    if (this._charts) this._charts.helpKey = null;
     /* 单图 / 双图 / 前视 2×2 的排布由 charts.js 在同一块整宽画布里完成，这里只需把曲线重画一遍。 */
     this.setData({ view: v }, function () {
       self.paintCharts(true);
@@ -222,6 +229,7 @@ Page({
     if (!this.stage || (a !== 'front' && a !== 'rear') || a === this.data.susp ||
         !this.stage.setSusp(a)) return;
     this._pill = false;
+    if (this._charts) this._charts.helpKey = null;
     this._chartRel = undefined;
     this.setData({ susp: a }, function () {
       self.paintCharts(true);
@@ -318,6 +326,29 @@ Page({
     this.setData({ adjNote: !this.data.adjNote });
   },
 
+  onAdjToggle: function () {
+    var self = this, open = !this.data.adjOpen;
+    this.setData({ adjOpen: open, adjNote: open ? this.data.adjNote : false }, function () {
+      self.realignPlot();
+    });
+  },
+
+  /** 折叠/展开会改变卡片高度，重新量一次曲线画布的原生层位置（模拟器里它不跟重排走）。 */
+  realignPlot: function () {
+    var self = this;
+    if (!wx.createSelectorQuery) return;
+    var q = wx.createSelectorQuery().in(this);
+    q.select('#plot').fields({ node: true, size: true, rect: true });
+    q.exec(function (res) {
+      var r = res && res[0];
+      if (!r || !r.node) return;
+      self._cell = cell(r);
+      self._plotRect = r;
+      self._plotScrollAt = self._scroll || 0;
+      self.paintCharts(true);
+    });
+  },
+
   noop: function () {},
 
   /* ----------------------------------------------------------------- touch */
@@ -370,6 +401,20 @@ Page({
     var s1 = this.local(t[0]);
     if (e.type === 'touchmove') { this.stage.moveDrag(s1.x, s1.y); this.paintCharts(); }
     else { this._pill = false; this.stage.endDrag(s1.x, s1.y); this.paintCharts(true); }
+  },
+
+  /** 曲线图里的 ? 命中测试与说明浮层都在画布内完成，不走 setData。 */
+  onPlotTouch: function (e) {
+    if (!this._charts || !this._plotRect) return;
+    if (e && e.type && e.type !== 'touchstart' && e.type !== 'tap') return;
+    var t = (e && e.touches && e.touches.length) ? e.touches : (e && e.changedTouches);
+    if (!t || !t.length) return;
+    var p = at(t[0], this._plotRect, (this._scroll || 0) - (this._plotScrollAt || 0));
+    var hit = this._charts.hit(p.x, p.y);
+    if (!hit || hit.type === 'inside') return;
+    if (hit.type === 'help') this._charts.toggleHelp(hit.key);
+    else if (hit.type === 'close') this._charts.toggleHelp(null);
+    this.paintCharts(true);
   },
 
   /* ----------------------------------------------------------------- theme */
@@ -441,6 +486,8 @@ Page({
         self.rect = res[0];
         self._scrollAt = self._scroll || 0;
         size(self._cell, res[1]);
+        self._plotRect = res[1];
+        self._plotScrollAt = self._scroll || 0;
         self.stage.resize(res[0].width, res[0].height, dpr());
         self.paintCharts(true);
       });

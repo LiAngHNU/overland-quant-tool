@@ -21,9 +21,61 @@ var REAR_VIEW_CURVES = { top: ['thrust'], side: ['placeholder'],
 var R_TITLE = { camber: '左右车轮外倾角', placeholder: '侧视曲线（待定义）', thrust: '后桥推力角' };
 var NAME = {};
 CURVES.forEach(function (c) { NAME[c[0]] = c[1]; });
-NAME[SCRUB_KEY] = 'Scrub 横向位移';
+NAME[SCRUB_KEY] = '横向位移';
 NAME[KP_OFFSET_KEY] = '主销偏距';
 NAME[TRAIL_KEY] = '主销拖距';
+var HELP = {
+  sai_deg: {
+    intro: '主销内倾是前视方向主销轴线与铅垂线的夹角，轴线上端向车内倾斜；它提供回正力矩并减轻转向时车身抬升。',
+    high: '转向变重、回正过猛，低速打方向时轮胎内侧刮擦和车身抬升更明显，胎面内侧肩部偏磨。',
+    low: '回正力不足，直线行驶容易发飘、路感变弱，制动或过坎时方向稳定性下降。'
+  },
+  caster_deg: {
+    intro: '主销后倾是侧视方向主销轴线与铅垂线的夹角，轴线上端向后倾斜；正后倾角通过拖距产生回正力矩。',
+    high: '转向沉重、入弯反应迟钝，方向盘回正过强，过坎时打手感明显，前轮胎肩磨损加快。',
+    low: '直线稳定性变差、方向盘发飘，回正变慢，高速或侧风下容易跑偏。'
+  },
+  camber_deg: {
+    intro: '前轮外倾是前视方向车轮中心面与铅垂线的夹角，上端向车内为负外倾；适当负外倾可补偿弯道侧倾。',
+    high: '外倾角过大（向正外倾方向偏太多）：胎面外侧肩部偏磨，直线抓地与制动稳定性下降，转向变轻发飘。',
+    low: '外倾角过小（负外倾太大）：胎面内侧肩部偏磨，直线加速和制动时接地面积减小。'
+  },
+  toe_deg: {
+    intro: '前轮前束是俯视方向两前轮前端比后端内收的量，少量前束可抵消行驶中车轮外张的趋势。',
+    high: '前束过大（内束太多）：直线行驶轮胎外侧刮擦、转向变钝，胎肩羽毛状偏磨，油耗和胎噪上升。',
+    low: '前束过小或变成前束负值（外张）：直线发飘、方向敏感，过坎或制动时易跑偏，胎面内侧磨损。'
+  },
+  scrub_mm: {
+    intro: '横向位移（Scrub）是车轮上下跳动时轮胎接地点的横向移动量；以原厂高度为零位，向外为正、向内为负。',
+    high: '向外移动过大：跳动时轮胎横向滑擦明显，过坎方向发拽、胎面偏磨，车身横向不稳。',
+    low: '向内移动过大（负值过大）：同样会增加接地点的横向刮擦与胎面偏磨，制动或过坎时方向盘易被带动。'
+  },
+  kp_offset_mm: {
+    intro: '主销偏距是主销落地点与轮胎接地中心之间的横向距离；落地点在轮胎中心内侧为正（内偏），外侧为负（外偏）。',
+    high: '内偏（正值）过大：制动力臂变长，转向变重，原地打方向轮胎刮擦和抬升明显，刹车或过坎时方向易被拉起。',
+    low: '外偏（负值）过大：力臂同样变长，过坎和单侧冲击打手、胎面偏磨；虽能减弱单侧制动跑偏趋势，但路感杂乱。'
+  },
+  trail_mm: {
+    intro: '主销拖距是主销落地点与轮胎接地中心之间的纵向距离，落地点在前方为正拖距；它提供直线回正力矩。',
+    high: '正拖距过大：转向沉重、入弯迟钝，回正力过强，路面颠簸和单侧冲击对方向盘的反作用更明显。',
+    low: '拖距过小或变成负拖距：回正力不足，方向盘发飘，直线稳定性差，高速或过坎时容易跑偏。'
+  },
+  camber: {
+    intro: '左右车轮外倾角：后桥两侧车轮中心面与铅垂线的夹角，反映后轴在左右轮高差下的外倾变化。',
+    high: '两侧外倾过大或差值过大：后轮胎肩偏磨，直线行驶抓地下降，车尾循迹性变差。',
+    low: '两侧外倾不足（负外倾过大）：弯道外侧轮胎支撑变弱，后轴侧向稳定性下降，内侧胎面磨损加快。'
+  },
+  thrust: {
+    intro: '后桥推力角是后轴推力线与车辆中心线的夹角；推力角偏离零位会让车尾朝一侧偏置。',
+    high: '正推力角过大：车尾向一侧偏，方向盘需要歪着才能走直线，轮胎偏磨并影响高速稳定性。',
+    low: '负推力角绝对值过大：同样会造成跑偏、方向盘不正和轮胎异常磨损；接近零位最理想。'
+  },
+  placeholder: {
+    intro: '后悬架侧视曲线尚未定义参数，当前仅显示左右减震长度占位。',
+    high: '暂无定义。',
+    low: '暂无定义。'
+  }
+};
 function scrubWord(v) { return Math.abs(v) < .05 ? '原位' : v > 0 ? '外移' : '内移'; }
 function scrubText(v) { return (Math.abs(v) < .05 ? '0.0' : signed(v, 1)) + ' mm'; }
 function scrubTick(v) {
@@ -37,6 +89,9 @@ function mmTick(v) { return (Math.abs(v) < .05 ? '0.0' : signed(v, 1)) + 'mm'; }
 function Charts(st) {
   this.st = st;
   this.RSER = null;
+  this.helpKey = null;
+  this._btns = [];
+  this._modal = null;
 }
 
 var C = Charts.prototype;
@@ -81,6 +136,9 @@ var GAP = 10;
 C.draw = function (cell, pose) {
   var keys = this.keys(), n = keys.length, c = cell && cell.ctx;
   if (!c || !cell.w || !cell.h || !pose || !n) return;
+  this._btns = [];
+  this._modal = null;
+  if (this.helpKey && keys.indexOf(this.helpKey) < 0) this.helpKey = null;
   c.clearRect(0, 0, cell.w, cell.h);
   /* 前视四图按 2×2 排布（角度两张在上，Scrub 与主销偏距在下），三图时 Scrub 整宽占第二行，
      免得三列挤成看不清的窄条。 */
@@ -96,6 +154,7 @@ C.draw = function (cell, pose) {
       this.one(cell, keys[1], pose, side + GAP, side, 0, rowH);
       this.one(cell, keys[2], pose, 0, cell.w, rowH + GAP, rowH);
     }
+    this.helpOverlay(cell);
     return;
   }
   var sub = n > 1 ? (cell.w - GAP * (n - 1)) / n : cell.w;
@@ -103,6 +162,98 @@ C.draw = function (cell, pose) {
     if (this.st.susp === 'rear') this.rearOne(cell, keys[i], pose, i * (sub + GAP), sub);
     else this.one(cell, keys[i], pose, i * (sub + GAP), sub);
   }
+  this.helpOverlay(cell);
+};
+
+function wrapLines(c, text, maxW) {
+  var lines = [], cur = '', i, ch;
+  for (i = 0; i < text.length; i++) {
+    ch = text.charAt(i);
+    if (cur && c.measureText(cur + ch).width > maxW) { lines.push(cur); cur = ch; }
+    else cur += ch;
+  }
+  if (cur) lines.push(cur);
+  return lines;
+}
+
+C.helpBtn = function (c, key, w, gx, gy) {
+  var st = this.st, P = st.PAL, active = this.helpKey === key, cx = w - 11, cy = 12, r = 7;
+  c.beginPath(); c.arc(cx, cy, r, 0, 6.2832);
+  c.fillStyle = active ? P.accent : P.card2; c.fill();
+  c.strokeStyle = active ? P.accent : st.fade(P.dim, .45); c.lineWidth = 1; c.stroke();
+  c.font = 'bold 10px sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
+  c.fillStyle = active ? P.card : P.dim; c.fillText('?', cx, cy + .5);
+  c.textAlign = 'left'; c.textBaseline = 'alphabetic';
+  this._btns.push({ key: key, x: gx + cx, y: gy + cy, r: r + 3 });
+};
+
+C.helpOverlay = function (cell) {
+  if (!this.helpKey) return;
+  var h = HELP[this.helpKey];
+  if (!h) { this.helpKey = null; return; }
+  var c = cell.ctx, w = cell.w, H = cell.h, st = this.st, P = st.PAL;
+  var title = NAME[this.helpKey] || R_TITLE[this.helpKey] || this.helpKey;
+  var pad = 12, px = 8, pw = w - 16, maxW = pw - pad * 2;
+  var secs = [['介绍', h.intro], ['过大会怎样', h.high], ['过小会怎样', h.low]];
+  var blocks = [], yNeed = 0, i, j, lines;
+  c.font = '10.5px sans-serif';
+  for (i = 0; i < secs.length; i++) {
+    lines = wrapLines(c, secs[i][1], maxW);
+    blocks.push({ label: secs[i][0], lines: lines });
+    yNeed += 14 + lines.length * 14 + 5;
+  }
+  var ph = Math.min(H - 16, pad * 2 + 20 + yNeed);
+  var py = Math.max(8, (H - ph) / 2);
+  c.fillStyle = 'rgba(0,0,0,0.45)'; c.fillRect(0, 0, w, H);
+  c.fillStyle = P.card; c.fillRect(px, py, pw, ph);
+  c.strokeStyle = st.fade(P.dim, .45); c.lineWidth = 1; c.strokeRect(px, py, pw, ph);
+
+  c.font = 'bold 12.5px sans-serif'; c.textAlign = 'left'; c.textBaseline = 'alphabetic';
+  c.fillStyle = P.txt; c.fillText(title, px + pad, py + pad + 13);
+  var ccx = px + pw - 15, ccy = py + 15;
+  c.beginPath(); c.arc(ccx, ccy, 9, 0, 6.2832);
+  c.fillStyle = P.card2; c.fill();
+  c.strokeStyle = st.fade(P.dim, .45); c.lineWidth = 1; c.stroke();
+  c.font = 'bold 12px sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
+  c.fillStyle = P.dim; c.fillText('×', ccx, ccy + .5);
+  this._modal = { x: px, y: py, w: pw, h: ph, close: { x: ccx, y: ccy, r: 12 } };
+
+  var y = py + pad + 22;
+  c.textAlign = 'left'; c.textBaseline = 'alphabetic';
+  for (i = 0; i < blocks.length; i++) {
+    c.font = 'bold 10px sans-serif'; c.fillStyle = P.accent;
+    c.fillText(blocks[i].label, px + pad, y + 10);
+    y += 14;
+    c.font = '10.5px sans-serif'; c.fillStyle = P.txt;
+    for (j = 0; j < blocks[i].lines.length; j++) {
+      c.fillText(blocks[i].lines[j], px + pad, y + 10);
+      y += 14;
+    }
+    y += 5;
+  }
+};
+
+C.toggleHelp = function (key) {
+  if (key && this.helpKey === key) this.helpKey = null;
+  else this.helpKey = key || null;
+  return this.helpKey;
+};
+
+C.hit = function (x, y) {
+  var i, b, m, dx, dy;
+  if (this.helpKey) {
+    m = this._modal;
+    if (!m) return { type: 'close' };
+    dx = x - m.close.x; dy = y - m.close.y;
+    if (Math.sqrt(dx * dx + dy * dy) <= m.close.r) return { type: 'close' };
+    if (x < m.x || x > m.x + m.w || y < m.y || y > m.y + m.h) return { type: 'close' };
+    return { type: 'inside' };
+  }
+  for (i = 0; i < this._btns.length; i++) {
+    b = this._btns[i]; dx = x - b.x; dy = y - b.y;
+    if (Math.sqrt(dx * dx + dy * dy) <= b.r) return { type: 'help', key: b.key };
+  }
+  return null;
 };
 
 C.one = function (cell, key, pose, x, w, oy, oh) {
@@ -149,11 +300,12 @@ C.one = function (cell, key, pose, x, w, oy, oh) {
   c.font = 'bold 11px sans-serif'; c.textAlign = 'left'; c.textBaseline = 'alphabetic';
   c.fillStyle = P.txt;
   c.fillText(NAME[key] || '', 0, 17);
+  this.helpBtn(c, key, w, x, oy);
   if (!isMetric) {
     c.fillStyle = st.fade(P.accent, .15);
     c.fillRect(x0, Y(band[1]), x1 - x0, Y(band[0]) - Y(band[1]));
   }
-  c.setLineDash([4, 4]); c.strokeStyle = st.fade(isScrub ? P.alt : P.accent, isMetric ? .7 : .85); c.lineWidth = 1;
+  c.setLineDash([4, 4]); c.strokeStyle = st.fade(P.accent, isMetric ? .7 : .85); c.lineWidth = 1;
   c.beginPath(); c.moveTo(x0, Y(ref)); c.lineTo(x1, Y(ref)); c.stroke();
   c.setLineDash([]);
 
@@ -203,7 +355,7 @@ C.one = function (cell, key, pose, x, w, oy, oh) {
     if (!isFinite(yv[i]) || !isFinite(S.t[i])) continue;
     i ? c.lineTo(X(S.t[i]), Y(yv[i])) : c.moveTo(X(S.t[i]), Y(yv[i]));
   }
-  c.strokeStyle = isScrub ? P.alt : P.accent; c.lineWidth = 2; c.lineJoin = 'round'; c.stroke();
+  c.strokeStyle = P.accent; c.lineWidth = 2; c.lineJoin = 'round'; c.stroke();
 
   var cur = isScrub ? st.scrub(pose) : isKpOff ? st.kpOffset(pose) : isTrail ? st.trail(pose)
                                                      : pose[key.slice(0, -4)];
@@ -211,14 +363,14 @@ C.one = function (cell, key, pose, x, w, oy, oh) {
   c.setLineDash([2, 3]); c.strokeStyle = st.fade(P.dim, .55); c.lineWidth = 1;
   c.beginPath(); c.moveTo(cx, y0); c.lineTo(cx, y1); c.stroke(); c.setLineDash([]);
   c.beginPath(); c.arc(cx, cy, 4, 0, 6.2832);
-  c.fillStyle = isScrub ? P.alt : P.accent; c.fill();
+  c.fillStyle = P.accent; c.fill();
   c.strokeStyle = P.card; c.lineWidth = 1.6; c.stroke();
 
   c.font = 'bold 10.5px sans-serif'; c.textBaseline = 'alphabetic';
   if (isScrub) {
     c.textAlign = 'left'; c.fillStyle = P.txt;
     c.fillText(scrubText(cur), x0, h - 21);
-    c.textAlign = 'right'; c.fillStyle = P.alt;
+    c.textAlign = 'right'; c.fillStyle = P.accent;
     c.fillText(scrubWord(cur), x1, h - 21);
     c.textAlign = 'left'; c.font = '9.5px sans-serif'; c.fillStyle = st.fade(P.dim, .9);
     c.fillText('零位=原厂高度', x0, h - 8);
@@ -251,6 +403,7 @@ C.rearOne = function (cell, key, pose, x, w) {
   c.font = 'bold 11px sans-serif'; c.textAlign = 'left'; c.textBaseline = 'alphabetic';
   c.fillStyle = P.txt;
   c.fillText(R_TITLE[key] || '', 0, 17);
+  this.helpBtn(c, key, w, x, 0);
   if (key === 'placeholder') { this.placeholder(c, pose, w, h); c.restore(); return; }
 
   var S = this.rearSeries(), series, cols, i, j;
@@ -349,4 +502,4 @@ C.placeholder = function (c, pose, w, h) {
              w / 2, h - 8);
 };
 
-module.exports = { Charts: Charts, CURVES: CURVES, VIEW_CURVES: VIEW_CURVES, NAME: NAME };
+module.exports = { Charts: Charts, CURVES: CURVES, VIEW_CURVES: VIEW_CURVES, NAME: NAME, HELP: HELP };

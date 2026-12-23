@@ -517,8 +517,8 @@ A.plots.forEach(function (c, i) {
   const curve = o.filter((x) => x.type === 'stroke' && x.path.length > 60)
     .sort((a, b) => b.path.length - a.path.length)[0];
   ok(!!curve, key + ': the curve is a ' + (curve ? curve.path.length : 0) + '-point polyline');
-  ok(curve && curve.style === (isScrub ? ALT : ACCENT),
-    key + ': the curve uses the ' + (isScrub ? 'alt' : 'accent') + ' colour');
+  ok(curve && curve.style === ACCENT,
+    key + ': the curve uses the accent colour, same as every other chart');
   const axis = o.filter((x) => x.type === 'text' && /(?:^|\s)[+−-]?\d+$/.test(x.text) &&
     Math.abs(x.y - (158 - 6)) < 1);
   ok(o.filter((x) => x.type === 'text' && /mm$/.test(x.text)).length >= 1 && axis.length >= 2,
@@ -563,6 +563,73 @@ A.plots.forEach(function (c, i) {
       key + ': the caption prints the target and the deviation');
   }
 });
+
+/* ---- 8z. UI: collapsed alignment panel, per-chart ? help, renamed heading and scrub ---- */
+{
+  const S = boot('?dbg=1'), adj = S.byId('adj'), tg = S.byId('adjToggle');
+  ok(!!tg && !!S.byId('adjBody') && adj.className === '' && S.sb.__app.adj.open() === false,
+    '模拟四轮定位 starts collapsed with its body closed');
+  ok(/\.adjBody\s*\{[^}]*display:\s*none/.test(cssText) &&
+     /#adj\.open\s+\.adjBody\s*\{[^}]*display:\s*block/.test(cssText),
+    'the panel body is CSS-hidden until the header is opened');
+  tg.onclick();
+  ok(adj.className === 'open' && S.sb.__app.adj.open() === true,
+    'clicking the header expands the alignment controls');
+  tg.onclick();
+  ok(adj.className === '' && S.sb.__app.adj.open() === false,
+    'clicking the header again folds the panel back');
+  const D = boot('?dbg=1&sf=9.39&lca=1');
+  ok(D.byId('adj').className === 'open' && D.sb.__app.adj.open() === true,
+    'a deep link carrying mount shifts opens the panel automatically');
+  ok(/<h2>悬架几何图表<\/h2>/.test(bodyHTML) &&
+     !/定位角度、Scrub 与主销几何曲线/.test(bodyHTML),
+    'the curve card is titled 悬架几何图表');
+  const textOf = (el) => [el].concat(el.all()).map((n) => n.textContent).join('');
+  const cells = S.byId('plots').querySelectorAll('.cell');
+  const titles = cells.map((c) => c.querySelector('.ph').querySelector('span').textContent);
+  ok(titles.join('/') === '主销内倾/前轮外倾/横向位移/主销偏距',
+    'the front chart titles use the new 横向位移 name: ' + titles.join(' / '));
+  ok(/\.plots \.desc\s*\{[^}]*display:\s*none/.test(cssText) &&
+     /\.plots \.desc\.show\s*\{[^}]*display:\s*block/.test(cssText),
+    'each chart explanation stays hidden until its ? is clicked');
+  ok(/\.plots \.cell\s*\{[^}]*position:\s*relative/.test(cssText) &&
+     /\.plots \.desc\s*\{[^}]*position:\s*absolute/.test(cssText) &&
+     /\.plots \.desc\s*\{[^}]*top:\s*19px/.test(cssText) &&
+     /\.plots \.desc\s*\{[^}]*bottom:\s*0/.test(cssText),
+    'each chart explanation overlays its chart cell instead of pushing the layout down');
+  S.plots.forEach(function (c, i) {
+    const cell = c.parent, q = cell.querySelector('.q'), desc = cell.querySelector('.desc');
+    ok(!!q && q.textContent === '?' && !!desc, titles[i] + ': a ? sits in the chart heading');
+    const dt = textOf(desc);
+    ok(dt.indexOf('介绍') >= 0 && dt.indexOf('过大会怎样') >= 0 && dt.indexOf('过小会怎样') >= 0,
+      titles[i] + ': the folded explanation covers 介绍 / 过大会怎样 / 过小会怎样');
+    q.onclick();
+    ok(desc.className === 'desc show' && q.className === 'q on',
+      titles[i] + ': clicking ? opens the explanation');
+    q.onclick();
+    ok(desc.className === 'desc' && q.className === 'q',
+      titles[i] + ': clicking ? again folds it back');
+  });
+  const sd = textOf(cells[2].querySelector('.desc'));
+  ok(/Scrub/.test(sd) && /向外/.test(sd) && /向内/.test(sd),
+    '横向位移 help defines the Scrub zero, outward-positive sign and both directions');
+  [['?v=side', '主销后倾/主销拖距'], ['?v=top', '前轮前束'],
+   ['?dbg=1&susp=rear&v=top', '后桥推力角'], ['?dbg=1&susp=rear&v=side', '侧视曲线（待定义）']]
+    .forEach(function (row) {
+      const T = boot(row[0]);
+      const cs = T.byId('plots').querySelectorAll('.cell');
+      const ts = cs.map((c) => c.querySelector('.ph').querySelector('span').textContent).join('/');
+      ok(ts === row[1] && cs.length === row[1].split('/').length &&
+         cs.every((c) => {
+           const q = c.querySelector('.q'), d = c.querySelector('.desc');
+           const dt = d ? textOf(d) : '';
+           return q && q.textContent === '?' && d &&
+             dt.indexOf('介绍') >= 0 && dt.indexOf('过大会怎样') >= 0 &&
+             dt.indexOf('过小会怎样') >= 0;
+         }),
+        row[0] + ': every chart in this view has its own ? explanation (' + ts + ')');
+    });
+}
 
 /* ---- 8a. scrub, kingpin offset and trail numbers, per-view overlay and factory-mount reference ---- */
 {
@@ -759,8 +826,17 @@ ok(stray.length === 0, 'no canvas label falls outside the stage' +
   ok(!!b && b.textContent === '三维', 'the view row carries a 三维 button');
   const dot = (p, q) => p[0] * q[0] + p[1] * q[1] + p[2] * q[2];
   const S2 = Math.SQRT2 / 2, n0 = T.stage.rec.ops.length, rel0 = A.rel(), th0 = A.st.th;
+  const tmp = makeCtx(new El('canvas'), false);
+  const frontFaces = A.asm.faces;
+  ok(frontFaces > 0 && A.asm.draw(tmp, A.cam(), A.wb, A.wb.solve(A.st.th), 1.1) === frontFaces,
+    '前视 keeps the tyre and spoke shells: ' + frontFaces + ' faces');
   b.onclick();
   const iso = T.stage.rec.ops.slice(n0), c = A.cam();
+  const isoFaces = A.asm.faces;
+  const fullIso = A.asm.draw(tmp, c, A.wb, A.wb.solve(A.st.th), 1.1);
+  const bareIso = A.asm.draw(tmp, c, A.wb, A.wb.solve(A.st.th), 1.1, { hideWheels: true });
+  ok(isoFaces === bareIso && fullIso > bareIso,
+    '三维 hides the tyre and spoke shells: ' + isoFaces + ' vs ' + fullIso + ' faces with wheels');
   ok(A.st.view === 'iso' && b.className === 'on', 'tapping 三维 moves the stage to the diagonal view');
   ok(Math.abs(Math.hypot(c.fwd[0], c.fwd[1], c.fwd[2]) - 1) < 1e-9,
     'the 三维 camera basis stays a unit vector');
@@ -829,6 +905,11 @@ ok(stray.length === 0, 'no canvas label falls outside the stage' +
   ok(dot(c.fwd, [-0.5, 0.5, -S2]) > .999 && dot(c.up, [-0.5, 0.5, S2]) > .999 &&
      dot(c.right, [S2, S2, 0]) > .999,
     'rear 三维 sits behind the left corner, looking 45° down and across');
+  const tmpR = makeCtx(new El('canvas'), false), isoRFaces = T.rasm.faces, rPose = T.rear.pose();
+  const fullR = T.rasm.draw(tmpR, c, rPose, 1.1);
+  const bareR = T.rasm.draw(tmpR, c, rPose, 1.1, { hideWheels: true });
+  ok(isoRFaces === bareR && fullR > bareR,
+    'rear 三维 hides both tyres and spokes: ' + isoRFaces + ' vs ' + fullR + ' faces with wheels');
   ok(ops2.some((o) => o.type === 'text' && /三维 · 正交 45°/.test(o.text)),
     'the rear stage is captioned 三维 · 正交 45°');
   ok(!ops2.some((o) => o.type === 'text' && /外倾 |后桥推力角|接地面|行驶方向/.test(o.text)),
@@ -888,6 +969,10 @@ ok(stray.length === 0, 'no canvas label falls outside the stage' +
     'the four views read 后视/侧视/俯视/三维');
   ok(R.soft.rec.fill - soft0 > 300, 'the rear shells rasterise offscreen: ' +
     (R.soft.rec.fill - soft0) + ' fills per frame');
+  const tmpW = makeCtx(new El('canvas'), false), rearFaces = T.rasm.faces;
+  ok(rearFaces > 0 &&
+     T.rasm.draw(tmpW, T.cam(), T.rear.pose(), 1.1) === rearFaces,
+    '后视 keeps both wheels on the live axle: ' + rearFaces + ' faces');
 
   const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
   const c = T.cam();
@@ -1286,8 +1371,7 @@ ok(stray.length === 0, 'no canvas label falls outside the stage' +
     const added = c.rec.ops.slice(nPlot0[i]);
     const strokes = added.filter((o) => o.type === 'stroke' && o.path.length > 20);
     const baseLine = strokes.filter((o) => o.dash && o.dash.join() === '3,3');
-    const mainColor = U.curves()[i] === 'scrub_mm' ? ALT : ACCENT;
-    const main = strokes.filter((o) => o.style === mainColor)
+    const main = strokes.filter((o) => o.style === ACCENT)
       .sort((a, b) => b.path.length - a.path.length)[0];
     ok(baseLine.length === 1 && baseLine[0].path.length >= 40 && baseLine[0].path.length <= 61 &&
        baseLine[0].style !== ACCENT,

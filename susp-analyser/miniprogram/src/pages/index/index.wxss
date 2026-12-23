@@ -154,11 +154,22 @@
 /* 网页版 #adj 在舞台卡片内、紧跟 #board 之下：这里同样放进 .motion 卡，只留一条顶部分隔线。
    行类名用 .arow —— .ar 已是车型下拉的三角箭头（绝对定位、0 宽高），同名会把整行压没。 */
 .adj { position: relative; margin-top: 18rpx; padding-top: 18rpx; border-top: 1px solid var(--line); }
-.ah { display: flex; align-items: center; margin-bottom: 2rpx; }
-.at { font-size: 22rpx; font-weight: 650; letter-spacing: .1em; color: var(--dim); }
+.ah { display: flex; align-items: center; margin-bottom: 0; }
+.at { display: flex; align-items: center; font-size: 22rpx; font-weight: 650;
+  letter-spacing: .1em; color: var(--dim); }
+.chev {
+  width: 0;
+  height: 0;
+  margin-right: 10rpx;
+  border-left: 8rpx solid transparent;
+  border-right: 8rpx solid transparent;
+  border-top: 10rpx solid var(--dim);
+  transition: transform .16s;
+}
+.chev.on { transform: rotate(180deg); }
+.ah2 { display: flex; align-items: center; margin-top: 10rpx; margin-bottom: 2rpx; }
 .help {
   flex: none;
-  margin-left: 12rpx;
   width: 34rpx;
   height: 34rpx;
   line-height: 32rpx;
@@ -227,7 +238,7 @@
   position: absolute;
   left: 0;
   right: 0;
-  top: 62rpx;
+  top: 116rpx;
   z-index: 5;
   margin: 0;
   padding: 16rpx 20rpx;
@@ -243,7 +254,7 @@
   content: '';
   position: absolute;
   top: -10rpx;
-  left: 168rpx;
+  left: 12rpx;
   width: 16rpx;
   height: 16rpx;
   background: var(--card2);

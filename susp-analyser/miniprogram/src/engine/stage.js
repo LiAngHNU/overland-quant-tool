@@ -657,16 +657,17 @@ P.draw = function () {
   ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
 
   var thr = this.minPx(), drew = false;
+  var opt = { hideWheels: this.view === 'iso' };
   if (this.softCtx) {
     var sc = this.softCtx;
     sc.save(); sc.setTransform(1, 0, 0, 1, 0, 0); sc.clearRect(0, 0, this.softW, this.softH); sc.restore();
-    this.asm.draw(sc, this.cam, this.wb, pose, thr);
+    this.asm.draw(sc, this.cam, this.wb, pose, thr, opt);
     /* The upscale is the only drawImage in the app; where the host cannot blit a canvas we fall
        back to rasterising the shells straight at full density. */
     drew = this.o.blit(ctx, this.soft.canvas, this.devW, this.devH);
     if (!drew) this.soft = this.softCtx = null;
   }
-  if (!drew) asm.draw(ctx, this.cam, this.wb, pose, thr);
+  if (!drew) asm.draw(ctx, this.cam, this.wb, pose, thr, opt);
 
   if (this.view === 'iso') this.isoFloor(pose);
   else if (this.view !== 'top') this.ground(pose);
@@ -699,14 +700,15 @@ P.drawRear = function () {
   ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
 
   var thr = this.minPx(), drew = false;
+  var opt = { hideWheels: this.view === 'iso' };
   if (this.softCtx) {
     var sc = this.softCtx;
     sc.save(); sc.setTransform(1, 0, 0, 1, 0, 0); sc.clearRect(0, 0, this.softW, this.softH); sc.restore();
-    rasm.draw(sc, this.cam, pose, thr);
+    rasm.draw(sc, this.cam, pose, thr, opt);
     drew = this.o.blit(ctx, this.soft.canvas, this.devW, this.devH);
     if (!drew) this.soft = this.softCtx = null;
   }
-  if (!drew) rasm.draw(ctx, this.cam, pose, thr);
+  if (!drew) rasm.draw(ctx, this.cam, pose, thr, opt);
 
   if (this.view === 'iso') this.rearIsoFloor(pose);
   else if (this.view !== 'top') this.rearGround(pose);

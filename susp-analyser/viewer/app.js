@@ -54,9 +54,68 @@ var SCRUB_KEY = 'scrub_mm', KP_OFFSET_KEY = 'kp_offset_mm', TRAIL_KEY = 'trail_m
 var EXTRA_KEYS = [SCRUB_KEY, KP_OFFSET_KEY, TRAIL_KEY];
 var CURVE_NAME = {};
 CURVES.forEach(function (c) { CURVE_NAME[c[0]] = c[1]; });
-CURVE_NAME[SCRUB_KEY] = 'Scrub 横向位移';
+CURVE_NAME[SCRUB_KEY] = '横向位移';
 CURVE_NAME[KP_OFFSET_KEY] = '主销偏距';
 CURVE_NAME[TRAIL_KEY] = '主销拖距';
+var CURVE_HELP = {
+  sai_deg: {
+    intro: '主销内倾是前视方向主销轴线与铅垂线的夹角，轴线上端向车内倾斜；它提供回正力矩并减轻转向时车身抬升。',
+    high: '转向变重、回正过猛，低速打方向时轮胎内侧刮擦和车身抬升更明显，胎面内侧肩部偏磨。',
+    low: '回正力不足，直线行驶容易发飘、路感变弱，制动或过坎时方向稳定性下降。'
+  },
+  caster_deg: {
+    intro: '主销后倾是侧视方向主销轴线与铅垂线的夹角，轴线上端向后倾斜；正后倾角通过拖距产生回正力矩。',
+    high: '转向沉重、入弯反应迟钝，方向盘回正过强，过坎时打手感明显，前轮胎肩磨损加快。',
+    low: '直线稳定性变差、方向盘发飘，回正变慢，高速或侧风下容易跑偏。'
+  },
+  camber_deg: {
+    intro: '前轮外倾是前视方向车轮中心面与铅垂线的夹角，上端向车内为负外倾；适当负外倾可补偿弯道侧倾。',
+    high: '外倾角过大（向正外倾方向偏太多）：胎面外侧肩部偏磨，直线抓地与制动稳定性下降，转向变轻发飘。',
+    low: '外倾角过小（负外倾太大）：胎面内侧肩部偏磨，直线加速和制动时接地面积减小。'
+  },
+  toe_deg: {
+    intro: '前轮前束是俯视方向两前轮前端比后端内收的量，少量前束可抵消行驶中车轮外张的趋势。',
+    high: '前束过大（内束太多）：直线行驶轮胎外侧刮擦、转向变钝，胎肩羽毛状偏磨，油耗和胎噪上升。',
+    low: '前束过小或变成前束负值（外张）：直线发飘、方向敏感，过坎或制动时易跑偏，胎面内侧磨损。'
+  },
+  scrub_mm: {
+    intro: '横向位移（Scrub）是车轮上下跳动时轮胎接地点的横向移动量；以原厂高度为零位，向外为正、向内为负。',
+    high: '向外移动过大：跳动时轮胎横向滑擦明显，过坎方向发拽、胎面偏磨，车身横向不稳。',
+    low: '向内移动过大（负值过大）：同样会增加接地点的横向刮擦与胎面偏磨，制动或过坎时方向盘易被带动。'
+  },
+  kp_offset_mm: {
+    intro: '主销偏距是主销落地点与轮胎接地中心之间的横向距离；落地点在轮胎中心内侧为正（内偏），外侧为负（外偏）。',
+    high: '内偏（正值）过大：制动力臂变长，转向变重，原地打方向轮胎刮擦和抬升明显，刹车或过坎时方向易被拉起。',
+    low: '外偏（负值）过大：力臂同样变长，过坎和单侧冲击打手、胎面偏磨；虽能减弱单侧制动跑偏趋势，但路感杂乱。'
+  },
+  trail_mm: {
+    intro: '主销拖距是主销落地点与轮胎接地中心之间的纵向距离，落地点在前方为正拖距；它提供直线回正力矩。',
+    high: '正拖距过大：转向沉重、入弯迟钝，回正力过强，路面颠簸和单侧冲击对方向盘的反作用更明显。',
+    low: '拖距过小或变成负拖距：回正力不足，方向盘发飘，直线稳定性差，高速或过坎时容易跑偏。'
+  },
+  camber: {
+    intro: '左右车轮外倾角：后桥两侧车轮中心面与铅垂线的夹角，反映后轴在左右轮高差下的外倾变化。',
+    high: '两侧外倾过大或差值过大：后轮胎肩偏磨，直线行驶抓地下降，车尾循迹性变差。',
+    low: '两侧外倾不足（负外倾过大）：弯道外侧轮胎支撑变弱，后轴侧向稳定性下降，内侧胎面磨损加快。'
+  },
+  thrust: {
+    intro: '后桥推力角是后轴推力线与车辆中心线的夹角；推力角偏离零位会让车尾朝一侧偏置。',
+    high: '正推力角过大：车尾向一侧偏，方向盘需要歪着才能走直线，轮胎偏磨并影响高速稳定性。',
+    low: '负推力角绝对值过大：同样会造成跑偏、方向盘不正和轮胎异常磨损；接近零位最理想。'
+  },
+  placeholder: {
+    intro: '后悬架侧视曲线尚未定义参数，当前仅显示左右减震长度占位。',
+    high: '暂无定义。',
+    low: '暂无定义。'
+  }
+};
+function curveHelpHTML(key) {
+  var h = CURVE_HELP[key];
+  if (!h) return '';
+  return '<p><em>介绍</em>' + h.intro + '</p>' +
+         '<p><em>过大会怎样</em>' + h.high + '</p>' +
+         '<p><em>过小会怎样</em>' + h.low + '</p>';
+}
 /* The bottom row charts the angles and distances the current view is actually looking at:
    前视 sees SAI, camber, contact-patch scrub and kingpin offset; 侧视 sees caster and trail. */
 var VIEW_CURVES = { front: ['sai_deg', 'camber_deg', SCRUB_KEY, KP_OFFSET_KEY],
@@ -329,7 +388,7 @@ function draw() {
   sctx.save(); sctx.setTransform(1, 0, 0, 1, 0, 0); sctx.clearRect(0, 0, soft.width, soft.height);
   sctx.restore();
   /* sctx already carries the dpr*LO scale, so the camera stays in CSS units here */
-  asm.draw(sctx, cam, wb, pose, 1.1);
+  asm.draw(sctx, cam, wb, pose, 1.1, { hideWheels: st.view === 'iso' });
   ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(soft, 0, 0, cv.width, cv.height);
@@ -488,7 +547,7 @@ function drawRear() {
 
   sctx.save(); sctx.setTransform(1, 0, 0, 1, 0, 0); sctx.clearRect(0, 0, soft.width, soft.height);
   sctx.restore();
-  rasm.draw(sctx, cam, pose, 1.1);
+  rasm.draw(sctx, cam, pose, 1.1, { hideWheels: st.view === 'iso' });
   ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(soft, 0, 0, cv.width, cv.height);
@@ -967,16 +1026,33 @@ function baseSeries() {
 
 var CHARTS = null, RCHARTS = null;
 function chartKeys() { return VIEW_CURVES[st.view] || ['sai_deg']; }
+function chartTitle(key) { return CURVE_NAME[key] || R_TITLE[key] || key; }
+function wireChartHelp(box) {
+  [].forEach.call(box.querySelectorAll('.cell'), function (cell) {
+    var btn = cell.querySelector('.q'), desc = cell.querySelector('.desc');
+    if (!btn || !desc) return;
+    btn.onclick = function () {
+      var open = desc.className.indexOf('show') < 0;
+      desc.className = open ? 'desc show' : 'desc';
+      btn.className = open ? 'q on' : 'q';
+      if (btn.setAttribute) btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    };
+  });
+}
 function buildCharts() {
   RCHARTS = null;
   var keys = chartKeys(), n = keys.length, box = document.getElementById('plots');
   var grid = n === 3 ? ' tri' : n === 4 ? ' quad' : '';
   box.className = 'plots' + grid;
   box.innerHTML = keys.map(function (k, i) {
+    var title = chartTitle(k);
     return '<div class="cell' + (n === 3 ? (i === 2 ? ' full' : ' half') : '') + '">' +
-      '<div class="ph">' + CURVE_NAME[k] + '</div>' +
-      '<canvas></canvas><div class="spec"></div></div>';
+      '<div class="ph"><span>' + title + '</span>' +
+      '<button class="q" type="button" aria-label="查看' + title + '说明" aria-expanded="false">?</button></div>' +
+      '<canvas></canvas><div class="spec"></div><div class="desc">' +
+      curveHelpHTML(k) + '</div></div>';
   }).join('');
+  wireChartHelp(box);
   CHARTS = [].map.call(box.querySelectorAll('.cell'), function (cell, i) {
     var cv = cell.querySelector('canvas');
     return { key: keys[i], cv: cv, c2: cv.getContext('2d'), spec: cell.querySelector('.spec'),
@@ -1035,7 +1111,7 @@ function chart(cell, pose) {
     p2.fillStyle = fade(PAL.accent, .15);
     p2.fillRect(x0, Y(band[1]), x1 - x0, Y(band[0]) - Y(band[1]));
   }
-  p2.setLineDash([4, 4]); p2.strokeStyle = fade(isScrub ? PAL.alt : PAL.accent, isMetric ? .7 : .85); p2.lineWidth = 1;
+  p2.setLineDash([4, 4]); p2.strokeStyle = fade(PAL.accent, isMetric ? .7 : .85); p2.lineWidth = 1;
   p2.beginPath(); p2.moveTo(x0, Y(ref)); p2.lineTo(x1, Y(ref)); p2.stroke();
   p2.setLineDash([]);
 
@@ -1079,7 +1155,7 @@ function chart(cell, pose) {
   for (var i = 0; i < yv.length; i++) {
     i ? p2.lineTo(X(S.t[i]), Y(yv[i])) : p2.moveTo(X(S.t[i]), Y(yv[i]));
   }
-  p2.strokeStyle = isScrub ? PAL.alt : PAL.accent; p2.lineWidth = 2; p2.lineJoin = 'round'; p2.stroke();
+  p2.strokeStyle = PAL.accent; p2.lineWidth = 2; p2.lineJoin = 'round'; p2.stroke();
 
   var cur = isScrub ? scrubOf(pose) : isKpOff ? kpOffsetOf(pose) : isTrail ? trailOf(pose)
                                                  : pose[key.slice(0, -4)];
@@ -1087,7 +1163,7 @@ function chart(cell, pose) {
   p2.setLineDash([2, 3]); p2.strokeStyle = fade(PAL.dim, .55);
   p2.beginPath(); p2.moveTo(cx, y0); p2.lineTo(cx, y1); p2.stroke(); p2.setLineDash([]);
   p2.beginPath(); p2.arc(cx, cy, 4, 0, 6.2832);
-  p2.fillStyle = isScrub ? PAL.alt : PAL.accent; p2.fill();
+  p2.fillStyle = PAL.accent; p2.fill();
   p2.strokeStyle = PAL.card; p2.lineWidth = 1.6; p2.stroke();
 
   if (isScrub) {
@@ -1142,9 +1218,13 @@ function buildRearCharts() {
   CHARTS = null;
   var keys = rearChartKeys(), box = document.getElementById('plots');
   box.innerHTML = keys.map(function (k) {
-    return '<div class="cell"><div class="ph">' + R_TITLE[k] + '</div>' +
-      '<canvas></canvas><div class="spec"></div></div>';
+    var title = R_TITLE[k] || k;
+    return '<div class="cell"><div class="ph"><span>' + title + '</span>' +
+      '<button class="q" type="button" aria-label="查看' + title + '说明" aria-expanded="false">?</button></div>' +
+      '<canvas></canvas><div class="spec"></div><div class="desc">' +
+      curveHelpHTML(k) + '</div></div>';
   }).join('');
+  wireChartHelp(box);
   RCHARTS = [].map.call(box.querySelectorAll('.cell'), function (cell, i) {
     var cv = cell.querySelector('canvas');
     return { key: keys[i], cv: cv, c2: cv.getContext('2d'), spec: cell.querySelector('.spec'),
@@ -1321,6 +1401,8 @@ function rebuild() {
 }
 
 var adjPanel = document.getElementById('adj');
+var adjToggleEl = document.getElementById('adjToggle');
+var adjOpen = false;
 var adjFEl = document.getElementById('adjF'), adjREl = document.getElementById('adjR');
 var adjFvEl = document.getElementById('adjFv'), adjRvEl = document.getElementById('adjRv');
 var adjFrEl = document.getElementById('adjFr'), adjRrEl = document.getElementById('adjRr');
@@ -1335,6 +1417,21 @@ var adjHelpEl = document.getElementById('adjHelp'), adjNoteEl = document.getElem
 
 function lowerLimitF() { return st.lcaOn ? LCA_RANGE : ADJ.front.half_travel_mm; }
 function lowerLimitR() { return st.lcaOn ? LCA_RANGE : ADJ.rear.half_travel_mm; }
+
+function setAdjOpen(open) {
+  adjOpen = !!open;
+  if (adjPanel) adjPanel.className = adjOpen ? 'open' : '';
+  if (adjToggleEl && adjToggleEl.setAttribute) {
+    adjToggleEl.setAttribute('aria-expanded', adjOpen ? 'true' : 'false');
+  }
+  if (!adjOpen && adjNoteEl) {
+    adjNoteEl.className = '';
+    if (adjHelpEl) {
+      adjHelpEl.className = '';
+      if (adjHelpEl.setAttribute) adjHelpEl.setAttribute('aria-expanded', 'false');
+    }
+  }
+}
 
 function syncAdj() {
   if (!ADJ) return;
@@ -1439,6 +1536,9 @@ function alignNow() {
 if (!ADJ) {
   if (adjPanel) adjPanel.style.display = 'none';
 } else {
+  if (adjToggleEl) {
+    adjToggleEl.onclick = function () { setAdjOpen(!adjOpen); };
+  }
   if (adjFEl) {
     adjFEl.step = '0.01';
     adjFEl.oninput = adjFEl.onchange = function () { applyAdj(parseFloat(adjFEl.value), null); };
@@ -1663,11 +1763,16 @@ function setTheme(t) {
   if (ADJ) {
     var lcaLink = qp('lca'), sfLink = parseFloat(qp('sf')), srLink = parseFloat(qp('sr'));
     var lcaOnLink = lcaLink === '1' || lcaLink === 'true';
+    var ucaLink = qp('uca'), ufLink = parseFloat(qp('uf')), urLink = parseFloat(qp('ur'));
+    var ucaOnLink = ucaLink === '1' || ucaLink === 'true';
+    if (lcaOnLink || isFinite(sfLink) || isFinite(srLink) ||
+        ucaOnLink || isFinite(ufLink) || isFinite(urLink)) {
+      setAdjOpen(true);
+    }
     if (lcaOnLink || isFinite(sfLink) || isFinite(srLink)) {
       applyLca(lcaOnLink, isFinite(sfLink) ? sfLink : null, isFinite(srLink) ? srLink : null);
     }
-    var ucaLink = qp('uca'), ufLink = parseFloat(qp('uf')), urLink = parseFloat(qp('ur'));
-    if (ucaLink === '1' || ucaLink === 'true' || isFinite(ufLink) || isFinite(urLink)) {
+    if (ucaOnLink || isFinite(ufLink) || isFinite(urLink)) {
       applyUca(true, isFinite(ufLink) ? ufLink : st.uf, isFinite(urLink) ? urLink : st.ur);
     }
   }
@@ -1695,7 +1800,8 @@ resize();
 if (window.location.search.indexOf('dbg') >= 0) {
   /* ?dbg doubles as the seam the headless harness (test-app.js) reads through, so it can check
      the drawn geometry against the model instead of only checking that something was drawn. */
-  window.__app = { st: st, wb: wb, G: G, cam: function () { return cam; }, proj: proj,
+  window.__app = { st: st, wb: wb, G: G, asm: asm, rasm: rasm,
+    cam: function () { return cam; }, proj: proj,
     tyreMid: tyreMid, contact: contact,
     railGeom: railGeom, relY: relY, yToRel: yToRel, thumbR: THUMB_R, railWidth: RAIL,
     rel: function () { return wb.solve(st.th).travel - FAC; },
@@ -1725,6 +1831,8 @@ if (window.location.search.indexOf('dbg') >= 0) {
       setUca: function (on, uf, ur) { applyUca(on, uf, ur); },
       align: function () { return alignNow(); },
       reset: function () { applyAdj(FACTORY_SHIFT.front, FACTORY_SHIFT.rear); applyUca(null, 0, 0); },
+      open: function () { return adjOpen; },
+      setOpen: function (v) { setAdjOpen(v); },
       base: function () { return baseSeries(); }
     } : null,
     curves: function () {
