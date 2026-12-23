@@ -26,6 +26,13 @@ def r2(v):
     return [round(float(x), 2) for x in v]
 
 
+# Rear axle alignment reference for the solid axle (independent of the scanned link geometry).
+REAR_ALIGN = {
+    'camber_deg': {'target_deg': 0.0, 'tol_deg': 0.5, 'as_minutes': True, 'target_unit': 'deg'},
+    'toe_deg': {'target_deg': 0.0, 'tol_deg': 0.5, 'as_minutes': True, 'target_unit': 'deg'},
+    'thrust_deg': {'target_deg': 0.0, 'tol_deg': 0.25, 'as_minutes': True},
+}
+
 geo = {
     'units': 'mm', 'side': 'both',
     'axes': hp['axes'],
@@ -40,6 +47,7 @@ geo = {
     'link_lengths_mm': kn['link_lengths_mm'],
     'shock_closed_mm': kn['shock_closed_mm'],
     'vehicle': {'model': '坦克300', 'years': [{'id': '2021', 'name': '2021款 燃油'}]},
+    'align': REAR_ALIGN,
     'reference': kn['reference'],
 }
 

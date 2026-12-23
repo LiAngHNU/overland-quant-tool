@@ -40,7 +40,8 @@
   #app { padding-bottom: calc(22px + var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px))); }
   header { display: flex; align-items: baseline; justify-content: space-between; padding: 2px 4px 0; }
   header h1 { font-size: 15px; font-weight: 650; margin: 0; letter-spacing: .01em; }
-  /* Front / rear axle switch, same pill grammar as the view switch. */
+  /* Front / rear axle switch sits at the top-right of the motion card, same pill grammar as the
+     view switch. */
   #axle { flex: none; display: flex; padding: 2px; border: 1px solid var(--line); border-radius: 9px;
     background: var(--card); align-self: center; }
   #axle > * + * { margin-left: 2px; }
@@ -82,6 +83,8 @@
   /* The card's own headline sits above the stage, so #board is the box every chip is measured
      from - keeping chip coordinates and canvas coordinates the same numbers. */
   #motion { padding: 11px 12px 12px; }
+  #motion .mh { display: flex; align-items: center; justify-content: space-between; margin: 0 0 9px; }
+  #motion .mh h2 { margin: 0; }
   #board { position: relative; }
   /* The rail runs the height of this card, so the card needs height. */
   #stage { display: block; width: 100%; height: 44vh; height: clamp(330px, 54vh, 480px);
@@ -115,9 +118,6 @@
     white-space: nowrap; cursor: pointer; pointer-events: auto; }
   #lifts button.on { background: var(--accent); border-color: var(--accent); color: var(--card);
     font-weight: 650; }
-  #hint { bottom: 6px; right: 10px; left: calc(var(--rail) + 12px); padding: 4px 8px;
-    font-size: 11px; color: var(--dim); background: none; border: 0; line-height: 1.55; }
-  #hint b { font-weight: 600; color: var(--txt); font-variant-numeric: tabular-nums; }
   /* 模拟四轮定位: the two eccentric-bolt sliders sit under the stage. They only mean something
      for the front double wishbone, so the rear layout hides the block. */
   #adj { position: relative; margin-top: 9px; padding-top: 9px; border-top: 1px solid var(--line); }
@@ -181,16 +181,15 @@
   #board.rear #lifts { display: block; width: 100%; }
   #board.rear #lifts button { width: 25px; padding: 0; font-size: 10px; }
   #board.rear #lifts button.r.on { background: var(--alt); border-color: var(--alt); color: var(--card); }
-  #board.rear #hint { left: 84px; right: 84px; text-align: center; }
-  #board.rear #live { left: 80px; right: 80px; padding: 5px 4px 4px; grid-gap: 3px 4px; }
+  #board.rear #live { top: 54px; left: 80px; right: 80px; padding: 3px 4px 2px; grid-gap: 2px 4px; }
   #board.rear #live .h > * + * { margin-left: 3px; }
   #board.rear #live i, #board.rear #live em { font-size: 8px; letter-spacing: 0; white-space: nowrap; }
-  #board.rear #live b { font-size: 12.5px; }
+  #board.rear #live b { font-size: 11.5px; line-height: 1.08; }
 
   /* ---------------------------------------------------------------- card 3 */
   #curve { padding: 11px 12px 12px; }
-  #curve h2, #motion h2 { font-size: 11px; font-weight: 650; letter-spacing: .12em; color: var(--dim);
-    margin: 0 0 9px; }
+  #curve h2, #motion h2 { font-size: 11px; font-weight: 650; letter-spacing: .12em; color: var(--dim); }
+  #curve h2 { margin: 0 0 9px; }
   /* One chart per view. 前视 gets its two angles plus scrub and kingpin offset in a 2x2 grid,
      侧视 gets caster and trail side by side. */
   .plots { display: flex; flex-wrap: wrap; }
@@ -231,7 +230,6 @@
 <div id="app">
   <header>
     <h1>悬架升高改装计算器</h1>
-    <div id="axle"><button data-a="front" class="on">前悬架</button><button data-a="rear">后悬架</button></div>
   </header>
 
   <section class="card" id="model">
@@ -241,7 +239,10 @@
   </section>
 
   <section class="card" id="motion">
-    <h2>悬架几何动态展示</h2>
+    <div class="mh">
+      <h2>悬架几何动态展示</h2>
+      <div id="axle"><button data-a="front" class="on">前悬架</button><button data-a="rear">后悬架</button></div>
+    </div>
     <div id="board">
       <canvas id="stage"></canvas>
       <!-- First paint before app.js runs: the four angle rows and the two 前视 charts are written
@@ -256,13 +257,6 @@
         <button data-v="front" class="on">前视</button><button data-v="side">侧视</button><button data-v="top">俯视</button><button data-v="iso">三维</button>
       </div>
       <div class="chip" id="lifts"></div>
-      <div class="chip" id="hint">
-        <div><b id="read"></b></div>
-        <div><b id="len"></b></div>
-        <div><b id="scrub"></b></div>
-        <div><b id="kp"></b></div>
-        <div><b id="trail"></b></div>
-      </div>
     </div>
     <div id="adj">
       <div class="ah">

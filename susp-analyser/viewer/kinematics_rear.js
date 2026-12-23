@@ -20,7 +20,10 @@
  *   camberL = +deg(asin(s_z)), camberR = -deg(asin(s_z))   where s = R s0 is the +Y wheel
  *       spin axis carried by the axle (positive = top of the wheel outboard);
  *   toeL = +deg(asin(s_x)), toeR = -deg(asin(s_x))         (+ = toe-in);
- *   thrust = deg(atan2(s_x, s_y))                          (+ = axle line yawed right).
+ *   thrust = deg(atan2(s_x, s_y))                          (+ = rear axle travel direction
+ *       points right of vehicle forward, i.e. 后桥推进角; the axle travel direction in the
+ *       ground plane is cross(+Z, s) = [-s_y, s_x, 0], so its signed angle from -X is
+ *       atan2(travel_y, -travel_x) = atan2(s_x, s_y)).
  */
 (function (global) {
   'use strict';
@@ -271,6 +274,7 @@
     var points = {};
     for (var k in this.q) points[k] = pt(k);
     var sZ = Math.asin(clamp1(s[2])), sX = Math.asin(clamp1(s[0]));
+    var travel = cross([0, 0, 1], s);
     return {
       travelL: tL, travelR: tR,
       d: [c[0] - this.c0[0], c[1] - this.c0[1], c[2] - this.c0[2]],
@@ -280,7 +284,8 @@
       wheelL: wL, wheelR: wR, spinAxis: s,
       camberL: sZ * DEG, camberR: -sZ * DEG,
       toeL: sX * DEG, toeR: -sX * DEG,
-      thrust: Math.atan2(s[0], s[1]) * DEG,
+      /* 后桥推进角: rear travel direction against vehicle forward (-X), + = right of forward. */
+      thrust: Math.atan2(travel[1], -travel[0]) * DEG,
       shockL: len(sub(points.shock_L, this.chassis.shock_L)),
       shockR: len(sub(points.shock_R, this.chassis.shock_R)),
       linkResiduals: residuals, linkError: worst,

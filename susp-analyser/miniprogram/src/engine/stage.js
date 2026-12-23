@@ -22,7 +22,7 @@ var FONT = 'sans-serif';
 /* app.js's own constants. LO is the grey model's resolution as a fraction of the overlay's,
    drawPx / dragPx are the sub-pixel triangle cull - coarser while a finger is down. */
 var LO = 0.62, DRAW_PX = 1.1, DRAG_PX = 2.2;
-var THUMB_R = 13, TOE_GAIN = 12, CAMBER_GAIN = 5, THRUST_GAIN = 10;
+var THUMB_R = 13, TOE_GAIN = 12, CAMBER_GAIN = 5, PROPULSION_GAIN = 10;
 var REAR_RAIL = 84, RPILL_W = 25;
 /* #live: 2x2 grid of (label + delta) over value, at the offsets app.html gives the chip. */
 var LIVE = { x0: 0, y0: 58, cw: 62, rh: 26, gx: 9, gy: 3, px: 8, pt: 6, pb: 5 };
@@ -35,6 +35,11 @@ var EXTRA_KEYS = [SCRUB_KEY, KP_OFFSET_KEY, TRAIL_KEY];
 
 function clamp(v, lo, hi) { return v < lo ? lo : v > hi ? hi : v; }
 function signed(v, d) { return (v >= 0 ? '+' : '−') + Math.abs(v).toFixed(d); }
+function alignDelta(a, v) {
+  var d = v - a.target_deg;
+  return a.as_minutes ? signed(d * 60, 0) + '′' : signed(d, 2) + '°';
+}
+function alignOk(a, v) { return Math.abs(v - a.target_deg) <= a.tol_deg + 1e-9; }
 
 /** Millimetres, sign out front, integer part padded, so a stack keeps its decimal point aligned. */
 function fmtMm(v, sign) {
@@ -122,6 +127,7 @@ function Stage(o) {
     this.axle = new o.SolidAxle(GR);
     this.RANGE = GR.travel_range_mm;
     this.REF = GR.reference;
+    this.RSPEC = GR.align || {};
   }
 
   this.susp = o.susp === 'rear' ? 'rear' : 'front';
@@ -457,6 +463,11 @@ P.measure = function (s, size) {
   return m && isFinite(m.width) ? m.width : s.length * (size || 11);
 };
 
+P.fitLabel = function (s, x, a, size) {
+  var half = this.measure(s, size || 10) / 2;
+  return Math.max(a.x + half + 4, Math.min(a.x + a.w - half - 4, x));
+};
+
 /** Frame of the wheel plane, so the tread ring can be laid out at three axial stations. */
 P.frameOf = function (pose) {
   var K = this.K, h = pose.spinAxis, k = pose.kingpin;
@@ -502,6 +513,9 @@ P.trail = function (pose) {
 function kpOffsetWord(v) { return Math.abs(v) < .05 ? '零位' : v > 0 ? '内偏' : '外偏'; }
 function trailWord(v) { return Math.abs(v) < .05 ? '零拖距' : v > 0 ? '正拖距' : '负拖距'; }
 function metricText(v) { return (Math.abs(v) < .05 ? '0.0' : signed(v, 1)) + ' mm'; }
+function dispText(v) { return (Math.abs(v) < .05 ? '0.0' : signed(v, 1)) + ' mm'; }
+function rearLateralWord(v) { return Math.abs(v) < .05 ? '原位' : v > 0 ? '右移' : '左移'; }
+function rearLongWord(v) { return Math.abs(v) < .05 ? '原位' : v > 0 ? '后移' : '前移'; }
 P.metricValue = function (key, pose, base) {
   if (key === SCRUB_KEY) return base ? this.scrubBase(pose) : this.scrub(pose);
   if (key === KP_OFFSET_KEY) return this.kpOffset(pose);
@@ -681,6 +695,7 @@ P.draw = function () {
   this.asm.overlay(ctx, this.cam, this.wb, pose,
     { arm: this.PAL.arm, tube: this.PAL.tube, rod: this.PAL.rod, knu: this.PAL.knu, frame: this.PAL.frame });
   this.protractor(pose);
+  this.wheelTravelMark(pose);
   this.rail(pose, this.liftRows(this.railGeom(), pose));
   this.readout(pose);
   this.views();
@@ -716,6 +731,8 @@ P.drawRear = function () {
   rasm.overlay(ctx, this.cam, pose,
     { arm: this.PAL.arm, tube: this.PAL.tube, rod: this.PAL.rod, knu: this.PAL.knu, frame: this.PAL.frame });
   this.rearProtractor(pose);
+  this.rearTravelMarks(pose);
+  this.rearDispMark(pose);
   this.rearRails(pose);
   this.rearReadout(pose);
   this.views();
@@ -901,7 +918,7 @@ P.rearPlan = function (pose) {
   this.seg([ax, ay], [ax, ay - 12], this.fade(this.T.dim, .85), 1.2);
   this.seg([ax - 3.4, ay - 8.4], [ax, ay - 12], this.fade(this.T.dim, .85), 1.2);
   this.seg([ax + 3.4, ay - 8.4], [ax, ay - 12], this.fade(this.T.dim, .85), 1.2);
-  this.txt('行驶方向', ax + 8, ay - 6, this.fade(this.T.dim, .85), 10);
+  this.txt('车辆前进方向', ax + 8, ay - 6, this.fade(this.T.dim, .85), 10);
 };
 
 /* ------------------------------------------------------------------ rail */
@@ -1054,6 +1071,59 @@ P.rearRails = function (pose) {
   }
 };
 
+/* ------------------------------------------------------------ model labels
+ * 轮心行程读在轮心旁，主销内倾/后倾读在主销上；底部不再堆叠文字块。
+ * 后视把横向位移标在车桥中线，侧视把纵向位移标在同一条屏幕水平轴（侧视屏幕横向即车辆纵向）。 */
+P.wheelTravelMark = function (pose) {
+  if (!pose || !pose.wheelCentre) return;
+  var a = this.cam.area, p = this.proj(pose.wheelCentre);
+  var label = '轮心行程 ' + fmtMm(pose.travel - this.FAC, true);
+  this.txt(label, this.fitLabel(label, p[0], a, 10),
+    Math.max(a.y + 14, Math.min(this.H - 8, p[1] - 12)), this.fade(this.PAL.txt, .95), 10, 'center');
+};
+
+P.rearTravelMarks = function (pose) {
+  var a = this.cam.area;
+  if (this.view === 'side') {
+    var p = this.proj(this.K.mul(this.K.add(pose.wheelL, pose.wheelR), .5));
+    var label = '轮心行程 左 ' + fmtMm(pose.travelL, true) + ' / 右 ' + fmtMm(pose.travelR, true);
+    this.txt(label, this.fitLabel(label, p[0], a, 10),
+      Math.max(a.y + 14, Math.min(this.H - 8, p[1] - 12)), this.fade(this.PAL.txt, .95), 10, 'center');
+    return;
+  }
+  var items = [
+    { c: pose.wheelL, s: '左轮行程 ' + fmtMm(pose.travelL, true) },
+    { c: pose.wheelR, s: '右轮行程 ' + fmtMm(pose.travelR, true) }
+  ];
+  for (var i = 0; i < 2; i++) {
+    var q = this.proj(items[i].c);
+    this.txt(items[i].s, this.fitLabel(items[i].s, q[0], a, 10),
+      Math.max(a.y + 14, Math.min(this.H - 8, q[1] - 12)), this.fade(this.PAL.txt, .9), 10, 'center');
+  }
+};
+
+P.rearDispMark = function (pose) {
+  if (this.view !== 'front' && this.view !== 'side') return;
+  if (!this._RREF) this._RREF = this.axle.solve(0, 0);
+  var front = this.view === 'front';
+  var v = front ? pose.d[1] : pose.d[0];
+  var name = front ? '后桥横向位移' : '后桥纵向位移';
+  var word = front ? rearLateralWord(v) : rearLongWord(v);
+  var a = this.cam.area, p0 = this.proj(this._RREF.centre), p1 = this.proj(pose.centre);
+  var y = Math.min(this.H - 26, a.y + a.h + 8);
+  this.seg([p0[0], y - 4], [p0[0], y + 4], this.fade(this.PAL.dim, .8), 1.2);
+  this.seg([p1[0], y - 4], [p1[0], y + 4], this.PAL.accent, 1.5);
+  if (Math.abs(p1[0] - p0[0]) > .8) {
+    this.seg([p0[0], y], [p1[0], y], this.PAL.accent, 2);
+    var dir = p1[0] >= p0[0] ? 1 : -1;
+    this.seg([p1[0], y], [p1[0] - dir * 5, y - 3], this.PAL.accent, 1.5);
+    this.seg([p1[0], y], [p1[0] - dir * 5, y + 3], this.PAL.accent, 1.5);
+  }
+  var label = name + ' ' + dispText(v) + '（' + word + '）';
+  var lx = this.fitLabel(label, (p0[0] + p1[0]) / 2, a, 10);
+  this.txt(label, lx, this.H - 8, this.fade(this.PAL.txt, .95), 10, 'center');
+};
+
 /* -------------------------------------------------------------- protractor */
 
 P.protractor = function (pose) {
@@ -1073,8 +1143,10 @@ P.protractor = function (pose) {
   c.strokeStyle = this.fade(this.PAL.dim, .5); c.lineWidth = 1.2; c.stroke();
   this.seg(p, [p[0] + Math.cos(a0) * r, p[1] + Math.sin(a0) * r], this.fade(this.PAL.dim, .45), 1, [3, 4]);
   var mid = (lo + hi) / 2;
-  this.txt(front ? '主销内倾' : '主销后倾', p[0] + Math.cos(mid) * (r + 7),
-    p[1] + Math.sin(mid) * (r + 7) + 4, this.fade(this.PAL.txt, .9), 10.5, 'center');
+  var label = (front ? '主销内倾 ' : '主销后倾 ') + (front ? pose.sai : pose.caster).toFixed(2) + '°';
+  var lx = this.fitLabel(label, p[0] + Math.cos(mid) * (r + 7), cam.area, 10.5);
+  var ly = Math.max(cam.area.y + 14, Math.min(this.H - 6, p[1] + Math.sin(mid) * (r + 7) + 4));
+  this.txt(label, lx, ly, this.fade(this.PAL.txt, .9), 10.5, 'center');
 };
 
 P.wheelHeading = function (pose) { return this.K.unit(this.K.cross([0, 0, 1], pose.spinAxis)); };
@@ -1097,10 +1169,11 @@ P.toeWedge = function (pose) {
 
 /* ------------------------------------------------------------- rear angles
  * 后视 shows each wheel's camber as the tilt of its own wheel-plane vertical against the
- * plumb line, magnified so a fraction of a degree reads; 俯视 shows the axle's yaw in the
- * ground plane (thrust angle) against the straight-across datum. No spec for 侧视 yet. */
+ * plumb line, magnified so a fraction of a degree reads; 俯视 shows the rear axle's travel
+ * direction against the vehicle's forward direction (后桥推进角), magnified to read a
+ * fraction of a degree. No spec for 侧视 yet. */
 P.rearProtractor = function (pose) {
-  if (this.view === 'top') return this.rearThrustWedge(pose);
+  if (this.view === 'top') return this.rearPropulsionWedge(pose);
   if (this.view === 'side' || this.view === 'iso') return;
   this.rearCamberWedge(pose);
 };
@@ -1134,24 +1207,27 @@ P.rearCamberWedge = function (pose) {
   }
 };
 
-P.rearThrustWedge = function (pose) {
+P.rearPropulsionWedge = function (pose) {
   var K = this.K, a = this.cam.area, cam = this.cam;
   var m = K.mul(K.add(pose.wheelL, pose.wheelR), .5);
-  var p = this.proj(m), s = pose.spinAxis, v = K.unit([s[0], s[1], 0]);
+  var p = this.proj(m);
+  /* 推进角 = 后桥行驶方向与车辆前进方向的夹角。后桥行驶方向与车轴垂直，位于地面内；
+     俯视里车辆前进方向（-X）朝屏幕上方。 */
+  var v = K.unit(K.cross([0, 0, 1], pose.spinAxis));
   var r = Math.min(a.w, a.h) * .34;
-  var a0 = 0;                                            // straight across: +Y is screen right
+  var a0 = -Math.PI / 2;                                 // vehicle forward is screen up
   var a1 = Math.atan2(-K.dot(v, cam.up), K.dot(v, cam.right));
   var wrap = a1 - a0;
   while (wrap > Math.PI) wrap -= TAU;
   while (wrap < -Math.PI) wrap += TAU;
-  var swing = wrap * THRUST_GAIN;
-  this.seg(p, [p[0] + r, p[1]], this.fade(this.PAL.dim, .5), 1, [4, 4]);
+  var swing = wrap * PROPULSION_GAIN;
+  this.seg(p, [p[0], p[1] - r], this.fade(this.PAL.dim, .5), 1, [4, 4]);
   var q = [p[0] + Math.cos(a0 + swing) * r, p[1] + Math.sin(a0 + swing) * r];
   this.seg(p, q, this.PAL.accent, 1.8);
   var lo = Math.min(a0, a0 + swing), hi = Math.max(a0, a0 + swing);
   this.ctx.beginPath(); this.ctx.arc(p[0], p[1], r * .62, lo, hi);
   this.ctx.strokeStyle = this.fade(this.PAL.dim, .55); this.ctx.lineWidth = 1.2; this.ctx.stroke();
-  var label = '后桥推力角 ' + signed(pose.thrust, 2) + '°（放大 ' + THRUST_GAIN + '×）';
+  var label = '后桥推进角 ' + signed(pose.thrust, 2) + '°（放大 ' + PROPULSION_GAIN + '×）';
   var half = 0, j, ch;
   for (j = 0; j < label.length; j++) {
     ch = label.charCodeAt(j);
@@ -1163,9 +1239,9 @@ P.rearThrustWedge = function (pose) {
 
 /* ---------------------------------------------------------------- readout */
 
-/** The four angle rows plus the two millimetre lines - app.js's #live and #hint, drawn here. */
+/** The four angle rows - app.js's #live, drawn here. Travel and kingpin readings sit on the model. */
 P.readout = function (pose) {
-  var ctx = this.ctx, P = this.PAL, T = this.T, i;
+  var ctx = this.ctx, P = this.PAL, i;
   var CURVES = [['sai_deg', '主销内倾', pose.sai], ['caster_deg', '主销后倾', pose.caster],
                 ['camber_deg', '前轮外倾', pose.camber], ['toe_deg', '前轮前束', pose.toe]];
 
@@ -1189,53 +1265,37 @@ P.readout = function (pose) {
     this.txt(CURVES[i][2].toFixed(2) + '°', cx, cy + 24, P.txt, 13, 'left', true);
   }
 
-  /* #hint, bottom-left of the stage: the two numbers the rail is actually about, plus the
-     ground-plane metrics each view measures (前视: scrub + kingpin offset; 侧视: trail). */
-  var hx = this.RAIL + 20, hb = this.H - 6 - 4;
-  if (this.view === 'front') {
-    var sc = this.scrub(pose), kpo = this.kpOffset(pose);
-    this.txt('轮心行程：' + fmtMm(pose.travel - this.FAC, true), hx, hb - 51, T.txt, 11, 'left', true);
-    this.txt('减震长度：' + fmtMm(pose.shockLength, false), hx, hb - 34, T.txt, 11, 'left', true);
-    this.txt('Scrub：' + scrubText(sc) + '（' + scrubWord(sc) + '）', hx, hb - 17, T.txt, 11, 'left', true);
-    this.txt('主销偏距：' + metricText(kpo) + '（' + kpOffsetWord(kpo) + '）', hx, hb, T.txt, 11, 'left', true);
-  } else if (this.view === 'side') {
-    var tr = this.trail(pose);
-    this.txt('轮心行程：' + fmtMm(pose.travel - this.FAC, true), hx, hb - 34, T.txt, 11, 'left', true);
-    this.txt('减震长度：' + fmtMm(pose.shockLength, false), hx, hb - 17, T.txt, 11, 'left', true);
-    this.txt('主销拖距：' + metricText(tr) + '（' + trailWord(tr) + '）', hx, hb, T.txt, 11, 'left', true);
-  } else {
-    this.txt('轮心行程：' + fmtMm(pose.travel - this.FAC, true), hx, hb - 17, T.txt, 11, 'left', true);
-    this.txt('减震长度：' + fmtMm(pose.shockLength, false), hx, hb, T.txt, 11, 'left', true);
-  }
 };
 
 P.rearReadout = function (pose) {
-  var ctx = this.ctx, P = this.PAL, T = this.T, i, REF = this.REF || {};
+  var ctx = this.ctx, P = this.PAL, i, REF = this.REF || {}, RSPEC = this.RSPEC || {};
   var rows = [
-    [pose.camberL.toFixed(2) + '°', signed(pose.camberL - REF.camber_L_deg, 2) + '°'],
-    [pose.camberR.toFixed(2) + '°', signed(pose.camberR - REF.camber_R_deg, 2) + '°'],
-    [pose.thrust.toFixed(2) + '°', signed(pose.thrust - REF.thrust_deg, 2) + '°'],
-    [pose.track.toFixed(1) + 'mm', signed(pose.track - REF.track_mm, 1) + 'mm']
+    { label: '左轮外倾', v: pose.camberL, spec: RSPEC.camber_deg },
+    { label: '右轮外倾', v: pose.camberR, spec: RSPEC.camber_deg },
+    { label: '左轮前束', v: pose.toeL, spec: RSPEC.toe_deg },
+    { label: '右轮前束', v: pose.toeR, spec: RSPEC.toe_deg },
+    { label: '后桥推进角', v: pose.thrust, spec: RSPEC.thrust_deg },
+    { label: '轮距', v: pose.track, spec: null }
   ];
-  var labels = ['左轮外倾', '右轮外倾', '后桥推力角', '轮距'];
-  var x0 = 80, y0 = LIVE.y0, px = 4, pt = 5, pb = 4, gx = 4, gy = 3;
+  var x0 = 80, y0 = 54, px = 4, pt = 3, pb = 2, gx = 4, gy = 2;
   var w = this.W - 160;
   var cw = Math.max(38, (w - px * 2 - gx) / 2);
-  var rh = 26, h = pt + pb + rh * 2 + gy;
+  var rh = 22, h = pt + pb + rh * 3 + gy * 2;
+  var lfs = cw < 58 ? 7.2 : 8;
   this._liveBox = { x: x0, y: y0, w: w, h: h, cw: cw };
   rrect(ctx, x0, y0, w, h, 10);
   ctx.fillStyle = this.fade(P.card2, .94); ctx.fill();
   ctx.strokeStyle = this.fade(P.dim, .38); ctx.lineWidth = 1; ctx.stroke();
-  for (i = 0; i < 4; i++) {
+  for (i = 0; i < rows.length; i++) {
+    var row = rows[i], a = row.spec;
     var cx = x0 + px + (i % 2) * (cw + gx);
     var cy = y0 + pt + Math.floor(i / 2) * (rh + gy);
-    this.txt(labels[i], cx, cy + 8, this.fade(P.dim, 1), 8);
-    this.txt(rows[i][1], cx + cw, cy + 8, this.fade(P.dim, .95), 8, 'right');
-    this.txt(rows[i][0], cx, cy + 23, P.txt, 12.5, 'left', true);
+    var delta = a ? alignDelta(a, row.v) : signed(row.v - REF.track_mm, 1) + 'mm';
+    var dcol = a ? (alignOk(a, row.v) ? P.good : P.bad) : this.fade(P.dim, .95);
+    this.txt(row.label, cx, cy + 7, this.fade(P.dim, 1), lfs);
+    this.txt(delta, cx + cw, cy + 7, dcol, 8, 'right');
+    this.txt(row.v.toFixed(a ? 2 : 1) + (a ? '°' : 'mm'), cx, cy + 20, P.txt, 12.5, 'left', true);
   }
-  var hb = this.H - 6 - 4;
-  this.txt('左轮行程：' + fmtMm(pose.travelL, true), this.W / 2, hb - 17, T.txt, 11, 'center', true);
-  this.txt('右轮行程：' + fmtMm(pose.travelR, true), this.W / 2, hb, T.txt, 11, 'center', true);
 };
 
 /* ----------------------------------------------------------------- paint */
@@ -1436,10 +1496,9 @@ P.moveDrag = function (x, y) {
     if (d.grab) this.setRel(d.rel0 + (d.y - y) / d.g.pmm);
     else this.setRel(this.yToRel(d.g, y));
   } else {
-    /* 屏幕上的一段像素先按相机比例尺换成轮心的毫米位移，再反解下臂角度 —— 这才是「轮子跟着手指走」。
-       app.js 把 dy/px 的毫米数直接当弧度加给了 theta，等于把 500 mm 的臂长当成 1 mm，
-       在手机上一点就顶到行程尽头，所以这里改走 setRel。 */
-    this.setRel(d.rel0 + (d.y - y) / this.cam.px);
+    /* 轮心拖曳与滑轨共用整张画布的毫米比例尺：相机投影只有约 0.2 px/mm，按 cam.px 换算
+       一划手就会跨完 300 mm 行程；用 d.g.pmm 才能精细调节。 */
+    this.setRel(d.rel0 + (d.y - y) / d.g.pmm);
   }
   return d.mode;
 };

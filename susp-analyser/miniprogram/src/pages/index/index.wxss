@@ -22,11 +22,13 @@
 .hd { display: flex; align-items: baseline; justify-content: space-between; padding: 2px 4px 0; }
 .h1 { font-size: 30rpx; font-weight: 650; letter-spacing: .01em; }
 
-/* 前/后悬架切换，与视角开关同一套药丸语法 */
+/* 前/后悬架切换，与视角开关同一套药丸语法；移到「悬架几何动态展示」标题行右上角 */
 .ax {
   flex: none;
   align-self: center;
   display: flex;
+  font-weight: 400;
+  letter-spacing: 0;
   padding: 4rpx;
   border: 1px solid var(--line);
   border-radius: 18rpx;
@@ -131,6 +133,7 @@
   letter-spacing: .12em;
   color: var(--dim);
 }
+.secrow { display: flex; align-items: center; justify-content: space-between; }
 .motion { padding: 0 24rpx 24rpx; margin-top: 10rpx; }
 .board { position: relative; }
 .stage { display: block; width: 100%; }

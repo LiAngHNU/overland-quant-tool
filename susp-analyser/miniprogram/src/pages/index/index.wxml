@@ -1,10 +1,6 @@
 <view class="app t-{{theme}}">
   <view class="hd">
     <text class="h1">悬架升高改装计算器</text>
-    <view class="ax">
-      <view class="ab {{susp === 'front' ? 'on' : ''}}" data-a="front" bindtap="pickSusp">前悬架</view>
-      <view class="ab ab2 {{susp === 'rear' ? 'on' : ''}}" data-a="rear" bindtap="pickSusp">后悬架</view>
-    </view>
   </view>
 
   <view class="card err" wx:if="{{err}}">{{err}}</view>
@@ -30,7 +26,13 @@
          <canvas type="2d"> 是原生层，同层渲染在模拟器和一部分内核上不生效：卡片里只要还有排在它
          前面的 DOM，原生层就照卡片内边距落点，把标题整个盖掉，点击坐标也跟着对不上。
          build.py 的 layering 审计守的正是这条规矩，两个画布各自是自己那一块的第一个元素。 -->
-    <view class="sec">悬架几何动态展示</view>
+    <view class="sec secrow">
+      <text>悬架几何动态展示</text>
+      <view class="ax">
+        <view class="ab {{susp === 'front' ? 'on' : ''}}" data-a="front" bindtap="pickSusp">前悬架</view>
+        <view class="ab ab2 {{susp === 'rear' ? 'on' : ''}}" data-a="rear" bindtap="pickSusp">后悬架</view>
+      </view>
+    </view>
     <view class="card motion">
       <view class="board">
         <canvas type="2d" id="stage" class="stage" style="height:{{stageH}}px"

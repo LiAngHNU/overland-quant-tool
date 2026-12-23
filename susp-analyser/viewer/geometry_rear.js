@@ -188,6 +188,25 @@ window.GEO_REAR = {
       }
     ]
   },
+  "align": {
+    "camber_deg": {
+      "target_deg": 0.0,
+      "tol_deg": 0.5,
+      "as_minutes": true,
+      "target_unit": "deg"
+    },
+    "toe_deg": {
+      "target_deg": 0.0,
+      "tol_deg": 0.5,
+      "as_minutes": true,
+      "target_unit": "deg"
+    },
+    "thrust_deg": {
+      "target_deg": 0.0,
+      "tol_deg": 0.25,
+      "as_minutes": true
+    }
+  },
   "reference": {
     "d_mm": [
       0.0,

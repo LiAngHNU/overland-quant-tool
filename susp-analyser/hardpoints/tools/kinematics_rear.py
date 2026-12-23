@@ -17,8 +17,9 @@ Sign conventions (match the front Wishbone solver):
   camber_L = +deg(asin(s_z)), camber_R = -deg(asin(s_z))   where s = R s0 is the +Y
       wheel spin axis carried by the axle (positive = top of the wheel outboard).
   toe_L = +deg(asin(s_x)), toe_R = -deg(asin(s_x))         (+ = toe-in).
-  thrust_deg = deg(atan2(s_x, s_y))                        (+ = axle forward line
-      points right of the vehicle centreline, i.e. the rear axle is yawed).
+  thrust_deg = deg(atan2(s_x, s_y))                        (+ = rear axle travel direction
+      points right of vehicle forward, i.e. 后桥推进角). The ground-plane travel direction is
+      cross(+Z, s) = (-s_y, s_x, 0), so its signed angle from -X is atan2(s_x, s_y).
 """
 import numpy as np
 
@@ -224,6 +225,7 @@ class SolidAxle:
         c, R = self._pose(x)
         p = lambda k: c + R @ self.q[k]
         s = R @ self.s0
+        travel = np.cross([0.0, 0.0, 1.0], s)
         wL, wR = c + R @ self.q_L, c + R @ self.q_R
         res = self.residuals(x, tL, tR)
         link_err = res[:-2]
@@ -241,7 +243,7 @@ class SolidAxle:
             camber_R_deg=float(-np.degrees(np.arcsin(np.clip(s[2], -1, 1)))),
             toe_L_deg=float(np.degrees(np.arcsin(np.clip(s[0], -1, 1)))),
             toe_R_deg=float(-np.degrees(np.arcsin(np.clip(s[0], -1, 1)))),
-            thrust_deg=float(np.degrees(np.arctan2(s[0], s[1]))),
+            thrust_deg=float(np.degrees(np.arctan2(travel[1], -travel[0]))),
             shock_L_mm=float(np.linalg.norm(p('shock_L') - shup_L)),
             shock_R_mm=float(np.linalg.norm(p('shock_R') - shup_R)),
             link_residuals_mm={n: float(v) for n, v in zip(self.link_names, link_err)},

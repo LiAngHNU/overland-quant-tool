@@ -380,8 +380,9 @@ C.presets.forEach(function (p, i) {
   btn.onclick();
   B.sb.flushRaf();
   const off = Math.abs(C.rel() - p.rel);
+  const travelLbl = B.stage.rec.ops.filter((o) => o.type === 'text' && /^轮心行程 /.test(o.text)).pop();
   ok(off < 0.1, 'pressing ' + p.label + ' lands at ' + p.rel.toFixed(1) + ' mm - off by ' +
-    off.toFixed(3) + ', readout "' + B.byId('read').textContent + '"');
+    off.toFixed(3) + ', readout "' + (travelLbl && travelLbl.text) + '"');
   ok(btn.className === 'on', p.label + ' lights up as the active gear');
   ok(B.byId('lifts').children.filter((x) => x.className === 'on').length === 1,
     p.label + ': exactly one gear is lit');
@@ -394,8 +395,9 @@ C.presets.forEach(function (p, i) {
     'the rail stops at the damper solid point, ' + C.rel().toFixed(1) + ' mm of ' +
     C.stroke[1].toFixed(1));
 })();
-ok(B.byId('read').children.length === 0 && B.byId('len').children.length === 0,
-  'the readout stays plain text');
+ok(!B.byId('hint') && !B.byId('read') && !B.byId('len') && !B.byId('scrub') &&
+   !B.byId('kp') && !B.byId('trail'),
+  'the old bottom text block is gone from the stage markup');
 
 /* ---- 5e. the pills hang off the rail's own millimetre scale ---- */
 (function () {
@@ -447,24 +449,28 @@ near(parseFloat(got[0].b), spec.sai_deg.fit_deg, 0.005, 'the live 主销内倾 m
 near(parseFloat(got[1].b), spec.caster_deg.fit_deg, 0.005, 'the live 主销后倾 matches the fitted spec pose');
 (function () {
   const pose = A.sb.__app.wb.solve(A.sb.__app.st.th);
-  const read = A.byId('read').textContent, len = A.byId('len').textContent;
-  ok(/^轮心行程：[+−]\d{3}\.\dmm$/.test(read), 'the stage reads travel as +000.0mm: ' + read);
-  ok(/^减震长度：\d{3}\.\dmm$/.test(len), 'and the damper eye-to-eye the same way: ' + len);
+  const texts = A.stage.rec.ops.filter((o) => o.type === 'text').map((o) => o.text);
+  const read = texts.filter((t) => /^轮心行程 /.test(t)).pop() || '';
+  ok(/^轮心行程 [+−]\d{3}\.\dmm$/.test(read), 'the wheel centre reads travel as +000.0mm: ' + read);
   near(parseFloat(read.slice(5).replace('−', '-')), pose.travel - GEO.factory_travel_mm, .06,
-    'the travel number is the model\'s own');
-  near(parseFloat(len.slice(5)), pose.shockLength, .06, 'so is the damper length');
-  ok(!/压缩余|回弹余|拖动/.test(read + len), 'no stroke-budget line, no drag hint: ' + read + ' / ' + len);
-  const scr = A.byId('scrub').textContent;
-  ok(/^Scrub：[+−]?\d+\.\d mm（(外移|内移|原位)）$/.test(scr),
-    'the hint adds the contact-patch scrub: ' + scr);
+    'the travel label is the model\'s own');
+  ok(!texts.some((t) => /^(减震长度|Scrub：|主销偏距：|主销拖距：)/.test(t)),
+    'no bottom text block overlap: travel/scrub/kingpin sit on the model');
+  const scr = texts.filter((t) => /^Scrub /.test(t)).pop() || '';
+  ok(/^Scrub [+−]?\d+\.\d mm（(外移|内移|原位)）$/.test(scr),
+    'the stage marks the contact-patch scrub: ' + scr);
   near(parseFloat(scr.slice(6).replace('−', '-')), A.sb.__app.scrub(), .06,
     'and the scrub number is the solver\'s own');
-  const kp = A.byId('kp').textContent;
-  ok(/^主销偏距：[+−]?\d+\.\d mm（(内偏|外偏|零位)）$/.test(kp),
-    'the hint adds the kingpin offset: ' + kp);
+  const kp = texts.filter((t) => /^主销偏距 /.test(t)).pop() || '';
+  ok(/^主销偏距 [+−]?\d+\.\d mm（(内偏|外偏|零位)）$/.test(kp),
+    'the stage marks the kingpin offset: ' + kp);
   near(parseFloat(kp.slice(5).replace('−', '-')), A.sb.__app.kpOffset(), .06,
     'and the kingpin offset is the solver\'s own');
-  ok(A.byId('trail').textContent === '', 'the front view hides the side-view trail hint');
+  const saiLbl = texts.filter((t) => /^主销内倾 /.test(t)).pop() || '';
+  ok(new RegExp('^主销内倾 ' + pose.sai.toFixed(2) + '°$').test(saiLbl),
+    'the kingpin itself is labelled with 主销内倾 and its angle: ' + saiLbl);
+  ok(!texts.some((t) => /^主销后倾 /.test(t)), 'the front view labels only the in-plane SAI on the kingpin');
+  ok(!texts.some((t) => /^主销拖距 /.test(t)), 'the front view hides the side-view trail marker');
 })();
 
 /* ---- 7. controls are built from the data ---- */
@@ -614,7 +620,9 @@ A.plots.forEach(function (c, i) {
   ok(/Scrub/.test(sd) && /向外/.test(sd) && /向内/.test(sd),
     '横向位移 help defines the Scrub zero, outward-positive sign and both directions');
   [['?v=side', '主销后倾/主销拖距'], ['?v=top', '前轮前束'],
-   ['?dbg=1&susp=rear&v=top', '后桥推力角'], ['?dbg=1&susp=rear&v=side', '侧视曲线（待定义）']]
+   ['?dbg=1&susp=rear', '左右车轮外倾角/后桥横向位移'],
+   ['?dbg=1&susp=rear&v=top', '后桥推进角'],
+   ['?dbg=1&susp=rear&v=side', '后桥纵向位移']]
     .forEach(function (row) {
       const T = boot(row[0]);
       const cs = T.byId('plots').querySelectorAll('.cell');
@@ -651,8 +659,8 @@ A.plots.forEach(function (c, i) {
     const T = boot(row[0]), W = T.sb.__app;
     near(W.kpOffset(), row[1], 0.02, row[0] + ': kingpin offset = ' + row[1] + ' mm');
     near(W.trail(), row[2], 0.02, row[0] + ': trail = ' + row[2] + ' mm');
-    ok(T.byId('kp').textContent.indexOf(row[3]) >= 0,
-      row[0] + ': the front hint names the kingpin offset direction: ' + T.byId('kp').textContent);
+    ok(!T.byId('kp') && !T.byId('read') && !T.byId('len') && !T.byId('scrub') && !T.byId('trail'),
+      row[0] + ': the old bottom readout block is gone');
     const label = T.stage.rec.ops.filter((o) => o.type === 'text' && /^主销偏距 /.test(o.text))[0];
     ok(!!label && label.text.indexOf(row[3]) >= 0,
       row[0] + ': the front stage marks the kingpin offset at the ground: ' + (label && label.text));
@@ -667,11 +675,9 @@ A.plots.forEach(function (c, i) {
     const T = boot(row[0]), W = T.sb.__app;
     near(W.rel(), row[1], 0.05, row[0] + ': lift lands on ' + row[1] + ' mm');
     near(W.scrub(), row[2], 0.03, row[0] + ': scrub = ' + row[2] + ' mm');
-    ok(T.byId('scrub').textContent.indexOf(row[3]) >= 0,
-      row[0] + ': the hint names the direction: ' + T.byId('scrub').textContent);
     const label = T.stage.rec.ops.filter((o) => o.type === 'text' && /^Scrub /.test(o.text))[0];
     ok(!!label && label.text.indexOf(row[3]) >= 0,
-      row[0] + ': the front stage marks the scrub at the contact patch: ' + (label && label.text));
+      row[0] + ': the front stage marks the scrub and its direction: ' + (label && label.text));
   });
   const side = boot('?v=side');
   ok(!side.stage.rec.ops.some((o) => o.type === 'text' && /^Scrub /.test(o.text)),
@@ -681,17 +687,20 @@ A.plots.forEach(function (c, i) {
   const trLabel = side.stage.rec.ops.filter((o) => o.type === 'text' && /^主销拖距 /.test(o.text))[0];
   ok(!!trLabel && /正拖距/.test(trLabel.text),
     '侧视 marks the mechanical trail on the ground: ' + (trLabel && trLabel.text));
-  ok(/^主销拖距：[+−]?\d+\.\d mm（正拖距|负拖距|零拖距）$/.test(side.byId('trail').textContent),
-    '侧视 adds the trail readout: ' + side.byId('trail').textContent);
-  ok(side.byId('scrub').textContent === '' && side.byId('kp').textContent === '',
-    '侧视 hides the front-only scrub and kingpin-offset hints');
+  ok(!side.stage.rec.ops.some((o) => o.type === 'text' && /^Scrub |^主销偏距 /.test(o.text)),
+    '侧视 hides the front-only scrub and kingpin-offset markers');
+  const casLbl = side.stage.rec.ops.filter((o) => o.type === 'text' && /^主销后倾 /.test(o.text)).pop();
+  ok(!!casLbl && casLbl.text === '主销后倾 ' + side.sb.__app.wb.solve(side.sb.__app.st.th).caster.toFixed(2) + '°',
+    '侧视 labels the kingpin with 主销后倾 and its angle: ' + (casLbl && casLbl.text));
+  ok(!side.byId('trail') && !side.byId('scrub') && !side.byId('kp'),
+    '侧视 has no bottom metric readout block');
   ok(side.sb.__app.curves().join('/') === 'caster_deg/trail_mm' &&
      !side.sb.__app.curves().some((k) => k === 'scrub_mm'),
     'and its chart row pairs caster with trail: ' + side.sb.__app.curves().join(' '));
   const top = boot('?v=top');
-  ok(top.byId('sr false') === null && top.byId('scrub').textContent === '' &&
-     top.byId('kp').textContent === '' && top.byId('trail').textContent === '',
-    '俯视 hides every ground-plane metric hint');
+  ok(top.byId('sr false') === null && !top.byId('scrub') && !top.byId('kp') && !top.byId('trail') &&
+     !top.stage.rec.ops.some((o) => o.type === 'text' && /^Scrub |^主销偏距 |^主销拖距 /.test(o.text)),
+    '俯视 hides every ground-plane metric marker');
   const iso = boot('?v=iso');
   ok(!iso.stage.rec.ops.some((o) => o.type === 'text' && /主销偏距|主销拖距|^Scrub /.test(o.text)),
     '三维 draws no kingpin-offset, trail or scrub marker');
@@ -727,11 +736,15 @@ ok(stray.length === 0, 'no canvas label falls outside the stage' +
   D.stage.fire('pointerdown', { pointerId: 1, clientX: 300, clientY: 400 });
   D.stage.fire('pointermove', { pointerId: 1, clientX: 300, clientY: 340 });   // 60 px up
   const rel1 = E.rel();
-  ok(rel1 > rel0 + 20, 'dragging the model up lifts the wheel ' + (rel1 - rel0).toFixed(1) + ' mm');
+  near(rel1, rel0 + 60 / E.railGeom().pmm, 0.1,
+    'dragging the model uses the rail scale, so 60 px is precise, not saturated');
+  ok(rel1 > rel0 + 20 && rel1 < E.domain[1], 'dragging the model up lifts the wheel ' +
+    (rel1 - rel0).toFixed(1) + ' mm without jumping to the stop');
   const y1 = thumbOf(D.stage.rec.ops).path[0].y;
   ok(y1 < y0 - 20, 'and the rail thumb runs with it, ' + (y0 - y1).toFixed(1) + ' px');
-  ok(/^轮心行程：\+/.test(D.byId('read').textContent),
-    'the travel readout goes positive on bump-up: ' + D.byId('read').textContent);
+  const dragLbl = D.stage.rec.ops.filter((o) => o.type === 'text' && /^轮心行程 /.test(o.text)).pop();
+  ok(dragLbl && /^轮心行程 \+/.test(dragLbl.text),
+    'the wheel-centre travel label goes positive on bump-up: ' + (dragLbl && dragLbl.text));
   [1400, 2400, 3400, 4400].forEach((y) =>
     D.stage.fire('pointermove', { pointerId: 1, clientX: 300, clientY: y }));
   const relA = E.rel();
@@ -912,8 +925,8 @@ ok(stray.length === 0, 'no canvas label falls outside the stage' +
     'rear 三维 hides both tyres and spokes: ' + isoRFaces + ' vs ' + fullR + ' faces with wheels');
   ok(ops2.some((o) => o.type === 'text' && /三维 · 正交 45°/.test(o.text)),
     'the rear stage is captioned 三维 · 正交 45°');
-  ok(!ops2.some((o) => o.type === 'text' && /外倾 |后桥推力角|接地面|行驶方向/.test(o.text)),
-    'rear 三维 draws no camber/thrust wedge, horizon or plan datum');
+  ok(!ops2.some((o) => o.type === 'text' && /外倾 |后桥推进角|接地面|前进方向/.test(o.text)),
+    'rear 三维 draws no camber/propulsion wedge, horizon or plan datum');
   const ACC = themeVars('gold')['--accent'], ALT = themeVars('gold')['--alt'];
   const dots = ops2.filter((o) => o.type === 'fill' && o.path.length === 1 && o.path[0].r === 3.4);
   ok(dots.length === 2 && dots.some((d) => d.style === ACC) && dots.some((d) => d.style === ALT),
@@ -955,9 +968,15 @@ ok(stray.length === 0, 'no canvas label falls outside the stage' +
 /* ---- 12b. 后悬架: five-link live axle, two travel rails, its own charts ---- */
 {
   const R = boot('?dbg=1'), T = R.sb.__app;
-  const ab = R.byId('axle').children;
+  const ab = R.byId('axle').children, axEl = R.byId('axle');
   ok(ab.length === 2 && ab[0].textContent === '前悬架' && ab[1].textContent === '后悬架',
-    'the header carries the 前悬架/后悬架 switch: ' + ab.map((b) => b.textContent).join(' '));
+    'the 悬架几何动态展示 heading carries the 前悬架/后悬架 switch: ' + ab.map((b) => b.textContent).join(' '));
+  ok(axEl.parent && axEl.parent.className === 'mh' && axEl.parent.parent &&
+     axEl.parent.parent.attrs.id === 'motion',
+    'the 前悬架/后悬架 switch sits at the top-right of the 悬架几何动态展示 card');
+  ok(/\.mh\s*\{[^}]*justify-content:\s*space-between/.test(cssText) &&
+     /\.mh\s*\{[^}]*align-items:\s*center/.test(cssText),
+    'the heading row is flex space-between so the switch hugs the right edge');
   ok(ab[0].className === 'on' && T.susp() === 'front', '前悬架 starts active');
   const n0 = R.stage.rec.ops.length, soft0 = R.soft.rec.fill;
   ab[1].onclick();
@@ -982,7 +1001,12 @@ ok(stray.length === 0, 'no canvas label falls outside the stage' +
   const pose = T.rear.pose(), ref = T.rear.reference;
   near(pose.camberL, ref.camber_L_deg, .001, 'factory left camber matches the scan fit');
   near(pose.camberR, ref.camber_R_deg, .001, 'factory right camber matches the scan fit');
-  near(pose.thrust, ref.thrust_deg, .001, 'factory thrust angle matches the scan fit');
+  near(pose.thrust, ref.thrust_deg, .001, 'factory propulsion angle matches the scan fit');
+  const ra = T.rear.align;
+  ok(ra && ra.camber_deg.target_deg === 0 && ra.camber_deg.tol_deg === 0.5 &&
+     ra.toe_deg.target_deg === 0 && ra.toe_deg.tol_deg === 0.5 &&
+     ra.thrust_deg.target_deg === 0 && ra.thrust_deg.tol_deg === 0.25,
+    '后悬架 reference specs: camber 0°±30′ / toe 0°±30′ / propulsion 0′±15′');
   near(pose.track, ref.track_mm, .01, 'factory track reads the scanned 1610 mm');
   near(pose.shockL, ref.shock_L_mm, .01, 'and the damper eye-to-eye the scanned 493.6 mm');
 
@@ -1013,22 +1037,35 @@ ok(stray.length === 0, 'no canvas label falls outside the stage' +
 
   const lr = R.byId('live').querySelectorAll('.r').map((r) => ({
     i: r.querySelector('i').textContent, b: r.querySelector('b').textContent,
-    e: r.querySelector('em').textContent }));
-  ok(lr.map((x) => x.i).join('/') === '左轮外倾/右轮外倾/后桥推力角/轮距',
+    e: r.querySelector('em').textContent, c: r.querySelector('em').className }));
+  ok(lr.map((x) => x.i).join('/') ===
+     '左轮外倾/右轮外倾/左轮前束/右轮前束/后桥推进角/轮距',
     'the live panel now reads ' + lr.map((x) => x.i).join('/'));
-  ok(/^左轮行程：[+−]\d{3}\.\dmm$/.test(R.byId('read').textContent) &&
-     /^右轮行程：[+−]\d{3}\.\dmm$/.test(R.byId('len').textContent),
-    'the two travel readouts name their wheel: ' + R.byId('read').textContent + ' / ' +
-    R.byId('len').textContent);
+  ok(rops().some((o) => o.type === 'text' && /^左轮行程 [+−]\d{3}\.\dmm$/.test(o.text)) &&
+     rops().some((o) => o.type === 'text' && /^右轮行程 [+−]\d{3}\.\dmm$/.test(o.text)),
+    'the wheel-centre labels name each wheel and its travel');
+  ok(rops().some((o) => o.type === 'text' && o.text === '后桥横向位移 0.0 mm（原位）'),
+    '后视 labels the axle lateral displacement at the centre line');
   near(parseFloat(lr[0].b), pose.camberL, .006, '左轮外倾 follows the solver');
   near(parseFloat(lr[1].b), pose.camberR, .006, '右轮外倾 follows the solver');
-  near(parseFloat(lr[2].b), pose.thrust, .006, '后桥推力角 follows the solver');
-  near(parseFloat(lr[3].b), pose.track, .06, '轮距 follows the solver');
-  const pnum = (s) => parseFloat(String(s).replace('−', '-'));
-  near(pnum(lr[2].e), pose.thrust - ref.thrust_deg, .006, 'and prints its deviation from the scan');
+  near(parseFloat(lr[2].b), pose.toeL, .006, '左轮前束 follows the solver');
+  near(parseFloat(lr[3].b), pose.toeR, .006, '右轮前束 follows the solver');
+  near(parseFloat(lr[4].b), pose.thrust, .006, '后桥推进角 follows the solver');
+  near(parseFloat(lr[5].b), pose.track, .06, '轮距 follows the solver');
+  const minText = (v) => { const d = v * 60; return (d >= 0 ? '+' : '−') + Math.abs(d).toFixed(0) + '′'; };
+  ok(lr[0].e === minText(pose.camberL) && lr[1].e === minText(pose.camberR) &&
+     lr[2].e === minText(pose.toeL) && lr[3].e === minText(pose.toeR) &&
+     lr[4].e === minText(pose.thrust),
+    'rear angle deviations print in arc-minutes from the 0 datum: ' +
+    [0, 1, 2, 3, 4].map((i) => lr[i].e).join(' / '));
+  ok(lr.slice(0, 5).every((x) => x.c === 'ok') && lr[5].c === '',
+    'factory rear angles all sit inside the 0°±30′ / 0′±15′ specs, track keeps its scan delta');
+  near(parseFloat(String(lr[5].e).replace('−', '-')), pose.track - ref.track_mm, .06,
+    'and track prints its deviation from the scanned 1610 mm');
 
-  ok(T.curves().join('/') === 'camber', '后视 charts both wheel cambers: ' + T.curves().join(' '));
-  ok(R.plots.length === 1, 'one full-width canvas carries the pair');
+  ok(T.curves().join('/') === 'camber/lateral', '后视 charts both wheel cambers and lateral displacement: ' +
+    T.curves().join(' '));
+  ok(R.plots.length === 2, 'two side-by-side canvases carry camber and lateral shift');
   const co = R.plots[0].rec.ops;
   const lines = co.filter((o) => o.type === 'stroke' && o.path.length > 60);
   ok(lines.length === 2 && lines.some((l) => l.style === ACC) && lines.some((l) => l.style === ALT),
@@ -1039,9 +1076,33 @@ ok(stray.length === 0, 'no canvas label falls outside the stage' +
   ok(co.some((o) => o.type === 'text' && /mm$/.test(o.text)) &&
      co.filter((o) => o.type === 'text' && /°$/.test(o.text)).length >= 3,
     'both axes carry units and the angle ticks are labelled');
+  const bandR0 = co.filter((x) => x.type === 'fillRect')[0];
+  ok(!!bandR0 && bandR0.h > 0, 'rear camber chart shades the 0°±30′ tolerance band');
+  ok(co.some((x) => x.type === 'stroke' && x.dash && x.dash.join() === '4,4' &&
+    x.path.length === 2 && x.path[0].y === x.path[1].y),
+    'rear camber chart draws the zero target line dashed');
   const sp0 = R.plots[0].parent.querySelector('.spec');
-  ok(/左/.test(sp0.innerHTML) && /右/.test(sp0.innerHTML) && /轮高差/.test(sp0.innerHTML),
-    'the caption prints both cambers and the difference');
+  ok(/左/.test(sp0.innerHTML) && /右/.test(sp0.innerHTML) && /轮高差/.test(sp0.innerHTML) &&
+     /标准 <i>0° ± 30′<\/i>/.test(sp0.innerHTML) &&
+     sp0.innerHTML.indexOf('偏差 ' + minText(pose.camberL)) >= 0 &&
+     sp0.innerHTML.indexOf('偏差 ' + minText(pose.camberR)) >= 0 &&
+     /class="ok"/.test(sp0.innerHTML),
+    'the caption prints both cambers, difference, 0°±30′ spec and coloured deviation');
+  const cl = R.plots[1].rec.ops;
+  const latLine = cl.filter((o) => o.type === 'stroke' && o.path.length > 60);
+  ok(latLine.length === 1 && latLine[0].style === ACC,
+    '后视 lateral chart draws one accent displacement curve');
+  ok(!cl.some((x) => x.type === 'fillRect'), 'lateral displacement has no tolerance band');
+  ok(cl.some((x) => x.type === 'stroke' && x.dash && x.dash.join() === '4,4' &&
+    x.path.length === 2 && x.path[0].y === x.path[1].y),
+    'lateral chart draws the factory zero line dashed');
+  ok(R.plots[1].parent.querySelector('.ph span').textContent === '后桥横向位移' &&
+     cl.some((o) => o.type === 'text' && /mm$/.test(o.text)),
+    'lateral chart is titled 后桥横向位移 with millimetre ticks');
+  const spL = R.plots[1].parent.querySelector('.spec');
+  ok(spL.innerHTML.indexOf('0.0 mm') >= 0 && spL.innerHTML.indexOf('原位') >= 0 &&
+     spL.innerHTML.indexOf('右移为正') >= 0 && spL.innerHTML.indexOf('零线=原厂') >= 0,
+    'lateral caption prints the value, direction and sign convention: ' + spL.innerHTML);
   const noBad0 = R.stage.rec.bad.concat(R.soft.rec.bad,
     [].concat.apply([], R.plots.map((x) => x.rec.bad)));
   ok(noBad0.length === 0, 'every colour in 后悬架 mode parses: ' + noBad0.slice(0, 3).join(' | '));
@@ -1054,9 +1115,11 @@ ok(stray.length === 0, 'no canvas label falls outside the stage' +
   ok(t1.L > 20 && Math.abs(t1.R) < 1e-9, 'dragging the left rail lifts only the left wheel: L=' +
     t1.L.toFixed(1) + ' R=' + t1.R.toFixed(1));
   near(t1.L, 50 / gL.pmm, .05, 'and follows the finger pixel for pixel');
-  ok(/^左轮行程：\+/.test(R.byId('read').textContent) &&
-     /^右轮行程：\+000\.0mm$/.test(R.byId('len').textContent),
-    'only the left readout moves: ' + R.byId('read').textContent + ' / ' + R.byId('len').textContent);
+  const dragTxt = R.stage.rec.ops.filter((o) => o.type === 'text').map((o) => o.text);
+  ok(dragTxt.filter((t) => /^左轮行程 \+/.test(t)).length > 0 &&
+     dragTxt[dragTxt.length - 1] !== undefined &&
+     dragTxt.some((t) => t === '右轮行程 +000.0mm'),
+    'only the left wheel-centre travel label moves on a left-rail drag');
   R.stage.fire('pointerup', { pointerId: 1, clientX: gL.x, clientY: yL0 - 46 });
   const yR0 = T.rear.relY(gR, 0);
   R.stage.fire('pointerdown', { pointerId: 1, clientX: gR.x, clientY: yR0 + 4 });
@@ -1087,42 +1150,78 @@ ok(stray.length === 0, 'no canvas label falls outside the stage' +
   ok(thL3 && Math.abs(thL3.path[0].y - T.rear.relY(gL, ta.L)) < .01,
     'the left thumb ran up with its wheel');
 
-  /* 侧视: placeholder cell */
+  /* 侧视: longitudinal displacement */
   const nSide = R.stage.rec.ops.length;
   R.byId('views').children.filter((x) => x.dataset.v === 'side')[0].onclick();
   ok(T.st.view === 'side' && dot(T.cam().fwd, [0, 1, 0]) > .999, 'tapping 侧视 looks inboard');
-  ok(T.curves().join('/') === 'placeholder', '侧视 carries the placeholder cell: ' +
+  ok(T.curves().join('/') === 'longitudinal', '侧视 charts the axle longitudinal displacement: ' +
     T.curves().join(' '));
   const po = R.plots[0].rec.ops;
-  ok(po.some((o) => o.type === 'text' && /占位/.test(o.text)) &&
-     R.plots[0].parent.querySelector('.spec').innerHTML.indexOf('占位') >= 0,
-    'the placeholder is labelled and captions the damper lengths');
-  ok(po.some((o) => o.type === 'stroke'), 'and draws its dashed frame');
-  ok(!R.stage.rec.ops.slice(nSide).some((o) => o.type === 'text' && /外倾|推力角/.test(o.text)),
-    '侧视 draws no rear angle wedge');
+  ok(R.plots[0].parent.querySelector('.ph span').textContent === '后桥纵向位移' &&
+     R.plots[0].parent.querySelector('.spec').innerHTML.indexOf('后移为正') >= 0,
+    'the longitudinal chart is titled and notes its sign convention');
+  const lonLine = po.filter((o) => o.type === 'stroke' && o.path.length > 60);
+  ok(lonLine.length === 1 && lonLine[0].style === ACC && !po.some((x) => x.type === 'fillRect'),
+    'the longitudinal curve is a single accent line with no tolerance band');
+  const sideOps = R.stage.rec.ops.slice(nSide);
+  const lonLbl = sideOps.filter((o) => o.type === 'text' && /^后桥纵向位移 /.test(o.text)).pop();
+  ok(!!lonLbl && /^后桥纵向位移 [+−]\d+\.\d mm（(后移|前移|原位)）$/.test(lonLbl.text),
+    '侧视 labels the axle longitudinal displacement at the centre line: ' + (lonLbl && lonLbl.text));
+  ok(sideOps.some((o) => o.type === 'text' &&
+    /^轮心行程 左 [+−]\d{3}\.\dmm \/ 右 [+−]\d{3}\.\dmm$/.test(o.text)),
+    '侧视 combines both wheels into one hub-travel label');
+  ok(!sideOps.some((o) => o.type === 'text' && /外倾|推进角|后桥横向位移/.test(o.text)),
+    '侧视 draws no rear angle wedge or lateral displacement label');
 
-  /* 俯视: thrust angle */
+  /* 俯视: propulsion angle */
   const nTop = R.stage.rec.ops.length;
   R.byId('views').children.filter((x) => x.dataset.v === 'top')[0].onclick();
-  ok(T.st.view === 'top' && T.curves().join('/') === 'thrust', '俯视 charts the axle thrust angle');
+  ok(T.st.view === 'top' && T.curves().join('/') === 'thrust', '俯视 charts the axle propulsion angle');
   const ct = T.cam();
   ok(dot(ct.fwd, [0, 0, -1]) > .999 && dot(ct.up, [-1, 0, 0]) > .999,
     '俯视 still looks down with the nose up');
   const to = R.plots[0].rec.ops;
   ok(to.filter((o) => o.type === 'stroke' && o.path.length > 60 && o.style === ACC).length === 1,
-    'the thrust curve is a single accent polyline');
+    'the propulsion curve is a single accent polyline');
+  const bandTop = to.filter((x) => x.type === 'fillRect')[0];
+  ok(!!bandTop && bandTop.h > 0, 'front-view propulsion chart shades the 0′±15′ tolerance band');
+  ok(to.some((x) => x.type === 'stroke' && x.dash && x.dash.join() === '4,4' &&
+    x.path.length === 2 && x.path[0].y === x.path[1].y),
+    'front-view propulsion chart draws the zero target line dashed');
   ok(to.some((o) => o.type === 'text' && /mm$/.test(o.text)),
     'and the x axis still labels the wheel-height difference');
+  const spTop = R.plots[0].parent.querySelector('.spec');
+  ok(/标准 0′ ± 15′/.test(spTop.innerHTML) &&
+     spTop.innerHTML.indexOf('偏差 ' + minText(T.rear.pose().thrust)) >= 0 &&
+     /class="ok"/.test(spTop.innerHTML),
+    'the propulsion caption prints the 0′±15′ spec and coloured arc-minute deviation');
   const tap = R.stage.rec.ops.slice(nTop);
-  ok(tap.some((o) => o.type === 'text' && /后桥推力角 [+−]\d+\.\d\d°（放大 10×）/.test(o.text)),
-    'the plan view writes the thrust angle with its magnification');
-  const thrustLbl = tap.filter((o) => o.type === 'text' && /后桥推力角/.test(o.text)).pop();
-  ok(thrustLbl && thrustLbl.x > 0 && thrustLbl.x < SIZE.w && thrustLbl.y > 0 && thrustLbl.y < SIZE.h,
-    'and keeps the wedge label on stage at ' + (thrustLbl && thrustLbl.x.toFixed(0)) + ',' +
-    (thrustLbl && thrustLbl.y.toFixed(0)));
-  ok(tap.some((o) => o.type === 'text' && /行驶方向/.test(o.text)) &&
+  ok(tap.some((o) => o.type === 'text' && /后桥推进角 [+−]\d+\.\d\d°（放大 10×）/.test(o.text)),
+    'the plan view writes the propulsion angle with its magnification');
+  const propLbl = tap.filter((o) => o.type === 'text' && /后桥推进角/.test(o.text)).pop();
+  ok(propLbl && propLbl.x > 0 && propLbl.x < SIZE.w && propLbl.y > 0 && propLbl.y < SIZE.h,
+    'and keeps the wedge label on stage at ' + (propLbl && propLbl.x.toFixed(0)) + ',' +
+    (propLbl && propLbl.y.toFixed(0)));
+  ok(tap.some((o) => o.type === 'text' && /车辆前进方向/.test(o.text)) &&
      !tap.some((o) => o.type === 'text' && /接地面/.test(o.text)),
-    '俯视 drops the horizon for the straight-ahead datum');
+    '俯视 drops the horizon for the vehicle-forward datum');
+  const propBase = tap.filter((o) => o.type === 'stroke' && o.dash && o.dash.join() === '4,4' &&
+    o.path.length === 2 && Math.abs(o.path[0].x - o.path[1].x) < .01 &&
+    o.path[1].y < o.path[0].y).pop();
+  ok(!!propBase, '推进角基准线从后桥中点沿车辆前进方向（俯视屏幕向上）');
+  const propRay = propBase && tap.filter((o) => o.type === 'stroke' &&
+    o.path.length === 2 && o.style === ACC &&
+    Math.abs(o.path[0].x - propBase.path[0].x) < .01 &&
+    Math.abs(o.path[0].y - propBase.path[0].y) < .01).pop();
+  ok(!!propRay, '推进角标注射线从同一后桥中点出发');
+  if (propBase && propRay) {
+    const rx = propRay.path[1].x - propRay.path[0].x;
+    const ry = propRay.path[1].y - propRay.path[0].y;
+    const drawnDeg = Math.atan2(rx, -ry) * 180 / Math.PI;
+    ok(ry < 0, '标注射线指向车辆前进方向一侧（屏幕上方）');
+    near(drawnDeg / 10, T.rear.pose().thrust, .02,
+      '标注射线为后桥行驶方向，其与车辆前进方向的夹角即后桥推进角（放大 10×）');
+  }
   const strayR = R.stage.rec.ops.filter((o) => o.type === 'text' &&
     (o.x < -2 || o.x > SIZE.w + 2 || o.y < -6 || o.y > SIZE.h + 6));
   ok(strayR.length === 0, 'no rear stage label falls outside the stage' +
@@ -1133,7 +1232,8 @@ ok(stray.length === 0, 'no canvas label falls outside the stage' +
   const frontBtn = R.byId('views').children.filter((x) => x.dataset.v === 'front')[0];
   ok(frontBtn.textContent === '后视', 'the first view button reads 后视 in rear mode');
   frontBtn.onclick();
-  ok(T.curves().join('/') === 'camber' && T.st.view === 'front', '后视 brings the camber pair back');
+  ok(T.curves().join('/') === 'camber/lateral' && T.st.view === 'front',
+    '后视 brings camber and lateral displacement back');
   const nBack = R.stage.rec.ops.length;
   ab[0].onclick();
   ok(T.susp() === 'front' && ab[0].className === 'on' && ab[1].className === '',
@@ -1145,8 +1245,10 @@ ok(stray.length === 0, 'no canvas label falls outside the stage' +
   const back = R.byId('live').querySelectorAll('.r').map((r) => r.querySelector('i').textContent);
   ok(back.join('/') === '主销内倾/主销后倾/前轮外倾/前轮前束',
     'the four front readings are back: ' + back.join(' '));
-  ok(/^轮心行程：/.test(R.byId('read').textContent) && /^减震长度：/.test(R.byId('len').textContent),
-    'and so are the front readouts');
+  const frontBackOps = R.stage.rec.ops.slice(nBack);
+  ok(frontBackOps.some((o) => o.type === 'text' && /^轮心行程 [+−]\d{3}\.\dmm$/.test(o.text)) &&
+     !R.byId('read') && !R.byId('len') && !R.byId('hint'),
+    'the front wheel-centre travel label is back on the model');
   ok(dot(T.cam().fwd, [1, 0, 0]) > .999, '前视 looks rearward into the front axle again');
   const thumbBack = R.stage.rec.ops.slice(nBack).filter((o) => o.type === 'fill' &&
     o.path.length === 1 && o.path[0].r === T.thumbR).pop();
@@ -1185,6 +1287,10 @@ ok(stray.length === 0, 'no canvas label falls outside the stage' +
   const tickAt = (g, x1, x2, y) => S.stage.rec.ops.some((o) => o.type === 'stroke' &&
     o.path.length === 2 && Math.abs(o.path[0].y - y) < 0.01 && Math.abs(o.path[1].y - y) < 0.01 &&
     Math.abs(o.path[0].x - x1) < 0.01 && Math.abs(o.path[1].x - x2) < 0.01);
+  const lastText = (re) => {
+    const arr = S.stage.rec.ops.filter((o) => o.type === 'text' && re.test(o.text));
+    return arr.length ? arr[arr.length - 1].text : '';
+  };
   const ticksOk = T.rear.presets.every((p) => {
     const ty = T.rear.relY(gL, p.rel);
     return tickAt(gL, gL.x - 6, gL.x - 15, ty) && tickAt(gR, gR.x + 6, gR.x + 15, ty);
@@ -1196,14 +1302,14 @@ ok(stray.length === 0, 'no canvas label falls outside the stage' +
   S.stage.fire('pointermove', { pointerId: 1, clientX: gL.x, clientY: gL.bot + 30 });
   let t = T.rear.t();
   ok(t.L === -200 && t.R === 0 &&
-     S.byId('read').textContent === '左轮行程：−200.0mm' &&
-     S.byId('len').textContent === '右轮行程：+000.0mm',
-    'left rail reaches full droop: ' + S.byId('read').textContent + ' / ' + S.byId('len').textContent);
+     lastText(/^左轮行程 /) === '左轮行程 −200.0mm' &&
+     lastText(/^右轮行程 /) === '右轮行程 +000.0mm',
+    'left rail reaches full droop: ' + lastText(/^左轮行程 /) + ' / ' + lastText(/^右轮行程 /));
   S.stage.fire('pointermove', { pointerId: 1, clientX: gL.x, clientY: gL.top - 30 });
   t = T.rear.t();
   let p = T.rear.pose();
-  ok(t.L === 200 && t.R === 0 && S.byId('read').textContent === '左轮行程：+200.0mm',
-    'then the full +200 mm bump: ' + S.byId('read').textContent);
+  ok(t.L === 200 && t.R === 0 && lastText(/^左轮行程 /) === '左轮行程 +200.0mm',
+    'then the full +200 mm bump: ' + lastText(/^左轮行程 /));
   ok(p.heightError < 1e-3 && p.linkError < 20 && isFinite(p.thrust) && p.shockL < p.shockR,
     'the solver holds the extended pose: linkErr=' + p.linkError.toFixed(1) +
     ' mm, heightErr=' + p.heightError.toFixed(4) + ' mm');
@@ -1213,22 +1319,22 @@ ok(stray.length === 0, 'no canvas label falls outside the stage' +
   S.stage.fire('pointermove', { pointerId: 1, clientX: gR.x, clientY: gR.bot + 30 });
   t = T.rear.t();
   ok(t.R === -200 && t.L === 200 &&
-     S.byId('len').textContent === '右轮行程：−200.0mm',
-    'the right rail drags independently to ' + S.byId('len').textContent);
+     lastText(/^右轮行程 /) === '右轮行程 −200.0mm',
+    'the right rail drags independently to ' + lastText(/^右轮行程 /));
   S.stage.fire('pointerup', { pointerId: 1, clientX: gR.x, clientY: gR.bot + 30 });
 
   /* tapping a pill glides both rails to that ride height and relights it */
   lb[0].onclick(); S.sb.flushRaf();
   t = T.rear.t();
   ok(Math.abs(t.L) < 0.1 && Math.abs(t.R) < 0.1 &&
-     S.byId('read').textContent === '左轮行程：+000.0mm' &&
-     S.byId('len').textContent === '右轮行程：+000.0mm',
+     lastText(/^左轮行程 /) === '左轮行程 +000.0mm' &&
+     lastText(/^右轮行程 /) === '右轮行程 +000.0mm',
     '原厂 returns both wheels to zero');
   lb[8].onclick(); S.sb.flushRaf();
   t = T.rear.t();
   ok(Math.abs(t.L + 63.5) < 0.1 && Math.abs(t.R + 63.5) < 0.1 &&
-     S.byId('read').textContent === '左轮行程：−063.5mm' &&
-     S.byId('len').textContent === '右轮行程：−063.5mm',
+     lastText(/^左轮行程 /) === '左轮行程 −063.5mm' &&
+     lastText(/^右轮行程 /) === '右轮行程 −063.5mm',
     '2.5″ glides both wheels to −63.5 mm');
   ok(lb[3].className === 'on' && lb[8].className === 'r on' &&
      lb.filter((b) => /(^|\s)on(\s|$)/.test(b.className)).length === 2,
@@ -1257,11 +1363,16 @@ ok(stray.length === 0, 'no canvas label falls outside the stage' +
   const cv = axisVals(CR.plots[0].rec);
   ok(cv.length >= 3 && cv.every((v) => Math.abs(v) <= 10) && Math.max.apply(null, cv.map(Math.abs)) >= 6,
     '后视 camber axis spans the ±7° roll: ' + cv.map((v) => v.toFixed(2)).join(' / '));
+  const latTicks = CR.plots[1].rec.ops.filter((o) => o.type === 'text' && /^[+−]?\d+\.\dmm$/.test(o.text))
+    .map((o) => parseFloat(o.text.replace('−', '-')));
+  ok(latTicks.length >= 3 && latTicks.every((v) => Math.abs(v) < 30) &&
+     Math.max.apply(null, latTicks.map(Math.abs)) > 1,
+    '后视 lateral axis carries millimetre ticks: ' + latTicks.map((v) => v.toFixed(1)).join(' / '));
 }
 
 /* ---- 12c. rear mode boots straight from the deep link in both themes ---- */
-[['?susp=rear', 'front', 'gold', 'camber', '后视'],
- ['?susp=rear&v=side', 'side', 'gold', 'placeholder', '侧视'],
+[['?susp=rear', 'front', 'gold', 'camber/lateral', '后视'],
+ ['?susp=rear&v=side', 'side', 'gold', 'longitudinal', '侧视'],
  ['?susp=rear&v=top&theme=green', 'top', 'green', 'thrust', '俯视']].forEach((c) => {
   let S;
   try { S = boot(c[0]); } catch (e) { ok(false, c[4] + ': rear boot threw ' + e.message); return }
@@ -1278,7 +1389,9 @@ ok(stray.length === 0, 'no canvas label falls outside the stage' +
     .map((b) => b.dataset.v).join();
   ok(on === c[1], c[4] + ': active view = ' + on);
   ok(S.byId('live').querySelectorAll('.r').map((r) => r.querySelector('i').textContent).join('/') ===
-     '左轮外倾/右轮外倾/后桥推力角/轮距', c[4] + ': the rear live rows are written');
+     '左轮外倾/右轮外倾/左轮前束/右轮前束/后桥推进角/轮距' &&
+     S.byId('live').querySelectorAll('.r').length === 6,
+    c[4] + ': the rear live rows are written');
   ok(S.byId('lifts').children.length === 10 &&
      S.byId('lifts').children.slice(0, 5).map((b) => b.textContent).join('/') ===
        '原厂/1.5″/2.0″/2.5″/3.0″' &&
@@ -1288,9 +1401,14 @@ ok(stray.length === 0, 'no canvas label falls outside the stage' +
     c[4] + ': both rails carry their five ride-height pills');
   ok(S.byId('lifts').children.filter((b) => /(^|\s)on(\s|$)/.test(b.className)).length === 2,
     c[4] + ': factory lights one pill per rail');
-  ok(/^左轮行程：\+000\.0mm$/.test(S.byId('read').textContent) &&
-     /^右轮行程：\+000\.0mm$/.test(S.byId('len').textContent),
-    c[4] + ': both travel readouts start at factory');
+  const stTxt = S.stage.rec.ops.filter((o) => o.type === 'text').map((o) => o.text);
+  if (c[1] === 'side') {
+    ok(stTxt.some((t) => /^轮心行程 左 \+000\.0mm \/ 右 \+000\.0mm$/.test(t)),
+      c[4] + ': the combined hub-travel label starts at factory');
+  } else {
+    ok(stTxt.indexOf('左轮行程 +000.0mm') >= 0 && stTxt.indexOf('右轮行程 +000.0mm') >= 0,
+      c[4] + ': both hub-travel labels start at factory');
+  }
   if (c[2] === 'green') {
     ok(S.stage.rec.ops.some((o) => String(o.style).indexOf(HUES.green.arm) >= 0),
       c[4] + ': 白绿 swaps the rear link overlay to rgb(' + HUES.green.arm + ')');
@@ -1406,9 +1524,10 @@ ok(stray.length === 0, 'no canvas label falls outside the stage' +
   const cls3 = S.byId('live').querySelectorAll('.r').map((r) => r.querySelector('em').className);
   ok(cls3.join() === 'ok,ok,ok,no',
     '1.5″ with both eccentrics at the stops: SAI/caster/camber green, toe red');
-  ok(S.byId('read').textContent === '轮心行程：−038.1mm' &&
+  const stLbl = S.stage.rec.ops.filter((o) => o.type === 'text' && /^轮心行程 /.test(o.text)).pop();
+  ok(stLbl && stLbl.text === '轮心行程 −038.1mm' &&
      S.byId('lifts').children[1].className === 'on',
-    'the stage readout and 1.5″ pill stay in step: ' + S.byId('read').textContent);
+    'the wheel-centre label and 1.5″ pill stay in step: ' + (stLbl && stLbl.text));
 
   /* One more inch: caster can no longer be brought back into the band. */
   lifts[2].onclick();
@@ -1453,7 +1572,8 @@ ok(stray.length === 0, 'no canvas label falls outside the stage' +
   near(W.adj.sf(), 9.39, 0.001, '?sf=9.39 reopens the front eccentric');
   near(W.adj.sr(), -9.26, 0.001, '?sr=-9.26 reopens the rear eccentric');
   near(parseFloat(D.byId('adjF').value), 9.39, 0.001, 'and the slider takes that value');
-  near(D.byId('read').textContent === '轮心行程：−038.1mm' ? -38.1 : NaN, -38.1, 0.05,
+  const dLbl = D.stage.rec.ops.filter((o) => o.type === 'text' && /^轮心行程 /.test(o.text)).pop();
+  near(dLbl && dLbl.text === '轮心行程 −038.1mm' ? -38.1 : NaN, -38.1, 0.05,
     'deep link with lift=1.5 lands on the same wheel height');
   const dp = W.wb.solve(W.st.th);
   near(dp.sai, 12.7196, 0.01, 'deep-linked shifted pose reproduces SAI');

@@ -16,9 +16,10 @@ var SCRUB_KEY = 'scrub_mm', KP_OFFSET_KEY = 'kp_offset_mm', TRAIL_KEY = 'trail_m
 var VIEW_CURVES = { front: ['sai_deg', 'camber_deg', SCRUB_KEY, KP_OFFSET_KEY],
                     side: ['caster_deg', TRAIL_KEY],
                     top: ['toe_deg'], iso: ['sai_deg', 'camber_deg'] };
-var REAR_VIEW_CURVES = { top: ['thrust'], side: ['placeholder'],
-                         front: ['camber'], iso: ['camber'] };
-var R_TITLE = { camber: '左右车轮外倾角', placeholder: '侧视曲线（待定义）', thrust: '后桥推力角' };
+var REAR_VIEW_CURVES = { top: ['thrust'], side: ['longitudinal'],
+                         front: ['camber', 'lateral'], iso: ['camber'] };
+var R_TITLE = { camber: '左右车轮外倾角', lateral: '后桥横向位移',
+                longitudinal: '后桥纵向位移', thrust: '后桥推进角' };
 var NAME = {};
 CURVES.forEach(function (c) { NAME[c[0]] = c[1]; });
 NAME[SCRUB_KEY] = '横向位移';
@@ -66,14 +67,19 @@ var HELP = {
     low: '两侧外倾不足（负外倾过大）：弯道外侧轮胎支撑变弱，后轴侧向稳定性下降，内侧胎面磨损加快。'
   },
   thrust: {
-    intro: '后桥推力角是后轴推力线与车辆中心线的夹角；推力角偏离零位会让车尾朝一侧偏置。',
-    high: '正推力角过大：车尾向一侧偏，方向盘需要歪着才能走直线，轮胎偏磨并影响高速稳定性。',
-    low: '负推力角绝对值过大：同样会造成跑偏、方向盘不正和轮胎异常磨损；接近零位最理想。'
+    intro: '后桥推进角是后桥行驶方向与车辆前进方向的夹角；推进角偏离零位会让车尾朝一侧偏置。',
+    high: '正推进角过大（后桥行驶方向偏右）：直线行驶时车尾会被带向一侧，方向盘需要歪着修正，轮胎偏磨并影响高速稳定性。',
+    low: '负推进角绝对值过大（后桥行驶方向偏左）：同样会造成跑偏、方向盘不正和轮胎异常磨损；接近零位最理想。'
   },
-  placeholder: {
-    intro: '后悬架侧视曲线尚未定义参数，当前仅显示左右减震长度占位。',
-    high: '暂无定义。',
-    low: '暂无定义。'
+  lateral: {
+    intro: '后桥横向位移是后桥中心相对原厂位置在车辆横向（左右）的偏移量；右移为正、左移为负，主要随左右轮高差与车身侧倾变化。',
+    high: '横向位移过大（后桥明显偏向一侧）：车轮在轮拱内偏置，轮胎与车身间隙不均，侧倾时车尾横向晃动、循迹性下降。',
+    low: '反向横向位移过大（后桥偏向另一侧）：同样会造成两侧间隙不均、胎面偏磨，过弯或单侧起伏时车尾不稳定。'
+  },
+  longitudinal: {
+    intro: '后桥纵向位移是后桥中心相对原厂位置在车辆纵向（前后）的偏移量；后移为正、前移为负，随车轮上下跳动及后桥俯仰变化。',
+    high: '后移过大：后轴相对车身向后偏，轴距与传动系夹角变化，传动轴工作角变大、振动和万向节磨损增加，制动与过弯时后轴稳定性变差。',
+    low: '前移过大：后轴相对车身向前偏，同样改变轴距和传动轴夹角，压缩行程中后轮易与轮拱干涉，车尾循迹与舒适性下降。'
   }
 };
 function scrubWord(v) { return Math.abs(v) < .05 ? '原位' : v > 0 ? '外移' : '内移'; }
@@ -85,6 +91,9 @@ function kpOffsetWord(v) { return Math.abs(v) < .05 ? '零位' : v > 0 ? '内偏
 function trailWord(v) { return Math.abs(v) < .05 ? '零拖距' : v > 0 ? '正拖距' : '负拖距'; }
 function metricText(v) { return (Math.abs(v) < .05 ? '0.0' : signed(v, 1)) + ' mm'; }
 function mmTick(v) { return (Math.abs(v) < .05 ? '0.0' : signed(v, 1)) + 'mm'; }
+function dispText(v) { return (Math.abs(v) < .05 ? '0.0' : signed(v, 1)) + ' mm'; }
+function rearLateralWord(v) { return Math.abs(v) < .05 ? '原位' : v > 0 ? '右移' : '左移'; }
+function rearLongWord(v) { return Math.abs(v) < .05 ? '原位' : v > 0 ? '后移' : '前移'; }
 
 function Charts(st) {
   this.st = st;
@@ -103,12 +112,13 @@ C.series = function () { return this.st.series(); };
 C.rearSeries = function () {
   if (this.RSER) return this.RSER;
   var st = this.st, axle = st.axle, range = st.RANGE || [-200, 200];
-  var n = 81, d = [], s = { camberL: [], camberR: [], thrust: [] };
+  var n = 81, d = [], s = { camberL: [], camberR: [], thrust: [], lateral: [], longitudinal: [] };
   for (var i = 0; i < n; i++) {
     var diff = range[0] + (range[1] - range[0]) * i / (n - 1);
     var p = axle.solve(diff / 2, -diff / 2);
     d.push(diff);
     s.camberL.push(p.camberL); s.camberR.push(p.camberR); s.thrust.push(p.thrust);
+    s.lateral.push(p.d[1]); s.longitudinal.push(p.d[0]);
   }
   return (this.RSER = { d: d, s: s });
 };
@@ -120,9 +130,20 @@ C.keys = function () {
 };
 
 function specText(a) {
-  return a.as_minutes ? Math.round(a.target_deg * 60) + '′ ± ' + Math.round(a.tol_deg * 60) + '′'
-                      : a.target_deg.toFixed(1) + '° ± ' + a.tol_deg.toFixed(1) + '°';
+  if (a.as_minutes) {
+    var tolMin = Math.round(a.tol_deg * 60);
+    if (a.target_unit === 'deg') {
+      return (Math.round(a.target_deg * 10) / 10) + '° ± ' + tolMin + '′';
+    }
+    return Math.round(a.target_deg * 60) + '′ ± ' + tolMin + '′';
+  }
+  return a.target_deg.toFixed(1) + '° ± ' + a.tol_deg.toFixed(1) + '°';
 }
+function alignDelta(a, v) {
+  var d = v - a.target_deg;
+  return a.as_minutes ? signed(d * 60, 0) + '′' : signed(d, 2) + '°';
+}
+function alignOk(a, v) { return Math.abs(v - a.target_deg) <= a.tol_deg + 1e-9; }
 
 /**
  * cell = { ctx, w, h } - the page owns the backing-store size and the dpr transform, so the plot
@@ -404,36 +425,53 @@ C.rearOne = function (cell, key, pose, x, w) {
   c.fillStyle = P.txt;
   c.fillText(R_TITLE[key] || '', 0, 17);
   this.helpBtn(c, key, w, x, 0);
-  if (key === 'placeholder') { this.placeholder(c, pose, w, h); c.restore(); return; }
 
   var S = this.rearSeries(), series, cols, i, j;
+  var isDisp = key === 'lateral' || key === 'longitudinal';
   if (key === 'camber') {
     series = [S.s.camberL, S.s.camberR]; cols = [P.accent, P.alt];
+  } else if (key === 'lateral') {
+    series = [S.s.lateral]; cols = [P.accent];
+  } else if (key === 'longitudinal') {
+    series = [S.s.longitudinal]; cols = [P.accent];
   } else {
     series = [S.s.thrust]; cols = [P.accent];
   }
   var x0 = 38, x1 = w - 10, y0 = 28, y1 = h - 52;
+  var a = isDisp ? null : (st.RSPEC || {})[key === 'camber' ? 'camber_deg' : 'thrust_deg'];
+  var band = isDisp ? null : [a.target_deg - a.tol_deg, a.target_deg + a.tol_deg];
+  var ref = isDisp ? 0 : a.target_deg;
   var lo = 1e9, hi = -1e9;
   for (i = 0; i < series.length; i++) for (j = 0; j < series[i].length; j++) {
     var v = series[i][j];
     if (v < lo) lo = v; if (v > hi) hi = v;
   }
-  lo = Math.min(lo, 0); hi = Math.max(hi, 0);
-  var pad = Math.max((hi - lo) * .12, .05);
-  lo -= pad; hi += pad;
+  if (isDisp) {
+    lo = Math.min(lo, 0); hi = Math.max(hi, 0);
+    var padD = Math.max((hi - lo) * .12, .5);
+    lo -= padD; hi += padD;
+  } else {
+    lo = Math.min(lo, band[0]); hi = Math.max(hi, band[1]);
+    var pad = Math.max((hi - lo) * .12, .05);
+    lo -= pad; hi += pad;
+  }
   if (!(hi > lo)) { c.restore(); return; }
   var d0 = S.d[0], d1 = S.d[S.d.length - 1];
   var X = function (v) { return x0 + (v - d0) / (d1 - d0) * (x1 - x0); };
   var Y = function (v) { return y1 - (v - lo) / (hi - lo) * (y1 - y0); };
 
-  c.setLineDash([4, 4]); c.strokeStyle = st.fade(P.dim, .5); c.lineWidth = 1;
-  c.beginPath(); c.moveTo(x0, Y(0)); c.lineTo(x1, Y(0)); c.stroke();
+  if (!isDisp) {
+    c.fillStyle = st.fade(P.accent, .15);
+    c.fillRect(x0, Y(band[1]), x1 - x0, Y(band[0]) - Y(band[1]));
+  }
+  c.setLineDash([4, 4]); c.strokeStyle = st.fade(P.accent, .85); c.lineWidth = 1;
+  c.beginPath(); c.moveTo(x0, Y(ref)); c.lineTo(x1, Y(ref)); c.stroke();
   c.setLineDash([]);
 
   c.font = '9.5px sans-serif'; c.textAlign = 'right'; c.textBaseline = 'middle';
-  [hi, 0, lo].forEach(function (v) {
-    c.fillStyle = st.fade(P.dim, .9);
-    c.fillText(v.toFixed(2) + '°', x0 - 5, Y(v));
+  [hi, ref, lo].forEach(function (v) {
+    c.fillStyle = v === ref ? P.accent : st.fade(P.dim, .9);
+    c.fillText(isDisp ? mmTick(v) : v.toFixed(2) + '°', x0 - 5, Y(v));
   });
   c.textBaseline = 'alphabetic';
   [[d0, 'left'], [0, 'center'], [d1, 'right']].forEach(function (v) {
@@ -460,7 +498,9 @@ C.rearOne = function (cell, key, pose, x, w) {
   var diff = pose.travelL - pose.travelR, cx = X(diff);
   c.setLineDash([2, 3]); c.strokeStyle = st.fade(P.dim, .55); c.lineWidth = 1;
   c.beginPath(); c.moveTo(cx, y0); c.lineTo(cx, y1); c.stroke(); c.setLineDash([]);
-  var cur = key === 'camber' ? [pose.camberL, pose.camberR] : [pose.thrust];
+  var cur = key === 'camber' ? [pose.camberL, pose.camberR] :
+            key === 'lateral' ? [pose.d[1]] :
+            key === 'longitudinal' ? [pose.d[0]] : [pose.thrust];
   for (i = 0; i < cur.length; i++) {
     c.beginPath(); c.arc(cx, Y(cur[i]), 4, 0, 6.2832);
     c.fillStyle = cols[i]; c.fill();
@@ -473,33 +513,30 @@ C.rearOne = function (cell, key, pose, x, w) {
     c.fillText('左 ' + pose.camberL.toFixed(2) + '°', x0, h - 21);
     c.textAlign = 'right'; c.fillText('右 ' + pose.camberR.toFixed(2) + '°', x1, h - 21);
     c.textAlign = 'left'; c.font = '9.5px sans-serif'; c.fillStyle = st.fade(P.dim, .9);
-    c.fillText('轮高差 ' + signed(diff, 1) + ' mm', x0, h - 8);
+    c.fillText('标准 ' + specText(a) + ' · 轮高差 ' + signed(diff, 1) + ' mm', x0, h - 8);
+    c.textAlign = 'right';
+    c.fillStyle = alignOk(a, pose.camberL) && alignOk(a, pose.camberR) ? P.good : P.bad;
+    c.fillText('偏差 ' + alignDelta(a, pose.camberL) + ' / ' + alignDelta(a, pose.camberR),
+      x1, h - 8);
+  } else if (isDisp) {
+    var dv = key === 'lateral' ? pose.d[1] : pose.d[0];
+    var dw = key === 'lateral' ? rearLateralWord(dv) : rearLongWord(dv);
+    c.textAlign = 'left'; c.fillStyle = P.txt;
+    c.fillText(dispText(dv), x0, h - 21);
+    c.textAlign = 'right'; c.font = '9.5px sans-serif'; c.fillStyle = st.fade(P.dim, .9);
+    c.fillText('（' + dw + '）', x1, h - 21);
+    c.textAlign = 'left'; c.fillStyle = st.fade(P.dim, .9);
+    c.fillText((key === 'lateral' ? '右移为正' : '后移为正') + ' · 零线=原厂', x0, h - 8);
   } else {
     c.textAlign = 'left'; c.fillStyle = P.txt;
     c.fillText(pose.thrust.toFixed(2) + '°', x0, h - 21);
-    c.textAlign = 'right'; c.font = '9.5px sans-serif'; c.fillStyle = st.fade(P.dim, .9);
-    c.fillText('基准 ' + (st.REF ? st.REF.thrust_deg.toFixed(2) : '0.00') + '°', x1, h - 21);
-    c.fillText('偏差 ' + signed(pose.thrust - (st.REF ? st.REF.thrust_deg : 0), 2) + '°', x1, h - 8);
+    c.textAlign = 'right'; c.font = '9.5px sans-serif';
+    c.fillStyle = alignOk(a, pose.thrust) ? P.good : P.bad;
+    c.fillText('偏差 ' + alignDelta(a, pose.thrust), x1, h - 21);
+    c.textAlign = 'left'; c.fillStyle = st.fade(P.dim, .9);
+    c.fillText('标准 ' + specText(a), x0, h - 8);
   }
   c.restore();
-};
-
-C.placeholder = function (c, pose, w, h) {
-  var st = this.st, P = st.PAL, top = 30, bot = h - 46, cy = (top + bot) / 2;
-  c.setLineDash([5, 5]); c.strokeStyle = st.fade(P.dim, .45); c.lineWidth = 1;
-  c.beginPath(); c.moveTo(12, top); c.lineTo(w - 12, top); c.lineTo(w - 12, bot);
-  c.lineTo(12, bot); c.closePath(); c.stroke(); c.setLineDash([]);
-  c.font = '11.5px sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
-  c.fillStyle = st.fade(P.dim, .95);
-  c.fillText('侧视曲线占位 · 待定义', w / 2, cy - 6);
-  c.font = '9.5px sans-serif';
-  c.fillStyle = st.fade(P.dim, .8);
-  c.fillText('减震长度 左 ' + pose.shockL.toFixed(1) + ' / 右 ' + pose.shockR.toFixed(1) + ' mm',
-             w / 2, cy + 12);
-  c.textBaseline = 'alphabetic'; c.fillStyle = st.fade(P.dim, .9);
-  c.fillText('占位', w / 2, h - 21);
-  c.fillText('减震 左 ' + pose.shockL.toFixed(1) + ' mm / 右 ' + pose.shockR.toFixed(1) + ' mm',
-             w / 2, h - 8);
 };
 
 module.exports = { Charts: Charts, CURVES: CURVES, VIEW_CURVES: VIEW_CURVES, NAME: NAME, HELP: HELP };
