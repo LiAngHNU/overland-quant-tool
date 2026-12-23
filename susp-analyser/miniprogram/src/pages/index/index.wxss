@@ -150,7 +150,7 @@
 .plot { display: block; width: 100%; }
 .soon { margin-top: 14rpx; font-size: 21rpx; color: var(--dim); text-align: right; }
 
-/* --------------------------------------------------------------- 四轮定位模拟 */
+/* --------------------------------------------------------------- 模拟四轮定位 */
 /* 网页版 #adj 在舞台卡片内、紧跟 #board 之下：这里同样放进 .motion 卡，只留一条顶部分隔线。
    行类名用 .arow —— .ar 已是车型下拉的三角箭头（绝对定位、0 宽高），同名会把整行压没。 */
 .adj { position: relative; margin-top: 18rpx; padding-top: 18rpx; border-top: 1px solid var(--line); }
@@ -171,8 +171,19 @@
   font-weight: 650;
 }
 .help.on { background: var(--accent); border-color: var(--accent); color: var(--card); }
-.reset {
+.align {
   margin-left: auto;
+  border: 1rpx solid var(--accent);
+  border-radius: 16rpx;
+  background: var(--card2);
+  color: var(--accent);
+  font-size: 21rpx;
+  font-weight: 650;
+  line-height: 1.2;
+  padding: 10rpx 18rpx;
+}
+.reset {
+  margin-left: 12rpx;
   border: 1px solid var(--line);
   border-radius: 16rpx;
   background: var(--card2);
@@ -182,11 +193,36 @@
   padding: 10rpx 18rpx;
 }
 .arow { margin-top: 8rpx; }          /* 顶替网页版 #adj .ar + .ar { margin-top: 4px } */
+.arow.frozen { opacity: .42; }
+.arow.frozen .an, .arow.frozen .av, .arow.frozen .ai { color: var(--dim); }
 .ak { display: flex; align-items: baseline; font-size: 22rpx; }
 .an { color: var(--txt); font-weight: 600; }
 .ai { margin-left: 14rpx; color: var(--dim); font-size: 20rpx; }
 .av { margin-left: auto; color: var(--txt); font-weight: 650; font-variant-numeric: tabular-nums; }
 .as { display: block; width: 100%; margin: 2rpx 0 0; }
+.uc { display: flex; align-items: center; margin-top: 12rpx; font-size: 22rpx; }
+.cb {
+  position: relative;
+  width: 30rpx;
+  height: 30rpx;
+  margin-right: 12rpx;
+  border: 1px solid var(--line);
+  border-radius: 6rpx;
+  background: var(--card2);
+  box-sizing: border-box;
+}
+.cb.on { background: var(--accent); border-color: var(--accent); }
+.tick {
+  position: absolute;
+  left: 9rpx;
+  top: 3rpx;
+  width: 8rpx;
+  height: 15rpx;
+  border-right: 3rpx solid var(--card);
+  border-bottom: 3rpx solid var(--card);
+  transform: rotate(45deg);
+}
+.uct { color: var(--txt); font-weight: 600; }
 .note {
   position: absolute;
   left: 0;

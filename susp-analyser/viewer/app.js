@@ -11,10 +11,14 @@ if (!G || !window.Wishbone || !M3D || !MESH || !GR || !MR || !window.SolidAxle) 
 
 var ADJ = G.lca_adjust || null;
 var FACTORY_SHIFT = ADJ ? { front: ADJ.front.current_mm, rear: ADJ.rear.current_mm } : null;
-function makeWb(sf, sr) {
-  return new window.Wishbone(G, ADJ ? { front: sf, rear: sr } : null);
+var UCA_RANGE = window.Wishbone.UCA_RANGE_MM || 20;
+var LCA_RANGE = window.Wishbone.LCA_RANGE_MM || 20;
+function makeWb(sf, sr, ucaOn, uf, ur) {
+  return new window.Wishbone(G, ADJ ? { front: sf, rear: sr } : null,
+    ucaOn ? { front: uf, rear: ur } : null);
 }
-var wb = ADJ ? makeWb(FACTORY_SHIFT.front, FACTORY_SHIFT.rear) : new window.Wishbone(G);
+var wb = ADJ ? makeWb(FACTORY_SHIFT.front, FACTORY_SHIFT.rear, false, 0, 0)
+             : new window.Wishbone(G);
 var wbBase = wb;                    // factory-mount solver, kept for the faint reference curve
 var axle = new window.SolidAxle(GR);
 var RANGE = GR.travel_range_mm, REF = GR.reference;
@@ -71,7 +75,8 @@ var REAR_RAIL = 84;
 
 var st = { susp: 'front', th: AT_SPEC.theta, view: 'front', zoom: 1, tL: 0, tR: 0,
            sf: FACTORY_SHIFT ? FACTORY_SHIFT.front : 0,
-           sr: FACTORY_SHIFT ? FACTORY_SHIFT.rear : 0 };
+           sr: FACTORY_SHIFT ? FACTORY_SHIFT.rear : 0,
+           lcaOn: false, ucaOn: false, uf: 0, ur: 0 };
 
 /** Deep link, so one exact state can be shared or re-rendered: ?v=side&theme=green&lift=2.5 */
 function qp(k) {
@@ -799,8 +804,10 @@ function rearLive(pose) {
 
 var SER = null, BASER = null;
 function adjShifted() {
-  return !!ADJ && (Math.abs(st.sf - FACTORY_SHIFT.front) > 1e-6 ||
-                   Math.abs(st.sr - FACTORY_SHIFT.rear) > 1e-6);
+  if (!ADJ) return false;
+  var ucaMoved = st.ucaOn && (Math.abs(st.uf) > 1e-6 || Math.abs(st.ur) > 1e-6);
+  return Math.abs(st.sf - FACTORY_SHIFT.front) > 1e-6 ||
+         Math.abs(st.sr - FACTORY_SHIFT.rear) > 1e-6 || ucaMoved;
 }
 
 function series() {
@@ -1134,7 +1141,7 @@ function glideRear(tL, tR) {
 function clampShift(v, lim) { return Math.max(-lim, Math.min(lim, v)); }
 
 function rebuild() {
-  wb = makeWb(st.sf, st.sr);
+  wb = makeWb(st.sf, st.sr, st.ucaOn, st.uf, st.ur);
   AT_SPEC = wb.solveWheelHeight(Z_SPEC) || wb.solve(0);
   W0 = wb.angleWindow();
   EW = [wb.solve(W0[0]).travel - FAC, wb.solve(W0[1]).travel - FAC];
@@ -1156,23 +1163,49 @@ var adjPanel = document.getElementById('adj');
 var adjFEl = document.getElementById('adjF'), adjREl = document.getElementById('adjR');
 var adjFvEl = document.getElementById('adjFv'), adjRvEl = document.getElementById('adjRv');
 var adjFrEl = document.getElementById('adjFr'), adjRrEl = document.getElementById('adjRr');
+var adjUcaEl = document.getElementById('adjUca'), adjLcaEl = document.getElementById('adjLca');
+var adjUFEl = document.getElementById('adjUF'), adjUREl = document.getElementById('adjUR');
+var adjUFRowEl = document.getElementById('adjUFRow'), adjURRowEl = document.getElementById('adjURRow');
+var adjUFvEl = document.getElementById('adjUFv'), adjURvEl = document.getElementById('adjURv');
+var adjUFrEl = document.getElementById('adjUFr'), adjURrEl = document.getElementById('adjURr');
+var adjAlignEl = document.getElementById('adjAlign');
 var adjResetEl = document.getElementById('adjReset');
 var adjHelpEl = document.getElementById('adjHelp'), adjNoteEl = document.getElementById('adjNote');
 
+function lowerLimitF() { return st.lcaOn ? LCA_RANGE : ADJ.front.half_travel_mm; }
+function lowerLimitR() { return st.lcaOn ? LCA_RANGE : ADJ.rear.half_travel_mm; }
+
 function syncAdj() {
   if (!ADJ) return;
-  if (adjFEl) adjFEl.value = st.sf.toFixed(2);
-  if (adjREl) adjREl.value = st.sr.toFixed(2);
+  var limF = lowerLimitF(), limR = lowerLimitR();
+  if (adjFEl) {
+    adjFEl.min = (-limF).toFixed(2); adjFEl.max = limF.toFixed(2);
+    adjFEl.value = st.sf.toFixed(2);
+  }
+  if (adjREl) {
+    adjREl.min = (-limR).toFixed(2); adjREl.max = limR.toFixed(2);
+    adjREl.value = st.sr.toFixed(2);
+  }
   if (adjFvEl) adjFvEl.textContent = signed(st.sf, 2) + ' mm';
   if (adjRvEl) adjRvEl.textContent = signed(st.sr, 2) + ' mm';
+  if (adjFrEl) adjFrEl.textContent = st.lcaOn ? '±' + LCA_RANGE + ' mm' : '±' + limF.toFixed(2) + ' mm';
+  if (adjRrEl) adjRrEl.textContent = st.lcaOn ? '±' + LCA_RANGE + ' mm' : '±' + limR.toFixed(2) + ' mm';
+  if (adjLcaEl) adjLcaEl.checked = st.lcaOn;
+  if (adjUcaEl) adjUcaEl.checked = st.ucaOn;
+  if (adjUFEl) { adjUFEl.disabled = !st.ucaOn; adjUFEl.value = st.uf.toFixed(2); }
+  if (adjUREl) { adjUREl.disabled = !st.ucaOn; adjUREl.value = st.ur.toFixed(2); }
+  if (adjUFRowEl) adjUFRowEl.className = st.ucaOn ? 'ar' : 'ar frozen';
+  if (adjURRowEl) adjURRowEl.className = st.ucaOn ? 'ar' : 'ar frozen';
+  if (adjUFvEl) adjUFvEl.textContent = signed(st.uf, 2) + ' mm';
+  if (adjURvEl) adjURvEl.textContent = signed(st.ur, 2) + ' mm';
 }
 
 function applyAdj(sf, sr) {
   if (!ADJ) return;
   cancelAnimationFrame(glideRAF);
   var relNow = curRel();
-  if (isFinite(sf)) st.sf = clampShift(sf, ADJ.front.half_travel_mm);
-  if (isFinite(sr)) st.sr = clampShift(sr, ADJ.rear.half_travel_mm);
+  if (sf !== null && sf !== undefined && isFinite(sf)) st.sf = clampShift(sf, lowerLimitF());
+  if (sr !== null && sr !== undefined && isFinite(sr)) st.sr = clampShift(sr, lowerLimitR());
   rebuild();
   var s = poseAtRel(clampRel(relNow));
   if (s) st.th = s.theta;
@@ -1180,22 +1213,103 @@ function applyAdj(sf, sr) {
   if (W && H) { fit(W, H); draw(); }
 }
 
+function applyLca(on, sf, sr) {
+  if (!ADJ) return;
+  cancelAnimationFrame(glideRAF);
+  var relNow = curRel();
+  if (on !== null && on !== undefined) st.lcaOn = !!on;
+  if (sf !== null && sf !== undefined && isFinite(sf)) st.sf = sf;
+  if (sr !== null && sr !== undefined && isFinite(sr)) st.sr = sr;
+  st.sf = clampShift(st.sf, lowerLimitF());
+  st.sr = clampShift(st.sr, lowerLimitR());
+  rebuild();
+  var s = poseAtRel(clampRel(relNow));
+  if (s) st.th = s.theta;
+  syncAdj();
+  if (W && H) { fit(W, H); draw(); }
+}
+
+function applyUca(on, uf, ur) {
+  if (!ADJ) return;
+  cancelAnimationFrame(glideRAF);
+  var relNow = curRel();
+  if (on !== null && on !== undefined) st.ucaOn = !!on;
+  if (!st.ucaOn) {
+    st.uf = 0; st.ur = 0;
+  } else {
+    if (uf !== null && uf !== undefined && isFinite(uf)) st.uf = clampShift(uf, UCA_RANGE);
+    if (ur !== null && ur !== undefined && isFinite(ur)) st.ur = clampShift(ur, UCA_RANGE);
+  }
+  rebuild();
+  var s = poseAtRel(clampRel(relNow));
+  if (s) st.th = s.theta;
+  syncAdj();
+  if (W && H) { fit(W, H); draw(); }
+}
+
+function alignNow() {
+  if (!ADJ || !window.Wishbone.fitMounts) return null;
+  cancelAnimationFrame(glideRAF);
+  var relNow = curRel();
+  var res = window.Wishbone.fitMounts(G, {
+    shift: { front: st.sf, rear: st.sr }, uca: { front: st.uf, rear: st.ur },
+    ucaOn: st.ucaOn, lcaOn: st.lcaOn, ucaRange: UCA_RANGE, lcaRange: LCA_RANGE,
+    targets: { sai: SPEC.sai_deg.target_deg, caster: SPEC.caster_deg.target_deg,
+               camber: SPEC.camber_deg.target_deg },
+    z: Z_SPEC + relNow, theta: st.th
+  });
+  if (!res) return null;
+  st.sf = clampShift(res.sf, lowerLimitF());
+  st.sr = clampShift(res.sr, lowerLimitR());
+  if (st.ucaOn) {
+    st.uf = clampShift(res.uf, UCA_RANGE);
+    st.ur = clampShift(res.ur, UCA_RANGE);
+  } else {
+    st.uf = 0; st.ur = 0;
+  }
+  rebuild();
+  var s = poseAtRel(clampRel(relNow));
+  if (s) st.th = s.theta;
+  syncAdj();
+  if (W && H) { fit(W, H); draw(); }
+  return res;
+}
+
 if (!ADJ) {
   if (adjPanel) adjPanel.style.display = 'none';
 } else {
-  var adjLimF = ADJ.front.half_travel_mm, adjLimR = ADJ.rear.half_travel_mm;
   if (adjFEl) {
-    adjFEl.min = (-adjLimF).toFixed(2); adjFEl.max = adjLimF.toFixed(2); adjFEl.step = '0.01';
-    adjFEl.oninput = adjFEl.onchange = function () { applyAdj(parseFloat(adjFEl.value), st.sr); };
+    adjFEl.step = '0.01';
+    adjFEl.oninput = adjFEl.onchange = function () { applyAdj(parseFloat(adjFEl.value), null); };
   }
   if (adjREl) {
-    adjREl.min = (-adjLimR).toFixed(2); adjREl.max = adjLimR.toFixed(2); adjREl.step = '0.01';
-    adjREl.oninput = adjREl.onchange = function () { applyAdj(st.sf, parseFloat(adjREl.value)); };
+    adjREl.step = '0.01';
+    adjREl.oninput = adjREl.onchange = function () { applyAdj(null, parseFloat(adjREl.value)); };
   }
-  if (adjFrEl) adjFrEl.textContent = '±' + adjLimF.toFixed(2) + ' mm';
-  if (adjRrEl) adjRrEl.textContent = '±' + adjLimR.toFixed(2) + ' mm';
+  if (adjLcaEl) adjLcaEl.onchange = function () {
+    applyLca(!!adjLcaEl.checked, null, null);
+  };
+  if (adjUcaEl) adjUcaEl.onchange = function () { applyUca(!!adjUcaEl.checked, null, null); };
+  if (adjUFEl) {
+    adjUFEl.min = (-UCA_RANGE).toFixed(2); adjUFEl.max = UCA_RANGE.toFixed(2); adjUFEl.step = '0.01';
+    adjUFEl.oninput = adjUFEl.onchange = function () {
+      if (!st.ucaOn) { syncAdj(); return; }
+      applyUca(null, parseFloat(adjUFEl.value), null);
+    };
+  }
+  if (adjUREl) {
+    adjUREl.min = (-UCA_RANGE).toFixed(2); adjUREl.max = UCA_RANGE.toFixed(2); adjUREl.step = '0.01';
+    adjUREl.oninput = adjUREl.onchange = function () {
+      if (!st.ucaOn) { syncAdj(); return; }
+      applyUca(null, null, parseFloat(adjUREl.value));
+    };
+  }
+  if (adjUFrEl) adjUFrEl.textContent = '±' + UCA_RANGE + ' mm';
+  if (adjURrEl) adjURrEl.textContent = '±' + UCA_RANGE + ' mm';
+  if (adjAlignEl) adjAlignEl.onclick = function () { alignNow(); };
   if (adjResetEl) adjResetEl.onclick = function () {
     applyAdj(FACTORY_SHIFT.front, FACTORY_SHIFT.rear);
+    applyUca(null, 0, 0);
   };
   if (adjHelpEl && adjNoteEl) adjHelpEl.onclick = function () {
     var open = adjNoteEl.className !== 'show';
@@ -1386,9 +1500,14 @@ function setTheme(t) {
   }
   /* ?sf= / ?sr= reopen a saved eccentric position (mm from slot centre, + inboard). */
   if (ADJ) {
-    var sfLink = parseFloat(qp('sf')), srLink = parseFloat(qp('sr'));
-    if (isFinite(sfLink) || isFinite(srLink)) {
-      applyAdj(isFinite(sfLink) ? sfLink : st.sf, isFinite(srLink) ? srLink : st.sr);
+    var lcaLink = qp('lca'), sfLink = parseFloat(qp('sf')), srLink = parseFloat(qp('sr'));
+    var lcaOnLink = lcaLink === '1' || lcaLink === 'true';
+    if (lcaOnLink || isFinite(sfLink) || isFinite(srLink)) {
+      applyLca(lcaOnLink, isFinite(sfLink) ? sfLink : null, isFinite(srLink) ? srLink : null);
+    }
+    var ucaLink = qp('uca'), ufLink = parseFloat(qp('uf')), urLink = parseFloat(qp('ur'));
+    if (ucaLink === '1' || ucaLink === 'true' || isFinite(ufLink) || isFinite(urLink)) {
+      applyUca(true, isFinite(ufLink) ? ufLink : st.uf, isFinite(urLink) ? urLink : st.ur);
     }
   }
   /* ?lift keeps its old meaning - inches of body lift - so it lands on the droop side. */
@@ -1426,8 +1545,17 @@ if (window.location.search.indexOf('dbg') >= 0) {
       shifted: adjShifted,
       sf: function () { return st.sf; },
       sr: function () { return st.sr; },
+      lcaOn: function () { return st.lcaOn; },
+      ucaOn: function () { return st.ucaOn; },
+      uf: function () { return st.uf; },
+      ur: function () { return st.ur; },
+      lcaRange: LCA_RANGE,
+      ucaRange: UCA_RANGE,
       set: function (sf, sr) { applyAdj(sf, sr); },
-      reset: function () { applyAdj(FACTORY_SHIFT.front, FACTORY_SHIFT.rear); },
+      setLca: function (on, sf, sr) { applyLca(on, sf, sr); },
+      setUca: function (on, uf, ur) { applyUca(on, uf, ur); },
+      align: function () { return alignNow(); },
+      reset: function () { applyAdj(FACTORY_SHIFT.front, FACTORY_SHIFT.rear); applyUca(null, 0, 0); },
       base: function () { return baseSeries(); }
     } : null,
     curves: function () {

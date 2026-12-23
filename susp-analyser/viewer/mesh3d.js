@@ -281,9 +281,23 @@
       }
       lca = { M: MM, T: K.add(K.matVec(Mt, wb.armMove.T), lca.T) };
     }
+    var uca = about(wb.aU, wb.uf, thU);
+    if (wb.ucaMove) {
+      var Ru = wb.ucaMove.M, Mu = uca.M;
+      var UM = [], i2, j2, k2, s2;
+      for (i2 = 0; i2 < 3; i2++) {
+        UM.push([]);
+        for (j2 = 0; j2 < 3; j2++) {
+          s2 = 0;
+          for (k2 = 0; k2 < 3; k2++) s2 += Mu[i2][k2] * Ru[k2][j2];
+          UM[i2].push(s2);
+        }
+      }
+      uca = { M: UM, T: K.add(K.matVec(Mu, wb.ucaMove.T), uca.T) };
+    }
     return {
       lca: lca,
-      uca: about(wb.aU, wb.uf, thU),
+      uca: uca,
       knuckle: swing,
       wheel: swing,
       thetaUca: thU

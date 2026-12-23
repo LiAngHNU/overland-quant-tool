@@ -1099,8 +1099,8 @@ ok(stray.length === 0, 'no canvas label falls outside the stage' +
   ok(!!AF && !!AR && !!S.byId('adjReset') && !!S.byId('adjFv') && !!S.byId('adjRv'),
     'both eccentric sliders, their readouts and the reset button are in the panel');
   const adjTitle = S.byId('adj').querySelector('span');
-  ok(!!adjTitle && adjTitle.textContent === '四轮定位模拟',
-    'the panel is titled 四轮定位模拟: ' + (adjTitle && adjTitle.textContent));
+  ok(!!adjTitle && adjTitle.textContent === '模拟四轮定位',
+    'the panel is titled 模拟四轮定位: ' + (adjTitle && adjTitle.textContent));
   const helpBtn = S.byId('adjHelp'), noteEl = S.byId('adjNote');
   ok(!!helpBtn && helpBtn.textContent === '?' && !!noteEl,
     'a small ? button sits beside the title');
@@ -1252,6 +1252,325 @@ ok(stray.length === 0, 'no canvas label falls outside the stage' +
   const R = boot('?dbg=1&susp=rear');
   ok(!!R.sb.__app.adj && R.byId('board').className === 'rear',
     'the rear axle still boots cleanly with the panel present but hidden by CSS');
+})();
+
+/* ---- 12e. 模拟四轮定位：四滑块布局、上下可调复选框与一键四轮定位 ---- */
+(function () {
+  const S = boot('?dbg=1'), U = S.sb.__app, GA = U.G;
+  const CHK = S.byId('adjUca'), LCHK = S.byId('adjLca');
+  const UF = S.byId('adjUF'), UR = S.byId('adjUR');
+  const AF = S.byId('adjF'), AR = S.byId('adjR');
+  const UFR = S.byId('adjUFRow'), URR = S.byId('adjURRow');
+  const ALIGN = S.byId('adjAlign');
+  ok(!!CHK && CHK.attrs.type === 'checkbox' && !!LCHK && LCHK.attrs.type === 'checkbox' &&
+     !!UF && !!UR && !!UFR && !!URR && !!ALIGN && ALIGN.textContent === '一键四轮定位',
+    'both checkboxes, four sliders and the 一键四轮定位 button sit in the panel');
+  const labels = S.byId('adj').querySelectorAll('.ak').map((r) => r.querySelector('span').textContent);
+  ok(labels.join('/') ===
+     '上控制臂前安装点/上控制臂后安装点/下控制臂前安装点/下控制臂后安装点',
+    'four sliders run top-down: upper front, upper rear, lower front, lower rear - ' + labels.join(' / '));
+  ok(/<label class="uc" for="adjUca">[\s\S]*?使用可调上控制臂[\s\S]*?<label class="uc" for="adjLca">[\s\S]*?使用可调下控制臂/.test(bodyHTML) &&
+     bodyHTML.indexOf('使用可调上控制臂') < bodyHTML.indexOf('上控制臂前安装点') &&
+     bodyHTML.indexOf('上控制臂后安装点') < bodyHTML.indexOf('使用可调下控制臂') &&
+     bodyHTML.indexOf('使用可调下控制臂') < bodyHTML.indexOf('下控制臂前安装点'),
+    'each arm pair has its own checkbox, upper checkbox above the upper pair and lower above the lower pair');
+  ok(/#adj \.ar\.frozen\s*\{[^}]*opacity/.test(cssText) &&
+     /#adj \.ar\.frozen input\[type="range"\]/.test(cssText),
+    'the frozen upper rows are greyed out through CSS');
+  ok(!/#adj \.ug/.test(cssText), 'the old hidden-rows CSS is gone');
+
+  const GA_LIM_F = GA.lca_adjust.front.half_travel_mm;
+  const GA_LIM_R = GA.lca_adjust.rear.half_travel_mm;
+  near(parseFloat(UF.min), -20, 0, 'UCA front slider spans -20 mm');
+  near(parseFloat(UF.max), 20, 0, 'UCA front slider spans +20 mm');
+  near(parseFloat(UR.min), -20, 0, 'UCA rear slider spans -20 mm');
+  near(parseFloat(UR.max), 20, 0, 'UCA rear slider spans +20 mm');
+  near(parseFloat(UF.value), 0, 0, 'UCA front slider starts at 0 mm');
+  near(parseFloat(UR.value), 0, 0, 'UCA rear slider starts at 0 mm');
+  ok(S.byId('adjUFr').textContent === '±20 mm' && S.byId('adjURr').textContent === '±20 mm',
+    'both upper sliders print the ±20 mm range beside their names');
+  ok(S.byId('adjUFv').textContent === '+0.00 mm' && S.byId('adjURv').textContent === '+0.00 mm',
+    'the upper readouts start at +0.00 mm');
+  ok(!CHK.checked && !LCHK.checked && !U.adj.ucaOn() && !U.adj.lcaOn() && !U.adj.shifted(),
+    'both arm selections start unchecked');
+  ok(UF.disabled === true && UR.disabled === true &&
+     UFR.className === 'ar frozen' && URR.className === 'ar frozen',
+    'the upper sliders start frozen, grey and disabled');
+  near(parseFloat(AF.min), -GA_LIM_F, 0, 'lower front starts in the factory slot range');
+  near(parseFloat(AF.max), GA_LIM_F, 0, 'lower front factory range +' + GA_LIM_F);
+  near(parseFloat(AR.min), -GA_LIM_R, 0, 'lower rear starts in the factory slot range');
+  near(parseFloat(AR.max), GA_LIM_R, 0, 'lower rear factory range +' + GA_LIM_R);
+  ok(S.byId('adjFr').textContent === '±9.39 mm' && S.byId('adjRr').textContent === '±9.26 mm',
+    'lower sliders print the stock slot ranges');
+
+  /* Frozen upper slider ignores events until the box is checked. */
+  UF.value = '20'; UF.oninput();
+  ok(U.adj.uf() === 0 && parseFloat(UF.value) === 0 && !U.adj.shifted(),
+    'a frozen upper slider cannot move while 使用可调上控制臂 is unchecked');
+
+  CHK.checked = true; CHK.onchange();
+  ok(U.adj.ucaOn() && UF.disabled === false && UR.disabled === false &&
+     UFR.className === 'ar' && URR.className === 'ar',
+    'checking 使用可调上控制臂 unfreezes the two upper sliders');
+  ok(!U.adj.shifted(), 'checked at 0 mm is still the factory geometry');
+
+  UF.value = '20'; UF.oninput();
+  near(U.adj.uf(), 20, 0, 'UCA front slider moves to +20 mm');
+  near(U.adj.ur(), 0, 0, 'UCA rear slider stays at 0 mm');
+  ok(U.adj.shifted() && S.byId('adjUFv').textContent === '+20.00 mm',
+    'the upper front readout follows to +20.00 mm and the app reports itself shifted');
+  near(U.wb.uf[1], -406, 0.01, '+20 moves the upper front mount 20 mm inboard');
+  near(U.wb.ur[1], -410.5, 0.01, 'the upper rear mount stays put');
+  const p1 = U.wb.solve(U.st.th);
+  near(p1.travel - GA.factory_travel_mm, 0, 0.02, 'moving the UCA mount leaves the wheel height alone');
+  near(p1.sai, 12.7217, 0.01, 'UCA front +20 mm: SAI follows the solver');
+  near(p1.caster, 2.1776, 0.01, 'UCA front +20 mm: caster follows the solver');
+  near(p1.camber, 0.0698, 0.01, 'UCA front +20 mm: camber follows the solver');
+  near(p1.toe, 0.1086, 0.01, 'UCA front +20 mm: toe follows the solver');
+
+  UR.value = '20'; UR.oninput();
+  const p2 = U.wb.solve(U.st.th);
+  near(p2.travel - GA.factory_travel_mm, 0, 0.02, 'both UCA mounts moved: wheel height held');
+  near(p2.sai, 14.4822, 0.01, 'both UCA mounts +20 mm: SAI');
+  near(p2.caster, 3.9924, 0.01, 'both UCA mounts +20 mm: caster');
+  near(p2.camber, 0.0982, 0.01, 'both UCA mounts +20 mm: camber');
+  near(p2.toe, 0.0697, 0.01, 'both UCA mounts +20 mm: toe');
+  ok(!!U.adj.base(), 'a factory-mount reference curve exists while the UCA is shifted');
+
+  /* Unchecking freezes the upper pair again and restores the stock arm at zero.**/
+  CHK.checked = false; CHK.onchange();
+  ok(!U.adj.ucaOn() && UF.disabled === true && UR.disabled === true &&
+     UFR.className === 'ar frozen' && URR.className === 'ar frozen' && !U.adj.shifted(),
+    'unchecking freezes the upper sliders and returns to the stock upper arm');
+  ok(U.adj.uf() === 0 && U.adj.ur() === 0 &&
+     parseFloat(UF.value) === 0 && parseFloat(UR.value) === 0 &&
+     S.byId('adjUFv').textContent === '+0.00 mm' && S.byId('adjURv').textContent === '+0.00 mm',
+    'the frozen upper sliders and their readouts reset to +0.00 mm');
+  const p3 = U.wb.solve(U.st.th);
+  const fw = new S.sb.Wishbone(GA);
+  const fp = fw.solveWheelHeight(GA.spec_pose.wheel_centre[2]);
+  near(p3.sai, fp.sai, 0.001, 'unchecked: SAI matches the factory arm');
+  near(p3.caster, fp.caster, 0.001, 'unchecked: caster matches the factory arm');
+  near(p3.camber, fp.camber, 0.001, 'unchecked: camber matches the factory arm');
+  near(p3.toe, fp.toe, 0.001, 'unchecked: toe matches the factory arm');
+  CHK.checked = true; CHK.onchange();
+  ok(U.adj.uf() === 0 && U.adj.ur() === 0 && !U.adj.shifted(),
+    're-checking starts from zero instead of restoring discarded offsets');
+
+  /* Values past ±20 mm are clamped. */
+  UF.value = '50'; UF.oninput();
+  UR.value = '-50'; UR.oninput();
+  near(U.adj.uf(), 20, 0, 'a UCA front value past +20 mm is clamped to +20 mm');
+  near(U.adj.ur(), -20, 0, 'a UCA rear value past -20 mm is clamped to -20 mm');
+  ok(S.byId('adjUFv').textContent === '+20.00 mm' && S.byId('adjURv').textContent === '−20.00 mm',
+    'the UCA readouts show the clamped positions');
+
+  /* At 2.0″ lift the adjustable upper arm can claw caster back. */
+  S.byId('lifts').children[2].onclick();
+  S.sb.flushRaf();
+  near(U.rel(), -50.8, 0.05, 'pressing 2.0″ lands the wheel at -50.8 mm');
+  UF.value = '-20'; UF.oninput();
+  UR.value = '20'; UR.oninput();
+  const p4 = U.wb.solve(U.st.th);
+  near(p4.travel - GA.factory_travel_mm, -50.8, 0.05, 'UCA offsets keep the 2.0″ ride height');
+  near(p4.sai, 14.2914, 0.01, '2.0″ with UCA -20/+20: SAI');
+  near(p4.caster, 5.1720, 0.01, '2.0″ with UCA -20/+20: caster');
+  near(p4.camber, -0.2140, 0.01, '2.0″ with UCA -20/+20: camber');
+  near(p4.toe, -0.4943, 0.01, '2.0″ with UCA -20/+20: toe');
+
+  /* ---- lower-arm checkbox widens the slot range to ±20 mm and back ---- */
+  LCHK.checked = true; LCHK.onchange();
+  ok(U.adj.lcaOn() && AF.min === '-20.00' && AF.max === '20.00' &&
+     AR.min === '-20.00' && AR.max === '20.00' &&
+     S.byId('adjFr').textContent === '±20 mm' && S.byId('adjRr').textContent === '±20 mm',
+    'checking 使用可调下控制臂 expands both lower sliders to ±20 mm');
+  near(U.adj.sf(), 5.02, 0.001, 'expanding the range keeps the current lower front value');
+  near(U.adj.sr(), -0.65, 0.001, 'expanding the range keeps the current lower rear value');
+  AF.value = '15'; AF.oninput();
+  near(U.adj.sf(), 15, 0, 'lower front reaches +15 mm while the adjustable lower arm is selected');
+  ok(S.byId('adjFv').textContent === '+15.00 mm', 'the lower front readout shows +15.00 mm');
+  near(U.wb.solve(U.st.th).travel - GA.factory_travel_mm, -50.8, 0.05,
+    'expanded lower travel keeps the 2.0″ ride height');
+  const p15 = U.wb.solve(U.st.th);
+  const w15 = new S.sb.Wishbone(GA, { front: 15, rear: -0.65 },
+    { front: U.adj.uf(), rear: U.adj.ur() }).solveWheelHeight(
+    GA.spec_pose.wheel_centre[2] - 50.8);
+  near(p15.sai, w15.sai, 0.001, 'lower +15 mm pose matches the solver at that mount position');
+  near(p15.caster, w15.caster, 0.001, 'lower +15 mm caster matches the solver');
+  LCHK.checked = false; LCHK.onchange();
+  ok(!U.adj.lcaOn() && AF.min === '-9.39' && AF.max === '9.39' &&
+     AR.min === '-9.26' && AR.max === '9.26' &&
+     S.byId('adjFr').textContent === '±9.39 mm' && S.byId('adjRr').textContent === '±9.26 mm',
+    'unchecking restores the stock lower-slot ranges');
+  near(U.adj.sf(), 9.39, 0.001, 'unchecking clamps lower front to the stock +9.39 mm limit');
+  ok(S.byId('adjFv').textContent === '+9.39 mm', 'the clamped lower readout follows');
+  LCHK.checked = true; LCHK.onchange();
+  AF.value = '50'; AF.oninput();
+  AR.value = '-50'; AR.oninput();
+  near(U.adj.sf(), 20, 0, 'a lower front value past +20 mm is clamped to +20 mm');
+  near(U.adj.sr(), -20, 0, 'a lower rear value past -20 mm is clamped to -20 mm');
+  ok(S.byId('adjFv').textContent === '+20.00 mm' && S.byId('adjRv').textContent === '−20.00 mm',
+    'clamped lower readouts show ±20.00 mm');
+
+  /* ---- one-click alignment: respects the checkboxes, bounds and ride height ---- */
+  const target = GA.align;
+  const err3 = (p) => {
+    const ds = [p.sai - target.sai_deg.target_deg,
+                p.caster - target.caster_deg.target_deg,
+                p.camber - target.camber_deg.target_deg];
+    return Math.sqrt(ds[0] * ds[0] + ds[1] * ds[1] + ds[2] * ds[2]);
+  };
+  const setCheck = (el, on) => { if (el.checked !== on) { el.checked = on; el.onchange(); } };
+
+  /* 2.0″ with both boxes off: lower stays inside the stock slot. */
+  setCheck(LCHK, false);
+  CHK.checked = false; CHK.onchange();
+  S.byId('adjReset').onclick();
+  near(U.rel(), -50.8, 0.05, 'reset before the lower-only fit keeps 2.0″');
+  const preOff = U.wb.solve(U.st.th), errOff0 = err3(preOff);
+  ALIGN.onclick();
+  const postOff = U.wb.solve(U.st.th), errOff1 = err3(postOff);
+  near(postOff.travel - GA.factory_travel_mm, -50.8, 0.05,
+    'one-click (both off) keeps the 2.0″ wheel height');
+  ok(U.adj.sf() <= GA_LIM_F + 1e-6 && U.adj.sf() >= -GA_LIM_F - 1e-6 &&
+     U.adj.sr() <= GA_LIM_R + 1e-6 && U.adj.sr() >= -GA_LIM_R - 1e-6,
+    'one-click (both off) keeps the lower mounts inside the stock slot');
+  ok(U.adj.uf() === 0 && U.adj.ur() === 0 && !U.adj.ucaOn() && UF.disabled === true,
+    'one-click (both off) leaves the frozen upper mounts at zero');
+  ok(errOff1 < errOff0 - 0.5,
+    'one-click (both off) lowers the three-angle error: ' + errOff0.toFixed(3) + ' -> ' + errOff1.toFixed(3));
+  ok(errOff1 < 1.3 &&
+     Math.abs(postOff.sai - target.sai_deg.target_deg) < 0.8 &&
+     Math.abs(postOff.caster - target.caster_deg.target_deg) < 0.8,
+    'one-click (both off) gets as close as the stock slot allows: ' +
+    postOff.sai.toFixed(2) + '° / ' + postOff.caster.toFixed(2) + '°');
+  near(parseFloat(AF.value), U.adj.sf(), 0.005, 'the lower front slider follows the one-click solution');
+  near(parseFloat(AR.value), U.adj.sr(), 0.005, 'the lower rear slider follows the one-click solution');
+  ok(S.byId('adjFv').textContent === (U.adj.sf() >= 0 ? '+' : '−') +
+     Math.abs(U.adj.sf()).toFixed(2) + ' mm',
+    'the lower front readout follows the one-click solution: ' + S.byId('adjFv').textContent);
+
+  /* 2.0″ with lower adjustable only: ±20 mm on the lower mounts, upper frozen. */
+  S.byId('adjReset').onclick();
+  setCheck(LCHK, true);
+  const preL = U.wb.solve(U.st.th), errL0 = err3(preL);
+  ALIGN.onclick();
+  const postL = U.wb.solve(U.st.th), errL1 = err3(postL);
+  near(postL.travel - GA.factory_travel_mm, -50.8, 0.05,
+    'one-click (lower only) keeps the 2.0″ wheel height');
+  ok(Math.abs(U.adj.sf()) <= 20 + 1e-6 && Math.abs(U.adj.sr()) <= 20 + 1e-6 &&
+     (Math.abs(U.adj.sf()) > GA_LIM_F + 1e-6 || Math.abs(U.adj.sr()) > GA_LIM_R + 1e-6),
+    'one-click (lower only) uses the expanded ±20 mm lower range');
+  ok(U.adj.uf() === 0 && U.adj.ur() === 0 && UF.disabled === true,
+    'one-click (lower only) leaves the frozen upper mounts at zero');
+  ok(errL1 < errL0 - 1.0 && errL1 < 0.7,
+    'one-click (lower only) lowers the error: ' + errL0.toFixed(3) + ' -> ' + errL1.toFixed(3));
+  near(U.adj.sf(), parseFloat(AF.value), 0.005, 'the lower front slider follows the expanded fit');
+  near(U.adj.sr(), parseFloat(AR.value), 0.005, 'the lower rear slider follows the expanded fit');
+
+  /* 2.0″ with upper adjustable only: upper ±20 mm, lower back in the stock slot. */
+  S.byId('adjReset').onclick();
+  setCheck(LCHK, false);
+  setCheck(CHK, true);
+  const preU = U.wb.solve(U.st.th), errU0 = err3(preU);
+  ALIGN.onclick();
+  const postU = U.wb.solve(U.st.th), errU1 = err3(postU);
+  near(postU.travel - GA.factory_travel_mm, -50.8, 0.05,
+    'one-click (upper only) keeps the 2.0″ wheel height');
+  ok(Math.abs(U.adj.sf()) <= GA_LIM_F + 1e-6 && Math.abs(U.adj.sr()) <= GA_LIM_R + 1e-6,
+    'one-click (upper only) keeps the lower mounts inside the stock slot');
+  ok(Math.abs(U.adj.uf()) <= 20 + 1e-6 && Math.abs(U.adj.ur()) <= 20 + 1e-6 &&
+     (Math.abs(U.adj.uf()) > 1e-6 || Math.abs(U.adj.ur()) > 1e-6),
+    'one-click (upper only) moves the enabled upper mounts within ±20 mm');
+  ok(errU1 < errU0 - 1.0 && errU1 < 0.7,
+    'one-click (upper only) lowers the error: ' + errU0.toFixed(3) + ' -> ' + errU1.toFixed(3));
+  near(U.adj.uf(), parseFloat(UF.value), 0.005, 'the upper front slider follows the fit');
+  near(U.adj.ur(), parseFloat(UR.value), 0.005, 'the upper rear slider follows the fit');
+  ok(UF.disabled === false && UFR.className === 'ar' && U.adj.ucaOn(),
+    'the upper sliders stay enabled after the upper-only fit');
+
+  /* 2.0″ with both adjustable: all four mounts may use ±20 mm. */
+  S.byId('adjReset').onclick();
+  setCheck(LCHK, true);
+  const preB = U.wb.solve(U.st.th), errB0 = err3(preB);
+  ALIGN.onclick();
+  const postB = U.wb.solve(U.st.th), errB1 = err3(postB);
+  near(postB.travel - GA.factory_travel_mm, -50.8, 0.05,
+    'one-click (both on) keeps the 2.0″ wheel height');
+  ok(Math.abs(U.adj.sf()) <= 20 + 1e-6 && Math.abs(U.adj.sr()) <= 20 + 1e-6 &&
+     Math.abs(U.adj.uf()) <= 20 + 1e-6 && Math.abs(U.adj.ur()) <= 20 + 1e-6,
+    'one-click (both on) respects the ±20 mm range on every mount');
+  ok(errB1 < errB0 - 1.0 && errB1 < 0.7 &&
+     Math.abs(postB.sai - target.sai_deg.target_deg) < 0.1 &&
+     Math.abs(postB.caster - target.caster_deg.target_deg) < 0.1,
+    'one-click (both on) lands SAI/caster near factory: ' +
+    postB.sai.toFixed(2) + '° / ' + postB.caster.toFixed(2) + '°, error ' + errB1.toFixed(3));
+  near(U.adj.sf(), parseFloat(AF.value), 0.005, 'lower front slider syncs after the four-mount fit');
+  near(U.adj.sr(), parseFloat(AR.value), 0.005, 'lower rear slider syncs after the four-mount fit');
+  near(U.adj.uf(), parseFloat(UF.value), 0.005, 'upper front slider syncs after the four-mount fit');
+  near(U.adj.ur(), parseFloat(UR.value), 0.005, 'upper rear slider syncs after the four-mount fit');
+  ok(U.adj.lcaOn() && U.adj.ucaOn() && LCHK.checked && CHK.checked,
+    'one-click preserves both checkbox selections');
+
+  /* Reset clears every mount while keeping the arm selections and ride height. */
+  S.byId('adjReset').onclick();
+  near(U.adj.sf(), 5.02, 0.001, 'reset restores the lower front mount to +5.02 mm');
+  near(U.adj.sr(), -0.65, 0.001, 'reset restores the lower rear mount to -0.65 mm');
+  near(U.adj.uf(), 0, 0.001, 'reset restores the upper front mount to 0 mm');
+  near(U.adj.ur(), 0, 0.001, 'reset restores the upper rear mount to 0 mm');
+  ok(!U.adj.shifted() && U.adj.lcaOn() && U.adj.ucaOn() && UF.disabled === false,
+    'reset keeps both selections and clears the offset flag');
+  near(U.rel(), -50.8, 0.05, 'reset keeps the 2.0″ ride height');
+  near(parseFloat(AF.value), 5.02, 0.005, 'lower front slider snaps back');
+  near(parseFloat(AR.value), -0.65, 0.005, 'lower rear slider snaps back');
+  near(parseFloat(UF.value), 0, 0.005, 'upper front slider snaps back');
+  near(parseFloat(UR.value), 0, 0.005, 'upper rear slider snaps back');
+  ok(S.byId('adjFv').textContent === '+5.02 mm' && S.byId('adjRv').textContent === '−0.65 mm' &&
+     S.byId('adjUFv').textContent === '+0.00 mm' && S.byId('adjURv').textContent === '+0.00 mm',
+    'all four readouts snap back to factory');
+
+  /* Factory-height one-click with both boxes off still finds a useful stock-slot setting. */
+  S.byId('lifts').children[0].onclick();
+  S.sb.flushRaf();
+  setCheck(LCHK, false); setCheck(CHK, false);
+  S.byId('adjReset').onclick();
+  const p0h = U.wb.solve(U.st.th), err0h = err3(p0h);
+  ALIGN.onclick();
+  const p1h = U.wb.solve(U.st.th);
+  near(p1h.travel - GA.factory_travel_mm, 0, 0.02, 'factory-height one-click keeps wheel height');
+  ok(err3(p1h) < err0h - 0.005 && err3(p1h) < 0.12,
+    'factory-height one-click improves the angles: ' + err0h.toFixed(3) + ' -> ' + err3(p1h).toFixed(3));
+
+  /* Deep links carry both checkboxes and respect their ranges. */
+  const D = boot('?dbg=1&lca=1&sf=15&sr=-15&uca=1&uf=20&ur=-20&lift=2.0'), W = D.sb.__app;
+  ok(W.adj.lcaOn() && D.byId('adjLca').checked &&
+     D.byId('adjF').min === '-20.00' && D.byId('adjR').max === '20.00' &&
+     D.byId('adjFr').textContent === '±20 mm' && D.byId('adjRr').textContent === '±20 mm',
+    '?lca=1 reopens the expanded lower range and checks its box');
+  near(W.adj.sf(), 15, 0.001, '?sf=15 is kept when the lower arm is adjustable');
+  near(W.adj.sr(), -15, 0.001, '?sr=-15 is kept when the lower arm is adjustable');
+  ok(W.adj.ucaOn() && D.byId('adjUca').checked && D.byId('adjUF').disabled === false &&
+     D.byId('adjUF').value === '20.00' && D.byId('adjUR').value === '-20.00',
+    '?uca=1&uf=20&ur=-20 reopens the adjustable upper sliders');
+  near(W.adj.uf(), 20, 0.001, '?uf=20 reopens the upper front mount');
+  near(W.adj.ur(), -20, 0.001, '?ur=-20 reopens the upper rear mount');
+  near(W.rel(), -50.8, 0.05, 'deep-linked four-mount state keeps lift=2.0');
+  const E = boot('?dbg=1&lca=1&sf=99&sr=-99&uca=1&uf=99&ur=-99'), V = E.sb.__app;
+  near(V.adj.sf(), 20, 0.001, '?sf past +20 mm clamps to +20 mm with lca=1');
+  near(V.adj.sr(), -20, 0.001, '?sr past -20 mm clamps to -20 mm with lca=1');
+  near(V.adj.uf(), 20, 0.001, '?uf past +20 mm clamps to +20 mm');
+  near(V.adj.ur(), -20, 0.001, '?ur past -20 mm clamps to -20 mm');
+  const F = boot('?dbg=1&sf=15&sr=-15'), X = F.sb.__app;
+  near(X.adj.sf(), 9.39, 0.001, 'without lca=1 ?sf clamps to the factory +9.39 mm slot');
+  near(X.adj.sr(), -9.26, 0.001, 'without lca=1 ?sr clamps to the factory -9.26 mm slot');
+  ok(X.adj.ucaOn() === false && F.byId('adjUF').disabled === true &&
+     F.byId('adjUFRow').className === 'ar frozen',
+    'without uca=1 the upper sliders start frozen');
+  ok(S.stage.rec.bad.length === 0 && S.soft.rec.bad.length === 0 &&
+     S.plots.every((c) => c.rec.bad.length === 0) &&
+     D.stage.rec.bad.length === 0 && D.soft.rec.bad.length === 0 &&
+     E.stage.rec.bad.length === 0 && F.stage.rec.bad.length === 0,
+    'no canvas colour goes invalid across the four-mount controls and one-click fit');
 })();
 
 /* ---- 13. the package stays legal for the 小红书 小工具 container ---- */

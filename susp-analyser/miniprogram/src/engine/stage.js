@@ -81,21 +81,36 @@ function Stage(o) {
   this.thumbR = THUMB_R;
 
   /* The lower-arm pivots slide along the measured eccentric-bolt slots. Both the live solver and
-     the fixed factory-mount reference start from the scanned mount positions. */
+     the fixed factory-mount reference start from the scanned mount positions. The optional
+     adjustable upper arm shifts its two chassis mounts laterally (±UCA_RANGE mm, + inboard). */
   this.ADJ = G.lca_adjust || null;
   this.FSHIFT = this.ADJ ? { front: this.ADJ.front.current_mm, rear: this.ADJ.rear.current_mm }
                          : { front: 0, rear: 0 };
+  this.UCA_RANGE = (o.Wishbone && o.Wishbone.UCA_RANGE_MM) || 20;
+  this.LCA_RANGE = (o.Wishbone && o.Wishbone.LCA_RANGE_MM) || 20;
   this.sf = this.FSHIFT.front;
   this.sr = this.FSHIFT.rear;
+  this.lcaOn = !!o.lcaOn;
+  this.ucaOn = !!o.ucaOn;
+  this.uf = 0;
+  this.ur = 0;
   if (this.ADJ) {
+    var limF0 = this.lcaOn ? this.LCA_RANGE : this.ADJ.front.half_travel_mm;
+    var limR0 = this.lcaOn ? this.LCA_RANGE : this.ADJ.rear.half_travel_mm;
     if (o.sf !== undefined && o.sf !== null && isFinite(o.sf))
-      this.sf = clamp(o.sf, -this.ADJ.front.half_travel_mm, this.ADJ.front.half_travel_mm);
+      this.sf = clamp(o.sf, -limF0, limF0);
     if (o.sr !== undefined && o.sr !== null && isFinite(o.sr))
-      this.sr = clamp(o.sr, -this.ADJ.rear.half_travel_mm, this.ADJ.rear.half_travel_mm);
+      this.sr = clamp(o.sr, -limR0, limR0);
+    if (this.ucaOn) {
+      if (o.uf !== undefined && o.uf !== null && isFinite(o.uf))
+        this.uf = clamp(o.uf, -this.UCA_RANGE, this.UCA_RANGE);
+      if (o.ur !== undefined && o.ur !== null && isFinite(o.ur))
+        this.ur = clamp(o.ur, -this.UCA_RANGE, this.UCA_RANGE);
+    }
     this.wbBase = new o.Wishbone(G, { front: this.FSHIFT.front, rear: this.FSHIFT.rear });
-    this.wb = (Math.abs(this.sf - this.FSHIFT.front) > 1e-9 ||
+    this.wb = (this.ucaOn || Math.abs(this.sf - this.FSHIFT.front) > 1e-9 ||
                Math.abs(this.sr - this.FSHIFT.rear) > 1e-9)
-      ? new o.Wishbone(G, { front: this.sf, rear: this.sr }) : this.wbBase;
+      ? this._makeWb() : this.wbBase;
   } else {
     this.wbBase = new o.Wishbone(G);
     this.wb = this.wbBase;
@@ -181,17 +196,32 @@ P.chartRel = function () {
   return this.rel();
 };
 
+P._makeWb = function () {
+  return new this.o.Wishbone(this.G, this.ADJ ? { front: this.sf, rear: this.sr } : null,
+    this.ucaOn ? { front: this.uf, rear: this.ur } : null);
+};
+
 P.rebuild = function () {
   if (!this.ADJ) return;
-  this.wb = new this.o.Wishbone(this.G, { front: this.sf, rear: this.sr });
+  this.wb = this._makeWb();
   this.AT_SPEC = this.wb.solveWheelHeight(this.Z_SPEC) || this.wb.solve(0);
   this._domain();
   this._SER = null; this._BASER = null;
 };
 
 P.adjShifted = function () {
-  return !!this.ADJ && (Math.abs(this.sf - this.FSHIFT.front) > 1e-6 ||
-                        Math.abs(this.sr - this.FSHIFT.rear) > 1e-6);
+  if (!this.ADJ) return false;
+  var ucaMoved = this.ucaOn && (Math.abs(this.uf) > 1e-6 || Math.abs(this.ur) > 1e-6);
+  return Math.abs(this.sf - this.FSHIFT.front) > 1e-6 ||
+         Math.abs(this.sr - this.FSHIFT.rear) > 1e-6 || ucaMoved;
+};
+
+/** Re-solve at the current wheel height after the mounts moved, then repaint. */
+P._settle = function (relNow) {
+  this.rebuild();
+  var s = this.poseAtRel(this.clampRel(relNow));
+  if (s) this.th = s.theta;
+  if (this.W && this.H) { this.fit(); this.draw(); }
 };
 
 /** Move the eccentric bolts, keep the wheel at the same height, and repaint. */
@@ -199,19 +229,83 @@ P.applyAdj = function (sf, sr) {
   if (!this.ADJ) return;
   this.cancelGlide();
   var relNow = this.rel();
+  var limF = this.lcaOn ? this.LCA_RANGE : this.ADJ.front.half_travel_mm;
+  var limR = this.lcaOn ? this.LCA_RANGE : this.ADJ.rear.half_travel_mm;
   if (sf !== null && sf !== undefined && isFinite(sf))
-    this.sf = clamp(sf, -this.ADJ.front.half_travel_mm, this.ADJ.front.half_travel_mm);
+    this.sf = clamp(sf, -limF, limF);
   if (sr !== null && sr !== undefined && isFinite(sr))
-    this.sr = clamp(sr, -this.ADJ.rear.half_travel_mm, this.ADJ.rear.half_travel_mm);
-  this.rebuild();
-  var s = this.poseAtRel(this.clampRel(relNow));
-  if (s) this.th = s.theta;
-  if (this.W && this.H) { this.fit(); this.draw(); }
+    this.sr = clamp(sr, -limR, limR);
+  this._settle(relNow);
+};
+
+/** Expand or shrink the lower-arm adjustment range (±LCA_RANGE when selected). */
+P.applyLca = function (on, sf, sr) {
+  if (!this.ADJ) return;
+  this.cancelGlide();
+  var relNow = this.rel();
+  if (on !== null && on !== undefined) this.lcaOn = !!on;
+  if (sf !== undefined && sf !== null && isFinite(sf)) this.sf = sf;
+  if (sr !== undefined && sr !== null && isFinite(sr)) this.sr = sr;
+  var limF = this.lcaOn ? this.LCA_RANGE : this.ADJ.front.half_travel_mm;
+  var limR = this.lcaOn ? this.LCA_RANGE : this.ADJ.rear.half_travel_mm;
+  this.sf = clamp(this.sf, -limF, limF);
+  this.sr = clamp(this.sr, -limR, limR);
+  this._settle(relNow);
+};
+
+/** Toggle the adjustable upper arm and/or slide its two chassis mounts (±UCA_RANGE mm). */
+P.applyUca = function (on, uf, ur) {
+  if (!this.ADJ) return;
+  this.cancelGlide();
+  var relNow = this.rel();
+  if (on !== null && on !== undefined) this.ucaOn = !!on;
+  if (!this.ucaOn) {
+    this.uf = 0; this.ur = 0;
+  } else {
+    if (uf !== null && uf !== undefined && isFinite(uf))
+      this.uf = clamp(uf, -this.UCA_RANGE, this.UCA_RANGE);
+    if (ur !== null && ur !== undefined && isFinite(ur))
+      this.ur = clamp(ur, -this.UCA_RANGE, this.UCA_RANGE);
+  }
+  this._settle(relNow);
+};
+
+/** One-click alignment: fit the enabled mounts to the factory targets at the current wheel height. */
+P.alignAdj = function () {
+  if (!this.ADJ || !this.o.Wishbone || !this.o.Wishbone.fitMounts) return null;
+  this.cancelGlide();
+  var relNow = this.rel();
+  var res = this.o.Wishbone.fitMounts(this.G, {
+    shift: { front: this.sf, rear: this.sr }, uca: { front: this.uf, rear: this.ur },
+    ucaOn: this.ucaOn, lcaOn: this.lcaOn, ucaRange: this.UCA_RANGE, lcaRange: this.LCA_RANGE,
+    targets: { sai: this.SPEC.sai_deg.target_deg, caster: this.SPEC.caster_deg.target_deg,
+               camber: this.SPEC.camber_deg.target_deg },
+    z: this.Z_SPEC + relNow, theta: this.th
+  });
+  if (!res) return null;
+  var limF = this.lcaOn ? this.LCA_RANGE : this.ADJ.front.half_travel_mm;
+  var limR = this.lcaOn ? this.LCA_RANGE : this.ADJ.rear.half_travel_mm;
+  this.sf = clamp(res.sf, -limF, limF);
+  this.sr = clamp(res.sr, -limR, limR);
+  if (this.ucaOn) {
+    this.uf = clamp(res.uf, -this.UCA_RANGE, this.UCA_RANGE);
+    this.ur = clamp(res.ur, -this.UCA_RANGE, this.UCA_RANGE);
+  } else {
+    this.uf = 0; this.ur = 0;
+  }
+  this._settle(relNow);
+  return res;
 };
 
 P.resetAdj = function () {
   if (!this.ADJ) return;
-  this.applyAdj(this.FSHIFT.front, this.FSHIFT.rear);
+  this.cancelGlide();
+  var relNow = this.rel();
+  this.sf = this.FSHIFT.front;
+  this.sr = this.FSHIFT.rear;
+  this.uf = 0;
+  this.ur = 0;
+  this._settle(relNow);
 };
 
 /** One solve per sample, cached: the domain does not change until the eccentric bolts move. */

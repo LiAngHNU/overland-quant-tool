@@ -41,17 +41,46 @@
       </view>
       <view class="tip">{{susp === 'rear' ? '左右两条滑轨分别调两轮高度，按住车桥上下拖动可同时升降' : '上下拖动左侧滑轨改升高，按住车轮上下拖动看轮胎行程'}}</view>
 
-      <!-- 四轮定位模拟与网页版同位：摆在舞台卡片内、曲线卡之前，顶部一道分隔线；后悬架整块隐藏
+      <!-- 模拟四轮定位与网页版同位：摆在舞台卡片内、曲线卡之前，顶部一道分隔线；后悬架整块隐藏
            （等同网页版 #board.rear + #adj）。行样式用 .arow，不能叫 .ar：车型下拉的三角箭头已占用 .ar。 -->
       <view class="adj" wx:if="{{hasAdj && susp === 'front'}}">
         <view class="ah">
-          <text class="at">四轮定位模拟</text>
+          <text class="at">模拟四轮定位</text>
           <view class="help {{adjNote ? 'on' : ''}}" bindtap="onAdjHelp">?</view>
+          <view class="align" bindtap="onAdjAlign">一键四轮定位</view>
           <view class="reset" bindtap="onAdjReset">复位原厂</view>
+        </view>
+        <view class="uc" bindtap="onUcaToggle">
+          <view class="cb {{ucaOn ? 'on' : ''}}"><view class="tick" wx:if="{{ucaOn}}"></view></view>
+          <text class="uct">使用可调上控制臂</text>
+        </view>
+        <view class="arow {{ucaOn ? '' : 'frozen'}}">
+          <view class="ak">
+            <text class="an">上控制臂前安装点</text>
+            <text class="ai">{{adjULim}}</text>
+            <text class="av">{{adjUFv}}</text>
+          </view>
+          <slider class="as" min="{{adjMinU}}" max="{{adjMaxU}}" step="0.01" value="{{adjUF}}"
+            disabled="{{!ucaOn}}" activeColor="{{accent}}" backgroundColor="{{line}}"
+            block-color="{{accent}}" block-size="20" bindchanging="onAdjUF" bindchange="onAdjUF"></slider>
+        </view>
+        <view class="arow {{ucaOn ? '' : 'frozen'}}">
+          <view class="ak">
+            <text class="an">上控制臂后安装点</text>
+            <text class="ai">{{adjULim}}</text>
+            <text class="av">{{adjURv}}</text>
+          </view>
+          <slider class="as" min="{{adjMinU}}" max="{{adjMaxU}}" step="0.01" value="{{adjUR}}"
+            disabled="{{!ucaOn}}" activeColor="{{accent}}" backgroundColor="{{line}}"
+            block-color="{{accent}}" block-size="20" bindchanging="onAdjUR" bindchange="onAdjUR"></slider>
+        </view>
+        <view class="uc" bindtap="onLcaToggle">
+          <view class="cb {{lcaOn ? 'on' : ''}}"><view class="tick" wx:if="{{lcaOn}}"></view></view>
+          <text class="uct">使用可调下控制臂</text>
         </view>
         <view class="arow">
           <view class="ak">
-            <text class="an">前安装点</text>
+            <text class="an">下控制臂前安装点</text>
             <text class="ai">{{adjFr}}</text>
             <text class="av">{{adjFv}}</text>
           </view>
@@ -61,7 +90,7 @@
         </view>
         <view class="arow">
           <view class="ak">
-            <text class="an">后安装点</text>
+            <text class="an">下控制臂后安装点</text>
             <text class="ai">{{adjRr}}</text>
             <text class="av">{{adjRv}}</text>
           </view>
@@ -69,7 +98,7 @@
             activeColor="{{accent}}" backgroundColor="{{line}}" block-color="{{accent}}" block-size="20"
             bindchanging="onAdjR" bindchange="onAdjR"></slider>
         </view>
-        <view class="note" wx:if="{{adjNote}}" catchtap="noop">滑块为安装孔内偏心螺丝相对孔心的位置（+ 向车内）。前束由转向拉杆调整，本模型保持转向拉杆不变；选好升高位置后拖动滑块即可查看能否调回原厂角度，曲线图中的灰虚线为原厂安装位参照。</view>
+        <view class="note" wx:if="{{adjNote}}" catchtap="noop">下控制臂滑块为安装孔内偏心螺丝相对孔心的位置：未勾选“使用可调下控制臂”时为原厂孔位范围，勾选后扩大到 ±20 mm。上控制臂滑块为可调上支臂安装点相对原厂位置的偏移（+ 向车内），未勾选“使用可调上控制臂”时处于冻结状态。前束由转向拉杆调整，本模型保持转向拉杆不变；“一键四轮定位”在当前勾选允许的范围内自动求解使主销内倾、主销后倾与前轮外倾最接近原厂值的位置；曲线图中的灰虚线为原厂安装位参照。</view>
       </view>
     </view>
 

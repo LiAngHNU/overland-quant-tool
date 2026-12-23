@@ -83,10 +83,10 @@
   /* hp: {uca_mount:[f,r], lca_mount:[f,r], kingpin:[upper,lower], shock:[upper,lower],
           wheel_centre:[x,y,z], spin_axis:[x,y,z], side:'left'|'right', lca_adjust:{front,rear}}
      shift: optional {front,rear} eccentric-bolt positions in mm from each slot's centre (+inboard).
-     The two lower pivots slide along their slots in the chassis bracket; the arm itself is rigid,
-     so its ball joint and damper eye ride along on the minimal rotation that carries the old
-     pivot line onto the new one. */
-  function Wishbone(hp, shift) {
+     uca: optional {front,rear} adjustable upper-arm mount offsets in mm (+inboard, ±UCA_RANGE_MM).
+     Each arm is rigid: moving its chassis pivots carries the ball joint and damper eye along on
+     the minimal rotation that maps the old pivot line onto the new one. */
+  function Wishbone(hp, shift, uca) {
     var left = (hp.side || 'left') === 'left';
     this.out = left ? -1 : 1;
 
@@ -99,6 +99,7 @@
     this.adj = hp.lca_adjust || null;
     this.shift = this.adj && shift ? { front: shift.front, rear: shift.rear } : null;
     this.armMove = null;
+    this.ucaMove = null;
     if (this.shift) {
       var lf0 = this.lf, lr0 = this.lr, f = this.adj.front, r = this.adj.rear;
       var df = this.shift.front - f.current_mm, dr = this.shift.rear - r.current_mm;
@@ -111,6 +112,19 @@
       this.bl0 = carry(this.bl0);
       this.sl0 = carry(this.sl0);
       this.armMove = { M: Rm, T: tA };
+    }
+    if (uca) {
+      var uf0 = this.uf, ur0 = this.ur, ufv = uca.front || 0, urv = uca.rear || 0;
+      if (Math.abs(ufv) > 1e-9 || Math.abs(urv) > 1e-9) {
+        var inb = -this.out;                      // + is inboard on either side
+        this.uf = add(uf0, [0, inb * ufv, 0]);
+        this.ur = add(ur0, [0, inb * urv, 0]);
+        var um0 = mul(add(uf0, ur0), 0.5), um1 = mul(add(this.uf, this.ur), 0.5);
+        var Ru = swing(sub(ur0, uf0), sub(this.ur, this.uf));
+        var tU = sub(um1, matVec(Ru, um0));
+        this.bu0 = add(matVec(Ru, this.bu0), tU);
+        this.ucaMove = { M: Ru, T: tU };
+      }
     }
 
     this.aU = unit(sub(this.ur, this.uf));
@@ -254,6 +268,182 @@
     return this.solve(0.5 * (a + b));
   };
 
+  /* Wheel height is fixed while mounts move; Newton on the lower-arm angle is enough because
+     theta is already warm and the arm path is smooth. Falls back to the bounded window solve. */
+  function fitPoseAtZ(wb, z, th) {
+    th = isFinite(th) ? th : 0;
+    var i, h = 1e-4;
+    for (i = 0; i < 10; i++) {
+      var s = wb.solve(th);
+      if (!s) break;
+      var f = s.wheelCentre[2] - z;
+      if (Math.abs(f) < 1e-9) return s;
+      var sp = wb.solve(th + h), sm = wb.solve(th - h);
+      if (!sp || !sm) break;
+      var df = (sp.wheelCentre[2] - sm.wheelCentre[2]) / (2 * h);
+      if (!isFinite(df) || Math.abs(df) < 1e-9) break;
+      th -= f / df;
+      if (!isFinite(th) || Math.abs(th) > 1.6) break;
+    }
+    return wb.solveWheelHeight(z);
+  }
+
+  function solveLinear(A, b, n) {
+    var M = [], i, j, k;
+    for (i = 0; i < n; i++) {
+      M.push(A[i].slice());
+      M[i].push(b[i]);
+    }
+    for (i = 0; i < n; i++) {
+      var piv = i;
+      for (j = i + 1; j < n; j++) {
+        if (Math.abs(M[j][i]) > Math.abs(M[piv][i])) piv = j;
+      }
+      if (Math.abs(M[piv][i]) < 1e-16) return null;
+      var tmp = M[i]; M[i] = M[piv]; M[piv] = tmp;
+      for (j = i + 1; j < n; j++) {
+        var f = M[j][i] / M[i][i];
+        for (k = i; k <= n; k++) M[j][k] -= f * M[i][k];
+      }
+    }
+    var x = new Array(n);
+    for (i = n - 1; i >= 0; i--) {
+      var s = M[i][n];
+      for (j = i + 1; j < n; j++) s -= M[i][j] * x[j];
+      x[i] = s / M[i][i];
+    }
+    return x;
+  }
+
+  /* Least-squares mount fit for the one-click alignment button.
+   * Variables are the enabled mounts in mm: lower front/rear (bounded by the stock slot, or by
+   * ±lcaRange when the adjustable lower arms are selected), plus upper front/rear only when the
+   * adjustable upper arms are selected. The wheel stays at opts.z and we minimise the three
+   * static alignment errors (SAI, caster, camber) against opts.targets. A tiny pull toward the
+   * starting positions breaks ties without moving the angles by a measurable amount.
+   * Returns the solved offsets plus the pose at those rounded (0.01 mm) slider positions. */
+  Wishbone.fitMounts = function (hp, opts) {
+    opts = opts || {};
+    var adj = hp && hp.lca_adjust;
+    if (!adj) return null;
+    var targets = opts.targets || {};
+    var tS = targets.sai, tC = targets.caster, tK = targets.camber;
+    if (!isFinite(tS) || !isFinite(tC) || !isFinite(tK)) return null;
+    var ucaOn = !!opts.ucaOn;
+    var lcaOn = !!opts.lcaOn;
+    var rangeU = isFinite(opts.ucaRange) ? opts.ucaRange : (Wishbone.UCA_RANGE_MM || 20);
+    var rangeL = isFinite(opts.lcaRange) ? opts.lcaRange : (Wishbone.LCA_RANGE_MM || 20);
+    var limF = lcaOn ? rangeL : adj.front.half_travel_mm;
+    var limR = lcaOn ? rangeL : adj.rear.half_travel_mm;
+    var si = opts.shift || {}, ui = opts.uca || {};
+    var n = ucaOn ? 4 : 2, i, j, k;
+    var lo = [-limF, -limR], hi = [limF, limR];
+    var x0 = [isFinite(si.front) ? si.front : adj.front.current_mm,
+              isFinite(si.rear) ? si.rear : adj.rear.current_mm];
+    if (ucaOn) {
+      lo.push(-rangeU, -rangeU);
+      hi.push(rangeU, rangeU);
+      x0.push(isFinite(ui.front) ? ui.front : 0, isFinite(ui.rear) ? ui.rear : 0);
+    }
+    for (i = 0; i < n; i++) x0[i] = Math.max(lo[i], Math.min(hi[i], x0[i]));
+    var x = x0.slice();
+    var z = isFinite(opts.z) ? opts.z : hp.wheel_centre[2] + (hp.factory_travel_mm || 0);
+    var REG = isFinite(opts.reg) ? opts.reg : 1e-4;
+    var maxIter = isFinite(opts.iterations) ? opts.iterations : 50;
+
+    function poseAt(xx, th) {
+      var w = new Wishbone(hp, { front: xx[0], rear: xx[1] },
+        ucaOn ? { front: xx[2], rear: xx[3] } : null);
+      return fitPoseAtZ(w, z, th);
+    }
+    function angleCost(p) {
+      if (!p) return Infinity;
+      var a = p.sai - tS, b = p.caster - tC, c = p.camber - tK;
+      return a * a + b * b + c * c;
+    }
+    function totalCost(p, xx) {
+      var s = 0;
+      for (var q = 0; q < n; q++) {
+        var d = xx[q] - x0[q];
+        s += d * d;
+      }
+      return angleCost(p) + REG * s;
+    }
+
+    var pose = poseAt(x, opts.theta);
+    if (!pose) return null;
+    var cost = totalCost(pose, x);
+    var lambda = 1e-3;
+    for (var iter = 0; iter < maxIter; iter++) {
+      var e = [pose.sai - tS, pose.caster - tC, pose.camber - tK];
+      var J = [], okJ = true, hstep = 0.05;
+      for (j = 0; j < n; j++) {
+        var xp = x.slice(), xm = x.slice();
+        xp[j] = Math.min(hi[j], xp[j] + hstep);
+        xm[j] = Math.max(lo[j], xm[j] - hstep);
+        var step = xp[j] - xm[j];
+        if (step < 1e-6) { J.push([0, 0, 0]); continue; }
+        var pp = poseAt(xp, pose.theta), pm = poseAt(xm, pose.theta);
+        if (!pp || !pm) { okJ = false; break; }
+        J.push([(pp.sai - pm.sai) / step, (pp.caster - pm.caster) / step,
+                (pp.camber - pm.camber) / step]);
+      }
+      if (!okJ) break;
+      var A = [], b = [];
+      for (i = 0; i < n; i++) {
+        A.push([]);
+        for (j = 0; j < n; j++) {
+          var q = 0;
+          for (k = 0; k < 3; k++) q += J[i][k] * J[j][k];
+          A[i].push(q + (i === j ? lambda + REG : 0));
+        }
+        var g = REG * (x[i] - x0[i]);
+        for (k = 0; k < 3; k++) g += J[i][k] * e[k];
+        b.push(-g);
+      }
+      var dx = solveLinear(A, b, n);
+      if (!dx) { lambda *= 10; if (lambda > 1e8) break; continue; }
+      var accepted = false;
+      for (var a = 1; a > 1e-4; a *= 0.5) {
+        var xn = [];
+        for (i = 0; i < n; i++) {
+          xn.push(Math.max(lo[i], Math.min(hi[i], x[i] + a * dx[i])));
+        }
+        var moved = 0;
+        for (i = 0; i < n; i++) moved = Math.max(moved, Math.abs(xn[i] - x[i]));
+        if (moved < 1e-8) continue;
+        var pn = poseAt(xn, pose.theta);
+        if (!pn) continue;
+        var cn = totalCost(pn, xn);
+        if (cn < cost - 1e-15) {
+          x = xn; pose = pn; cost = cn; accepted = true;
+          lambda = Math.max(1e-8, lambda * 0.25);
+          break;
+        }
+      }
+      if (!accepted) {
+        lambda *= 10;
+        if (lambda > 1e8) break;
+      } else if (angleCost(pose) < 1e-10) {
+        break;
+      }
+    }
+    var xr = [];
+    for (i = 0; i < n; i++) {
+      var v = Math.round(x[i] * 100) / 100;
+      xr.push(Math.max(lo[i], Math.min(hi[i], v)));
+    }
+    var pr = poseAt(xr, pose.theta);
+    if (pr && totalCost(pr, xr) <= totalCost(pose, x) + 1e-6) { x = xr; pose = pr; }
+    return {
+      sf: x[0], sr: x[1], uf: ucaOn ? x[2] : 0, ur: ucaOn ? x[3] : 0,
+      pose: pose, iterations: iter,
+      error: Math.sqrt(angleCost(pose))
+    };
+  };
+
+  Wishbone.UCA_RANGE_MM = 20;
+  Wishbone.LCA_RANGE_MM = 20;
   global.Wishbone = Wishbone;
   global.kin = { unit: unit, sub: sub, add: add, mul: mul, cross: cross, dot: dot,
                  len: len, swing: swing, rotMat: rotMat, matVec: matVec, DEG: DEG };

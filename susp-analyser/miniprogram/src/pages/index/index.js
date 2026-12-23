@@ -33,6 +33,8 @@ var ADJ0 = ADJ ? {
   f: ADJ.front.current_mm, r: ADJ.rear.current_mm,
   hf: ADJ.front.half_travel_mm, hr: ADJ.rear.half_travel_mm
 } : { f: 0, r: 0, hf: 0, hr: 0 };
+var UCA_RANGE = (KIN.Wishbone && KIN.Wishbone.UCA_RANGE_MM) || 20;
+var LCA_RANGE = (KIN.Wishbone && KIN.Wishbone.LCA_RANGE_MM) || 20;
 var PAL0 = TH.palette('gold');
 
 function now() {
@@ -67,6 +69,15 @@ Page({
     adjRv: fmtShift(ADJ0.r),
     adjFr: '±' + ADJ0.hf.toFixed(2) + ' mm',
     adjRr: '±' + ADJ0.hr.toFixed(2) + ' mm',
+    lcaOn: false,
+    ucaOn: false,
+    adjUF: 0,
+    adjUR: 0,
+    adjMinU: -UCA_RANGE,
+    adjMaxU: UCA_RANGE,
+    adjUFv: fmtShift(0),
+    adjURv: fmtShift(0),
+    adjULim: '±' + UCA_RANGE + ' mm',
     adjNote: false,
     ready: false,
     err: ''
@@ -87,9 +98,16 @@ Page({
     try { saved = wx.getStorageSync(THEME_KEY); } catch (e) {}
     this._theme = linked || (saved === 'green' || saved === 'gold' ? saved : 'gold');
     this._lift = isFinite(parseFloat(options.lift)) ? parseFloat(options.lift) : null;
+    var lcaOpt = options.lca === '1' || options.lca === 'true';
+    this._lcaOn = lcaOpt;
     var sf = parseFloat(options.sf), sr = parseFloat(options.sr);
-    this._sf = isFinite(sf) ? clampShift(sf, ADJ0.hf) : null;
-    this._sr = isFinite(sr) ? clampShift(sr, ADJ0.hr) : null;
+    this._sf = isFinite(sf) ? clampShift(sf, lcaOpt ? LCA_RANGE : ADJ0.hf) : null;
+    this._sr = isFinite(sr) ? clampShift(sr, lcaOpt ? LCA_RANGE : ADJ0.hr) : null;
+    var uf = parseFloat(options.uf), ur = parseFloat(options.ur);
+    var ucaOpt = options.uca === '1' || options.uca === 'true';
+    this._ucaOn = ucaOpt || isFinite(uf) || isFinite(ur);
+    this._uf = this._ucaOn ? clampShift(isFinite(uf) ? uf : 0, UCA_RANGE) : 0;
+    this._ur = this._ucaOn ? clampShift(isFinite(ur) ? ur : 0, UCA_RANGE) : 0;
 
     var view = (options.v && { front: 1, side: 1, top: 1, iso: 1 }[options.v]) ? options.v : 'front';
     var susp = options.susp === 'rear' ? 'rear' : 'front';
@@ -102,11 +120,23 @@ Page({
       accent: pal.accent,
       line: pal.line
     };
+    if (ADJ && this._lcaOn) {
+      patch.lcaOn = true;
+      patch.adjMinF = -LCA_RANGE; patch.adjMaxF = LCA_RANGE;
+      patch.adjMinR = -LCA_RANGE; patch.adjMaxR = LCA_RANGE;
+      patch.adjFr = '±' + LCA_RANGE + ' mm';
+      patch.adjRr = '±' + LCA_RANGE + ' mm';
+    }
     if (ADJ && (this._sf !== null || this._sr !== null)) {
       var nf = this._sf !== null ? this._sf : ADJ0.f;
       var nr = this._sr !== null ? this._sr : ADJ0.r;
       patch.adjF = nf; patch.adjR = nr;
       patch.adjFv = fmtShift(nf); patch.adjRv = fmtShift(nr);
+    }
+    if (ADJ && this._ucaOn) {
+      patch.ucaOn = true;
+      patch.adjUF = this._uf; patch.adjUR = this._ur;
+      patch.adjUFv = fmtShift(this._uf); patch.adjURv = fmtShift(this._ur);
     }
     this.setData(patch);
     this.applyNav(this._theme);
@@ -162,6 +192,7 @@ Page({
       kin: KIN.kin, Wishbone: KIN.Wishbone, SolidAxle: KIN_REAR.SolidAxle,
       theme: this._theme, canvas: node, ctx: node.getContext('2d'), now: now,
       view: this.data.view, susp: this.data.susp, sf: this._sf, sr: this._sr,
+      lcaOn: this._lcaOn, ucaOn: this._ucaOn, uf: this._uf, ur: this._ur,
       raf: function (fn) { return raf(node, fn); },
       caf: function (id) { caf(node, id); },
       makeSoft: makeSoft,
@@ -200,8 +231,21 @@ Page({
 
   syncAdj: function (sliders) {
     if (!this.stage || !this.stage.ADJ) return;
-    var d = { adjFv: fmtShift(this.stage.sf), adjRv: fmtShift(this.stage.sr) };
-    if (sliders) { d.adjF = this.stage.sf; d.adjR = this.stage.sr; }
+    var d = { adjFv: fmtShift(this.stage.sf), adjRv: fmtShift(this.stage.sr),
+              adjUFv: fmtShift(this.stage.uf), adjURv: fmtShift(this.stage.ur) };
+    if (sliders) {
+      var st = this.stage;
+      var limF = st.lcaOn ? st.LCA_RANGE : st.ADJ.front.half_travel_mm;
+      var limR = st.lcaOn ? st.LCA_RANGE : st.ADJ.rear.half_travel_mm;
+      d.adjF = st.sf; d.adjR = st.sr;
+      d.adjMinF = -limF; d.adjMaxF = limF;
+      d.adjMinR = -limR; d.adjMaxR = limR;
+      d.adjFr = st.lcaOn ? '±' + st.LCA_RANGE + ' mm' : '±' + limF.toFixed(2) + ' mm';
+      d.adjRr = st.lcaOn ? '±' + st.LCA_RANGE + ' mm' : '±' + limR.toFixed(2) + ' mm';
+      d.lcaOn = st.lcaOn;
+      d.ucaOn = st.ucaOn;
+      d.adjUF = st.uf; d.adjUR = st.ur;
+    }
     this.setData(d);
   },
 
@@ -220,6 +264,45 @@ Page({
     if (!isFinite(v)) return;
     this.stage.applyAdj(null, v);
     this.syncAdj(false);
+    this.paintCharts(true);
+  },
+
+  onLcaToggle: function () {
+    if (!this.stage || !this.stage.ADJ) return;
+    this.stage.applyLca(!this.stage.lcaOn, null, null);
+    this.syncAdj(true);
+    this.paintCharts(true);
+  },
+
+  onUcaToggle: function () {
+    if (!this.stage || !this.stage.ADJ) return;
+    this.stage.applyUca(!this.stage.ucaOn, null, null);
+    this.syncAdj(true);
+    this.paintCharts(true);
+  },
+
+  onAdjUF: function (e) {
+    if (!this.stage || !this.stage.ADJ || !this.stage.ucaOn) return;
+    var v = parseFloat(e && e.detail ? e.detail.value : NaN);
+    if (!isFinite(v)) return;
+    this.stage.applyUca(this.stage.ucaOn, v, null);
+    this.syncAdj(false);
+    this.paintCharts(true);
+  },
+
+  onAdjUR: function (e) {
+    if (!this.stage || !this.stage.ADJ || !this.stage.ucaOn) return;
+    var v = parseFloat(e && e.detail ? e.detail.value : NaN);
+    if (!isFinite(v)) return;
+    this.stage.applyUca(this.stage.ucaOn, null, v);
+    this.syncAdj(false);
+    this.paintCharts(true);
+  },
+
+  onAdjAlign: function () {
+    if (!this.stage || !this.stage.ADJ) return;
+    this.stage.alignAdj();
+    this.syncAdj(true);
     this.paintCharts(true);
   },
 
@@ -379,8 +462,14 @@ Page({
   shareQuery: function () {
     var q = 'v=' + this.data.view + '&theme=' + this._theme;
     if (this.data.susp === 'rear') q += '&susp=rear';
-    if (this.stage && this.stage.ADJ && this.stage.adjShifted()) {
-      q += '&sf=' + this.stage.sf.toFixed(2) + '&sr=' + this.stage.sr.toFixed(2);
+    if (this.stage && this.stage.ADJ) {
+      if (this.stage.lcaOn) q += '&lca=1';
+      if (this.stage.adjShifted()) {
+        q += '&sf=' + this.stage.sf.toFixed(2) + '&sr=' + this.stage.sr.toFixed(2);
+      }
+      if (this.stage.ucaOn) {
+        q += '&uca=1&uf=' + this.stage.uf.toFixed(2) + '&ur=' + this.stage.ur.toFixed(2);
+      }
     }
     return q;
   }

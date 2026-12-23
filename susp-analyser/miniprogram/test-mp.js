@@ -709,24 +709,41 @@ ok(badAll(RG).length === 0, '白绿后悬架无非法颜色');
 RG.onUnload();
 
 /* ----------------------------------------------------------- step seven */
-console.log('\n--- ⑦ 虚拟四轮定位（偏心螺丝滑块 / 原厂参照 / 复位 / 深链接）');
+console.log('\n--- ⑦ 模拟四轮定位（四滑块 / 上下可调复选框 / 一键四轮定位 / 原厂参照 / 复位 / 深链接）');
 const G_WB = require(p.join(DIST, 'engine', 'kinematics.js'));
 const wxml = fs.readFileSync(p.join(DIST, 'pages', 'index', 'index.wxml'), 'utf8');
 const wIxStage = wxml.indexOf('id="stage"'), wIxPlot = wxml.indexOf('id="plot"'),
-      wIxCurveSec = wxml.indexOf('四轮定位角度曲线'), wIxAdj = wxml.indexOf('四轮定位模拟');
+      wIxCurveSec = wxml.indexOf('四轮定位角度曲线'), wIxAdj = wxml.indexOf('模拟四轮定位');
 ok(wIxStage >= 0 && wIxAdj > wIxStage && wIxCurveSec > wIxAdj && wIxPlot > wIxCurveSec,
-  '四轮定位与网页版同位：在舞台卡片内、曲线卡之前');
-ok((wxml.match(/class="arow"/g) || []).length === 2 &&
+  '模拟四轮定位与网页版同位：在舞台卡片内、曲线卡之前');
+ok((wxml.match(/class="arow/g) || []).length === 4 &&
+   (wxml.match(/<slider /g) || []).length === 4 &&
    !/class="ar"/.test(wxml.slice(wIxAdj)),
-  '滑块行用 .arow，不与车型下拉箭头的 .ar 重名');
+  '四个滑块行都用 .arow（两个上支臂 + 两个下支臂），不与车型下拉箭头的 .ar 重名');
+const adjOrder = ['模拟四轮定位', '使用可调上控制臂', '上控制臂前安装点', '上控制臂后安装点',
+  '使用可调下控制臂', '下控制臂前安装点', '下控制臂后安装点']
+  .map((t) => wxml.indexOf(t, wIxAdj));
+ok(adjOrder.every((v, i) => v >= 0 && (i === 0 || v > adjOrder[i - 1])),
+  '模板顺序：上控制臂复选框 + 前/后安装点，再下控制臂复选框 + 前/后安装点');
 const wxss = fs.readFileSync(p.join(DIST, 'pages', 'index', 'index.wxss'), 'utf8');
 ok(/\.ar\s*\{[^}]*position:\s*absolute/.test(wxss) && /\.arow\s*\{/.test(wxss) &&
    !/\.adj\s*\{[^}]*background/.test(wxss),
   'wxss 中 .ar 只留给下拉三角，定位块是舞台卡内的分隔区而非独立卡片');
 ok(/wx:if="\{\{hasAdj && susp === 'front'\}\}"/.test(wxml) &&
    /bindtap="onAdjHelp"/.test(wxml) && /bindtap="onAdjReset"/.test(wxml) &&
+   /bindtap="onAdjAlign"/.test(wxml) && /一键四轮定位/.test(wxml) &&
    /bindchange="onAdjF"/.test(wxml) && /bindchange="onAdjR"/.test(wxml),
-  '模板含前悬架条件、两个滑块、复位与问号入口');
+  '模板含前悬架条件、下支臂滑块、一键四轮定位、复位与问号入口');
+ok(/bindtap="onUcaToggle"/.test(wxml) && /使用可调上控制臂/.test(wxml) &&
+   /bindtap="onLcaToggle"/.test(wxml) && /使用可调下控制臂/.test(wxml) &&
+   /disabled="\{\{!ucaOn\}\}"/.test(wxml) &&
+   /bindchange="onAdjUF"/.test(wxml) && /bindchange="onAdjUR"/.test(wxml) &&
+   !/<view class="arow \{\{ucaOn \? '' : 'frozen'\}\}" wx:if/.test(wxml) &&
+   /class="arow \{\{ucaOn \? '' : 'frozen'\}\}"/.test(wxml),
+  '模板含上下控制臂两个复选框、四个滑块，上支臂滑块按 ucaOn 冻结而非隐藏');
+ok(/\.uc\s*\{/.test(wxss) && /\.cb\s*\{/.test(wxss) && /\.cb\.on\s*\{/.test(wxss) &&
+   /\.arow\.frozen\s*\{/.test(wxss),
+  '复选框、勾选态与冻结灰显样式齐备');
 ok(/滑块为安装孔内偏心螺丝/.test(wxml) && /灰虚线/.test(wxml), '说明文字在模板中（默认折叠）');
 
 const A0p = nodes['#plot'].ctx.rec.ops.length;
@@ -742,6 +759,12 @@ ok(A.data.adjFv === '+5.02 mm' && A.data.adjRv === '−0.65 mm', '读数标签�
 ok(A.data.adjFr === '±9.39 mm' && A.data.adjRr === '±9.26 mm', '滑块旁印出实测孔位半行程');
 near(A.data.adjMinF, -9.39, 0, '前滑块范围 ±9.39');
 near(A.data.adjMaxR, 9.26, 0, '后滑块范围 ±9.26');
+ok(A.data.ucaOn === false && as.ucaOn === false && A.data.adjUF === 0 && A.data.adjUR === 0 &&
+   A.data.lcaOn === false && as.lcaOn === false,
+  '上下可调控制臂默认不勾选，上支臂滑块初值 0');
+ok(A.data.adjMinU === -20 && A.data.adjMaxU === 20 && A.data.adjULim === '±20 mm',
+  '上支臂滑块范围 ±20 mm');
+ok(A.data.adjUFv === '+0.00 mm' && A.data.adjURv === '+0.00 mm', '上支臂读数初值 +0.00 mm');
 ok(!as.adjShifted(), '原厂滑块未偏移');
 ok(!aInitPlot.some((o) => o.type === 'stroke' && o.dash && o.dash.join() === '3,3' && o.path.length > 40),
   '原厂位置时曲线图上没有灰虚线参照');
@@ -882,6 +905,261 @@ const C2 = makePage({ sf: '99', sr: '-99' });
 near(C2.stage.sf, 9.39, 0.001, '?sf 超界夹到 +9.39mm');
 near(C2.stage.sr, -9.26, 0.001, '?sr 超界夹到 −9.26mm');
 ok(C2.data.adjFv === '+9.39 mm' && C2.data.adjRv === '−9.26 mm', '夹紧值同步到读数');
+
+/* 四滑块布局：上下可调复选框、冻结上支臂、下支臂扩程与一键四轮定位 */
+const U0s = nodes['#stage'].ctx.rec.ops.length, U0p = nodes['#plot'].ctx.rec.ops.length;
+const UCA = makePage({});
+const us = UCA.stage;
+ok(UCA.data.ucaOn === false && us.ucaOn === false &&
+   UCA.data.lcaOn === false && us.lcaOn === false &&
+   UCA.data.adjMinF === -9.39 && UCA.data.adjMaxF === 9.39 &&
+   UCA.data.adjMinR === -9.26 && UCA.data.adjMaxR === 9.26 &&
+   UCA.data.adjFr === '±9.39 mm' && UCA.data.adjRr === '±9.26 mm',
+  '下支臂默认原厂孔位范围、上下复选框均未勾选');
+UCA.onAdjUF({ detail: { value: 20 } });
+ok(us.uf === 0 && UCA.data.adjUF === 0 && UCA.data.adjUFv === '+0.00 mm' && !us.adjShifted(),
+  '未勾选使用可调上控制臂时，上支臂滑块冻结且输入事件被忽略');
+UCA.onUcaToggle();
+let uOps = stageOpsFrom(U0s);
+ok(UCA.data.ucaOn === true && us.ucaOn === true && !us.adjShifted(),
+  '勾选使用可调上控制臂后启用，0 位仍是原厂几何');
+UCA.onAdjUF({ detail: { value: 20 } });
+ok(us.adjShifted() && UCA.data.adjUFv === '+20.00 mm', '上支臂偏移标记与读数跟随');
+near(us.uf, 20, 0, '上支臂前滑块推到 +20mm');
+near(us.wb.uf[1], -406, 0.01, '+20mm 把上支臂前安装点向车内移 20mm');
+near(us.wb.ur[1], -410.5, 0.01, '上支臂后安装点不动');
+const up1 = us.solve(us.th);
+near(up1.travel - G.factory_travel_mm, 0, 0.02, '移动上支臂安装点保持轮心高度');
+near(up1.sai, 12.7217, 0.01, '上支臂前 +20mm: 主销内倾');
+near(up1.caster, 2.1776, 0.01, '上支臂前 +20mm: 主销后倾');
+near(up1.camber, 0.0698, 0.01, '上支臂前 +20mm: 前轮外倾');
+near(up1.toe, 0.1086, 0.01, '上支臂前 +20mm: 前轮前束');
+UCA.onAdjUR({ detail: { value: 20 } });
+const up2 = us.solve(us.th);
+near(up2.sai, 14.4822, 0.01, '上支臂两安装点 +20mm: 主销内倾');
+near(up2.caster, 3.9924, 0.01, '上支臂两安装点 +20mm: 主销后倾');
+near(up2.camber, 0.0982, 0.01, '上支臂两安装点 +20mm: 前轮外倾');
+near(up2.toe, 0.0697, 0.01, '上支臂两安装点 +20mm: 前轮前束');
+/* 取消勾选：上支臂重新冻结并清零，回到原厂上摆臂。 */
+UCA.onUcaToggle();
+ok(!us.ucaOn && !us.adjShifted() && UCA.data.ucaOn === false &&
+   us.uf === 0 && us.ur === 0 && UCA.data.adjUF === 0 && UCA.data.adjUR === 0 &&
+   UCA.data.adjUFv === '+0.00 mm' && UCA.data.adjURv === '+0.00 mm',
+  '取消勾选后上支臂冻结清零并回到原厂上摆臂');
+const up3 = us.solve(us.th);
+const fwU = new G_WB.Wishbone(G);
+const fpU = fwU.solveWheelHeight(G.spec_pose.wheel_centre[2]);
+near(up3.sai, fpU.sai, 0.001, '取消勾选后主销内倾与原厂摆臂一致');
+near(up3.caster, fpU.caster, 0.001, '取消勾选后主销后倾与原厂摆臂一致');
+UCA.onUcaToggle();
+ok(us.uf === 0 && us.ur === 0 && !us.adjShifted(),
+  '重新勾选从 0 开始，不恢复已丢弃的偏移');
+UCA.onAdjUF({ detail: { value: 50 } });
+UCA.onAdjUR({ detail: { value: -50 } });
+near(us.uf, 20, 0, '上支臂前滑块超界夹到 +20mm');
+near(us.ur, -20, 0, '上支臂后滑块超界夹到 −20mm');
+ok(UCA.data.adjUFv === '+20.00 mm' && UCA.data.adjURv === '−20.00 mm', '夹紧值同步到上支臂读数');
+/* 升高 2.0″ 后可调上支臂把主销后倾拉回。 */
+const up2Pill = us._pills[2];
+onStageOf(UCA, 'touchstart', up2Pill.tx + 8, up2Pill.ty + 14);
+nodes['#stage'].flushRaf();
+onStageOf(UCA, 'touchend', up2Pill.tx + 8, up2Pill.ty + 14);
+near(us.rel(), -50.8, 0.05, '2.0″ 升高落到 −50.8mm');
+UCA.onAdjUF({ detail: { value: -20 } });
+UCA.onAdjUR({ detail: { value: 20 } });
+const up4 = us.solve(us.th);
+near(up4.travel - G.factory_travel_mm, -50.8, 0.05, '上支臂调整保持 2.0″ 升高高度');
+near(up4.sai, 14.2914, 0.01, '2.0″ + 上支臂 −20/+20: 主销内倾');
+near(up4.caster, 5.1720, 0.01, '2.0″ + 上支臂 −20/+20: 主销后倾');
+near(up4.camber, -0.2140, 0.01, '2.0″ + 上支臂 −20/+20: 前轮外倾');
+near(up4.toe, -0.4943, 0.01, '2.0″ + 上支臂 −20/+20: 前轮前束');
+
+/* 使用可调下控制臂：范围扩到 ±20mm，取消后收窄并夹紧。 */
+UCA.onLcaToggle();
+ok(UCA.data.lcaOn === true && us.lcaOn === true &&
+   UCA.data.adjMinF === -20 && UCA.data.adjMaxF === 20 &&
+   UCA.data.adjMinR === -20 && UCA.data.adjMaxR === 20 &&
+   UCA.data.adjFr === '±20 mm' && UCA.data.adjRr === '±20 mm',
+  '勾选使用可调下控制臂后两个下支臂滑块扩到 ±20mm');
+near(us.sf, 5.02, 0.001, '扩程保留下支臂前当前值');
+near(us.sr, -0.65, 0.001, '扩程保留下支臂后当前值');
+UCA.onAdjF({ detail: { value: 15 } });
+near(us.sf, 15, 0, '扩程后前滑块可到 +15mm');
+ok(UCA.data.adjFv === '+15.00 mm', '扩程后前滑块读数 +15.00 mm');
+near(us.rel(), -50.8, 0.05, '下支臂扩程调位保持 2.0″ 升高');
+const w15 = new G_WB.Wishbone(G, { front: 15, rear: -0.65 },
+  { front: us.uf, rear: us.ur }).solveWheelHeight(G.spec_pose.wheel_centre[2] - 50.8);
+const sp15 = us.solve(us.th);
+near(sp15.sai, w15.sai, 0.001, '下支臂 +15mm 姿态与求解器一致 (SAI)');
+near(sp15.caster, w15.caster, 0.001, '下支臂 +15mm 姿态与求解器一致 (caster)');
+UCA.onLcaToggle();
+ok(!us.lcaOn && UCA.data.lcaOn === false &&
+   UCA.data.adjMinF === -9.39 && UCA.data.adjMaxF === 9.39 &&
+   UCA.data.adjMinR === -9.26 && UCA.data.adjMaxR === 9.26 &&
+   UCA.data.adjFr === '±9.39 mm' && UCA.data.adjRr === '±9.26 mm',
+  '取消勾选后下支臂回到原厂孔位范围');
+near(us.sf, 9.39, 0.001, '取消扩程把前滑块夹回 +9.39mm');
+ok(UCA.data.adjFv === '+9.39 mm', '夹紧后的前滑块读数跟随');
+UCA.onLcaToggle();
+UCA.onAdjF({ detail: { value: 50 } });
+UCA.onAdjR({ detail: { value: -50 } });
+near(us.sf, 20, 0, '下支臂前滑块超界夹到 +20mm');
+near(us.sr, -20, 0, '下支臂后滑块超界夹到 −20mm');
+ok(UCA.data.adjFv === '+20.00 mm' && UCA.data.adjRv === '−20.00 mm', '下支臂夹紧值同步到读数');
+
+/* 分享路径带上上下控制臂勾选与四滑块位置。 */
+UCA.onShareAppMessage();
+const sharePath = UCA.onShareAppMessage().path;
+ok(/lca=1&sf=20\.00&sr=-20\.00&uca=1&uf=-20\.00&ur=20\.00/.test(sharePath),
+  '分享路径带上上下可调控制臂与四滑块状态: ' + sharePath);
+
+/* 复位清零四个安装点，保留上下勾选与升高。 */
+const upReset0 = nodes['#plot'].ctx.rec.ops.length;
+UCA.onAdjReset();
+uOps = plotOpsFrom(upReset0);
+near(us.sf, 5.02, 0.001, '复位恢复下支臂前安装点 +5.02mm');
+near(us.sr, -0.65, 0.001, '复位恢复下支臂后安装点 −0.65mm');
+near(us.uf, 0, 0.001, '复位清零上支臂前偏移');
+near(us.ur, 0, 0.001, '复位清零上支臂后偏移');
+ok(UCA.data.adjFv === '+5.02 mm' && UCA.data.adjRv === '−0.65 mm' &&
+   UCA.data.adjUFv === '+0.00 mm' && UCA.data.adjURv === '+0.00 mm',
+  '复位后四个读数回原厂');
+ok(us.ucaOn === true && us.lcaOn === true && !us.adjShifted() &&
+   UCA.data.ucaOn === true && UCA.data.lcaOn === true &&
+   UCA.data.adjUF === 0 && UCA.data.adjUR === 0,
+  '复位保留上下可调控制臂勾选但清除偏移');
+near(us.rel(), -50.8, 0.05, '复位保持 2.0″ 升高高度');
+ok(!uOps.some((o) => o.type === 'stroke' && o.dash && o.dash.join() === '3,3' && o.path.length > 40),
+  '复位后灰虚线原厂参照消失');
+
+/* 一键四轮定位：按当前勾选在范围内自动求解，滑块与读数同步。 */
+const target = G.align;
+const err3 = (p) => {
+  const ds = [p.sai - target.sai_deg.target_deg,
+              p.caster - target.caster_deg.target_deg,
+              p.camber - target.camber_deg.target_deg];
+  return Math.sqrt(ds[0] * ds[0] + ds[1] * ds[1] + ds[2] * ds[2]);
+};
+/* 2.0″ with both checked (post-reset state: lower factory, upper zero). */
+const preB = us.solve(us.th), errB0 = err3(preB);
+UCA.onAdjAlign();
+const postB = us.solve(us.th), errB1 = err3(postB);
+near(postB.travel - G.factory_travel_mm, -50.8, 0.05, '一键四轮定位（上下均可调）保持 2.0″ 高度');
+ok(Math.abs(us.sf) <= 20 + 1e-6 && Math.abs(us.sr) <= 20 + 1e-6 &&
+   Math.abs(us.uf) <= 20 + 1e-6 && Math.abs(us.ur) <= 20 + 1e-6,
+  '一键四轮定位（上下均可调）四个滑块都在 ±20mm 内');
+ok(errB1 < errB0 - 1.0 && errB1 < 0.7 &&
+   Math.abs(postB.sai - target.sai_deg.target_deg) < 0.1 &&
+   Math.abs(postB.caster - target.caster_deg.target_deg) < 0.1,
+  '一键四轮定位（上下均可调）角度接近原厂: ' + postB.sai.toFixed(2) + '° / ' +
+  postB.caster.toFixed(2) + '°, 误差 ' + errB1.toFixed(3));
+near(UCA.data.adjF, us.sf, 0.005, '一键后下支臂前滑块同步');
+near(UCA.data.adjR, us.sr, 0.005, '一键后下支臂后滑块同步');
+near(UCA.data.adjUF, us.uf, 0.005, '一键后上支臂前滑块同步');
+near(UCA.data.adjUR, us.ur, 0.005, '一键后上支臂后滑块同步');
+ok(UCA.data.adjUFv === (us.uf >= 0 ? '+' : '−') + Math.abs(us.uf).toFixed(2) + ' mm' &&
+   UCA.data.adjFv === (us.sf >= 0 ? '+' : '−') + Math.abs(us.sf).toFixed(2) + ' mm',
+  '一键后读数跟随滑块: ' + UCA.data.adjFv + ' / ' + UCA.data.adjUFv);
+ok(UCA.data.lcaOn === true && UCA.data.ucaOn === true, '一键保持上下复选框选中');
+
+/* 2.0″ lower-only (uca unchecked, lca checked) */
+UCA.onUcaToggle(); /* off, freezes upper at 0 */
+UCA.onAdjReset();
+ok(!us.ucaOn && us.lcaOn && us.uf === 0 && us.ur === 0, '切换为仅下支臂可调并复位');
+const preL = us.solve(us.th), errL0 = err3(preL);
+UCA.onAdjAlign();
+const postL = us.solve(us.th), errL1 = err3(postL);
+near(postL.travel - G.factory_travel_mm, -50.8, 0.05, '一键四轮定位（仅下支臂）保持 2.0″ 高度');
+ok(Math.abs(us.sf) <= 20 + 1e-6 && Math.abs(us.sr) <= 20 + 1e-6 &&
+   (Math.abs(us.sf) > G.lca_adjust.front.half_travel_mm + 1e-6 ||
+    Math.abs(us.sr) > G.lca_adjust.rear.half_travel_mm + 1e-6),
+  '一键四轮定位（仅下支臂）用满 ±20mm 扩程');
+ok(us.uf === 0 && us.ur === 0 && UCA.data.adjUF === 0 && UCA.data.adjUR === 0,
+  '一键四轮定位（仅下支臂）不动冻结的上支臂');
+ok(errL1 < errL0 - 1.0 && errL1 < 0.7,
+  '一键四轮定位（仅下支臂）误差下降: ' + errL0.toFixed(3) + ' -> ' + errL1.toFixed(3));
+
+/* 2.0″ upper-only (lca unchecked, uca checked) */
+UCA.onLcaToggle(); /* off, clamps lower back to stock slot */
+UCA.onAdjReset();
+UCA.onUcaToggle(); /* on */
+ok(us.ucaOn && !us.lcaOn, '切换为仅上支臂可调');
+const preU = us.solve(us.th), errU0 = err3(preU);
+UCA.onAdjAlign();
+const postU = us.solve(us.th), errU1 = err3(postU);
+near(postU.travel - G.factory_travel_mm, -50.8, 0.05, '一键四轮定位（仅上支臂）保持 2.0″ 高度');
+ok(Math.abs(us.sf) <= G.lca_adjust.front.half_travel_mm + 1e-6 &&
+   Math.abs(us.sr) <= G.lca_adjust.rear.half_travel_mm + 1e-6,
+  '一键四轮定位（仅上支臂）下支臂仍在原厂孔位内');
+ok(Math.abs(us.uf) <= 20 + 1e-6 && Math.abs(us.ur) <= 20 + 1e-6 &&
+   (Math.abs(us.uf) > 1e-6 || Math.abs(us.ur) > 1e-6),
+  '一键四轮定位（仅上支臂）在 ±20mm 内移动上支臂');
+ok(errU1 < errU0 - 1.0 && errU1 < 0.7,
+  '一键四轮定位（仅上支臂）误差下降: ' + errU0.toFixed(3) + ' -> ' + errU1.toFixed(3));
+
+/* 2.0″ both unchecked: only stock lower slot is allowed. */
+UCA.onUcaToggle(); /* off */
+UCA.onAdjReset();
+const preO = us.solve(us.th), errO0 = err3(preO);
+UCA.onAdjAlign();
+const postO = us.solve(us.th), errO1 = err3(postO);
+near(postO.travel - G.factory_travel_mm, -50.8, 0.05, '一键四轮定位（均未勾选）保持 2.0″ 高度');
+ok(Math.abs(us.sf) <= G.lca_adjust.front.half_travel_mm + 1e-6 &&
+   Math.abs(us.sr) <= G.lca_adjust.rear.half_travel_mm + 1e-6,
+  '一键四轮定位（均未勾选）下支臂在原厂孔位内');
+ok(us.uf === 0 && us.ur === 0 && UCA.data.adjUF === 0 && UCA.data.adjUR === 0 &&
+   !us.ucaOn && !us.lcaOn,
+  '一键四轮定位（均未勾选）不改上支臂且保持未勾选');
+ok(errO1 < errO0 - 0.5 && errO1 < 1.3,
+  '一键四轮定位（均未勾选）误差下降: ' + errO0.toFixed(3) + ' -> ' + errO1.toFixed(3));
+ok(badAll(UCA).length === 0, '上下控制臂与一键四轮定位全程无非法颜色 / NaN');
+
+/* 深链接：上下可调控制臂、±20mm 夹紧与合并状态。 */
+const UD = makePage({ lca: '1', sf: '15', sr: '-15', uca: '1', uf: '20', ur: '-20',
+                      lift: '2.0' });
+ok(UD.data.lcaOn === true && UD.stage.lcaOn === true &&
+   UD.data.adjMinF === -20 && UD.data.adjMaxF === 20 &&
+   UD.data.adjMinR === -20 && UD.data.adjMaxR === 20 &&
+   UD.data.adjFr === '±20 mm' && UD.data.adjRr === '±20 mm',
+  '?lca=1 恢复下支臂扩程与标签');
+near(UD.stage.sf, 15, 0.001, '?sf=15 在扩程下保留');
+near(UD.stage.sr, -15, 0.001, '?sr=-15 在扩程下保留');
+ok(UD.data.ucaOn === true && UD.stage.ucaOn === true &&
+   UD.data.adjUF === 20 && UD.data.adjUR === -20,
+  '?uca=1&uf=20&ur=-20 深链接恢复上支臂状态');
+ok(UD.data.adjUFv === '+20.00 mm' && UD.data.adjURv === '−20.00 mm', '深链接上支臂读数');
+near(UD.stage.rel(), -50.8, 0.05, '深链接四滑块 + 2.0″ 行程');
+const upd = UD.stage.solve(UD.stage.th);
+const wd = new G_WB.Wishbone(G, { front: 15, rear: -15 },
+  { front: 20, rear: -20 }).solveWheelHeight(G.spec_pose.wheel_centre[2] - 50.8);
+near(upd.sai, wd.sai, 0.001, '深链接四滑块姿态复现主销内倾');
+near(upd.caster, wd.caster, 0.001, '深链接四滑块姿态复现主销后倾');
+const UE = makePage({ lca: '1', sf: '99', sr: '-99', uca: '1', uf: '99', ur: '-99' });
+near(UE.stage.sf, 20, 0.001, '?sf 超界在 lca=1 下夹到 +20mm');
+near(UE.stage.sr, -20, 0.001, '?sr 超界在 lca=1 下夹到 −20mm');
+near(UE.stage.uf, 20, 0.001, '?uf 超界夹到 +20mm');
+near(UE.stage.ur, -20, 0.001, '?ur 超界夹到 −20mm');
+ok(UE.data.adjFv === '+20.00 mm' && UE.data.adjRv === '−20.00 mm' &&
+   UE.data.adjUFv === '+20.00 mm' && UE.data.adjURv === '−20.00 mm',
+  '四滑块夹紧值同步到读数');
+const UF0 = makePage({ sf: '15', sr: '-15' });
+near(UF0.stage.sf, 9.39, 0.001, '无 lca=1 时 ?sf 夹回原厂 +9.39mm');
+near(UF0.stage.sr, -9.26, 0.001, '无 lca=1 时 ?sr 夹回原厂 −9.26mm');
+ok(UF0.data.lcaOn === false && UF0.data.adjMinF === -9.39 && UF0.data.adjFr === '±9.39 mm',
+  '无 lca=1 时下支臂保持原厂范围与标签');
+const UC0 = makePage({ uca: '1', uf: '20', ur: '20', lift: '2.0' });
+near(UC0.stage.rel(), -50.8, 0.05, '深链接上支臂 + 2.0″ 行程');
+const upd2 = UC0.stage.solve(UC0.stage.th);
+near(upd2.sai, 15.0105, 0.01, '深链接上支臂姿态复现主销内倾');
+near(upd2.caster, 2.0466, 0.01, '深链接上支臂姿态复现主销后倾');
+near(upd2.camber, -0.4340, 0.01, '深链接上支臂姿态复现前轮外倾');
+near(upd2.toe, -0.4445, 0.01, '深链接上支臂姿态复现前轮前束');
+const UC1 = makePage({ uca: '1' });
+ok(UC1.data.ucaOn === true && UC1.stage.ucaOn === true &&
+   UC1.stage.uf === 0 && UC1.stage.ur === 0 && !UC1.stage.adjShifted(),
+  '?uca=1 单独出现时勾选但保持 0 位');
+UD.onUnload(); UE.onUnload(); UF0.onUnload(); UC0.onUnload(); UC1.onUnload(); UCA.onUnload();
+
 const RX = makePage({ susp: 'rear' });
 ok(RX.data.hasAdj === true && RX.stage.susp === 'rear' && badAll(RX).length === 0,
   '后悬架启动时定位卡片由模板隐藏，画布照常干净');
