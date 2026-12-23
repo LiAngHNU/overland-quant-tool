@@ -1096,6 +1096,9 @@ ok(stray.length === 0, 'no canvas label falls outside the stage' +
   ok(cl.some((x) => x.type === 'stroke' && x.dash && x.dash.join() === '4,4' &&
     x.path.length === 2 && x.path[0].y === x.path[1].y),
     'lateral chart draws the factory zero line dashed');
+  ok(cl.some((o) => o.type === 'text' && o.text === '后桥整体压缩行程') &&
+     !cl.some((o) => o.type === 'text' && /右高|左高/.test(o.text)),
+    'lateral chart x axis is the axle overall compression travel, not wheel-height difference');
   ok(R.plots[1].parent.querySelector('.ph span').textContent === '后桥横向位移' &&
      cl.some((o) => o.type === 'text' && /mm$/.test(o.text)),
     'lateral chart is titled 后桥横向位移 with millimetre ticks');
@@ -1160,6 +1163,13 @@ ok(stray.length === 0, 'no canvas label falls outside the stage' +
   ok(R.plots[0].parent.querySelector('.ph span').textContent === '后桥纵向位移' &&
      R.plots[0].parent.querySelector('.spec').innerHTML.indexOf('后移为正') >= 0,
     'the longitudinal chart is titled and notes its sign convention');
+  const fmtDisp = (v) => (Math.abs(v) < .05 ? '0.0' : (v > 0 ? '+' : '−') + Math.abs(v).toFixed(1)) + ' mm';
+  const tsL = T.rear.t(), meanT = (tsL.L + tsL.R) / 2;
+  const heavePose = T.rear.solver.solve(meanT, meanT);
+  ok(po.some((o) => o.type === 'text' && o.text === '后桥整体压缩行程') &&
+     !po.some((o) => o.type === 'text' && /右高|左高/.test(o.text)) &&
+     R.plots[0].parent.querySelector('.spec').innerHTML.indexOf(fmtDisp(heavePose.d[0])) >= 0,
+    'longitudinal chart ignores twist: x axis is overall compression and marker reads pure heave');
   const lonLine = po.filter((o) => o.type === 'stroke' && o.path.length > 60);
   ok(lonLine.length === 1 && lonLine[0].style === ACC && !po.some((x) => x.type === 'fillRect'),
     'the longitudinal curve is a single accent line with no tolerance band');

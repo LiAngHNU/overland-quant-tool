@@ -104,12 +104,12 @@ var CURVE_HELP = {
     low: '负推进角绝对值过大（后桥行驶方向偏左）：同样会造成跑偏、方向盘不正和轮胎异常磨损；接近零位最理想。'
   },
   lateral: {
-    intro: '后桥横向位移是后桥中心相对原厂位置在车辆横向（左右）的偏移量；右移为正、左移为负，主要随左右轮高差与车身侧倾变化。',
+    intro: '后桥横向位移是后桥中心相对原厂位置在车辆横向（左右）的偏移量；曲线只按后桥整体压缩（左右轮同行程、不计扭转）计算，右移为正、左移为负。',
     high: '横向位移过大（后桥明显偏向一侧）：车轮在轮拱内偏置，轮胎与车身间隙不均，侧倾时车尾横向晃动、循迹性下降。',
     low: '反向横向位移过大（后桥偏向另一侧）：同样会造成两侧间隙不均、胎面偏磨，过弯或单侧起伏时车尾不稳定。'
   },
   longitudinal: {
-    intro: '后桥纵向位移是后桥中心相对原厂位置在车辆纵向（前后）的偏移量；后移为正、前移为负，随车轮上下跳动及后桥俯仰变化。',
+    intro: '后桥纵向位移是后桥中心相对原厂位置在车辆纵向（前后）的偏移量；曲线只按后桥整体压缩（左右轮同行程、不计扭转）计算，后移为正、前移为负。',
     high: '后移过大：后轴相对车身向后偏，轴距与传动系夹角变化，传动轴工作角变大、振动和万向节磨损增加，制动与过弯时后轴稳定性变差。',
     low: '前移过大：后轴相对车身向前偏，同样改变轴距和传动轴夹角，压缩行程中后轮易与轮拱干涉，车尾循迹与舒适性下降。'
   }
@@ -1260,23 +1260,30 @@ function alignDelta(a, v) {
 function alignOk(a, v) { return Math.abs(v - a.target_deg) <= a.tol_deg + 1e-9; }
 
 /* ------------------------------------------------------------- rear charts
- * Same card, rear series. The x axis is the wheel-height difference tL - tR with the mean height
- * held at the factory pose: every point on it is one roll pose the two rails can reach, and the
- * marker reads straight off the two thumbs. 后视 plots both cambers and the axle's lateral
+ * Same card, rear series. Camber and propulsion angle plot a roll sweep: the x axis is the
+ * wheel-height difference tL - tR with the mean held at the factory pose. Lateral and
+ * longitudinal displacement ignore roll and plot pure heave tL = tR = t, so their x axis is the
+ * rear axle's overall compression travel. 后视 plots both cambers and the axle's lateral
  * displacement, 侧视 plots its longitudinal displacement, 俯视 plots the rear propulsion angle
  * (后桥推进角). */
 var RSER = null;
 function rearSeries() {
   if (RSER) return RSER;
-  var n = 81, d = [], s = { camberL: [], camberR: [], thrust: [], lateral: [], longitudinal: [] };
+  var n = 81, d = [], t = [], lo = RANGE[0], hi = RANGE[1];
+  var s = { camberL: [], camberR: [], thrust: [], lateral: [], longitudinal: [] };
   for (var i = 0; i < n; i++) {
-    var diff = -200 + 400 * i / (n - 1);
+    var diff = lo + (hi - lo) * i / (n - 1);
     var p = axle.solve(diff / 2, -diff / 2);
     d.push(diff);
     s.camberL.push(p.camberL); s.camberR.push(p.camberR); s.thrust.push(p.thrust);
-    s.lateral.push(p.d[1]); s.longitudinal.push(p.d[0]);
   }
-  return (RSER = { d: d, s: s });
+  for (i = 0; i < n; i++) {
+    var tr = lo + (hi - lo) * i / (n - 1);
+    var q = axle.solve(tr, tr);
+    t.push(tr);
+    s.lateral.push(q.d[1]); s.longitudinal.push(q.d[0]);
+  }
+  return (RSER = { d: d, t: t, s: s });
 }
 var R_TITLE = { camber: '左右车轮外倾角', thrust: '后桥推进角',
                 lateral: '后桥横向位移', longitudinal: '后桥纵向位移' };
@@ -1321,6 +1328,9 @@ function rearChart(cell, pose) {
   var x0 = 38, x1 = w - 10, y0 = 12, y1 = h - 22;
   var S = rearSeries(), key = cell.key, series, cols, i, j;
   var isDisp = key === 'lateral' || key === 'longitudinal';
+  var xs = isDisp ? S.t : S.d;
+  var diff = pose.travelL - pose.travelR, mean = (pose.travelL + pose.travelR) / 2;
+  var heavePose = isDisp ? axle.solve(mean, mean) : pose;
   if (key === 'camber') {
     series = [S.s.camberL, S.s.camberR]; cols = [PAL.accent, PAL.alt];
   } else if (key === 'lateral') {
@@ -1347,7 +1357,7 @@ function rearChart(cell, pose) {
     var pad = Math.max((hi - lo) * .12, .05);
     lo -= pad; hi += pad;
   }
-  var X = function (v) { return x0 + (v - S.d[0]) / (S.d[S.d.length - 1] - S.d[0]) * (x1 - x0); };
+  var X = function (v) { return x0 + (v - xs[0]) / (xs[xs.length - 1] - xs[0]) * (x1 - x0); };
   var Y = function (v) { return y1 - (v - lo) / ((hi - lo) || 1) * (y1 - y0); };
 
   if (!isDisp) {
@@ -1364,7 +1374,7 @@ function rearChart(cell, pose) {
     p2.fillText(isDisp ? mmTick(v) : v.toFixed(2) + '°', x0 - 5, Y(v));
   });
   p2.textBaseline = 'alphabetic';
-  [[S.d[0], 'left'], [0, 'center'], [S.d[S.d.length - 1], 'right']].forEach(function (v) {
+  [[xs[0], 'left'], [0, 'center'], [xs[xs.length - 1], 'right']].forEach(function (v) {
     p2.textAlign = v[1];
     p2.fillStyle = fade(PAL.dim, .9);
     p2.fillText((v[0] > 0 ? '+' : '') + v[0].toFixed(0) + (v[1] === 'right' ? ' mm' : ''),
@@ -1372,25 +1382,29 @@ function rearChart(cell, pose) {
   });
   p2.textAlign = 'center';
   p2.fillStyle = fade(PAL.dim, .6);
-  p2.fillText('右高', X(-100), y0 + 6);
-  p2.fillText('左高', X(100), y0 + 6);
+  if (isDisp) {
+    p2.fillText('后桥整体压缩行程', X(0), y0 + 6);
+  } else {
+    p2.fillText('右高', X(-100), y0 + 6);
+    p2.fillText('左高', X(100), y0 + 6);
+  }
   p2.strokeStyle = fade(PAL.dim, .35); p2.lineWidth = 1;
   p2.beginPath(); p2.moveTo(X(0), y0); p2.lineTo(X(0), y1); p2.stroke();
 
   for (i = 0; i < series.length; i++) {
     p2.beginPath();
     for (j = 0; j < series[i].length; j++) {
-      j ? p2.lineTo(X(S.d[j]), Y(series[i][j])) : p2.moveTo(X(S.d[j]), Y(series[i][j]));
+      j ? p2.lineTo(X(xs[j]), Y(series[i][j])) : p2.moveTo(X(xs[j]), Y(series[i][j]));
     }
     p2.strokeStyle = cols[i]; p2.lineWidth = 2; p2.lineJoin = 'round'; p2.stroke();
   }
 
-  var diff = pose.travelL - pose.travelR, cx = X(diff);
+  var cx = X(isDisp ? mean : diff);
   p2.setLineDash([2, 3]); p2.strokeStyle = fade(PAL.dim, .55);
   p2.beginPath(); p2.moveTo(cx, y0); p2.lineTo(cx, y1); p2.stroke(); p2.setLineDash([]);
   var cur = key === 'camber' ? [pose.camberL, pose.camberR] :
-            key === 'lateral' ? [pose.d[1]] :
-            key === 'longitudinal' ? [pose.d[0]] : [pose.thrust];
+            key === 'lateral' ? [heavePose.d[1]] :
+            key === 'longitudinal' ? [heavePose.d[0]] : [pose.thrust];
   for (i = 0; i < cur.length; i++) {
     p2.beginPath(); p2.arc(cx, Y(cur[i]), 4, 0, 6.2832);
     p2.fillStyle = cols[i]; p2.fill();
@@ -1408,7 +1422,7 @@ function rearChart(cell, pose) {
       '<span>标准 <i>' + specText(a) + '</i></span>' +
       '<span>轮高差 <b>' + signed(diff, 1) + ' mm</b></span>';
   } else if (isDisp) {
-    var dv = key === 'lateral' ? pose.d[1] : pose.d[0];
+    var dv = key === 'lateral' ? heavePose.d[1] : heavePose.d[0];
     var dw = key === 'lateral' ? rearLateralWord(dv) : rearLongWord(dv);
     cell.spec.innerHTML = '<span><b>' + dispText(dv) + '</b> <i>（' + dw + '）</i></span>' +
       '<span>' + (key === 'lateral' ? '右移为正' : '后移为正') + ' · 零线=原厂</span>';

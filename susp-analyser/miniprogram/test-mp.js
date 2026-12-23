@@ -695,7 +695,16 @@ ok(rpl.length === 3 && rpl.some((l) => l.style === rpal.accent) && rpl.some((l) 
 ok(rplot.some((o) => o.type === 'text' && o.y === 17 && o.text === '左右车轮外倾角') &&
    rplot.some((o) => o.type === 'text' && o.y === 17 && o.text === '后桥横向位移'),
   '两张曲线名都画在画布顶端');
-ok(hasText(rplot, '右高') && hasText(rplot, '左高'), '横轴为左右轮高差');
+ok(hasText(rplot, '右高') && hasText(rplot, '左高'), '外倾图横轴为左右轮高差');
+ok(rplot.some((o) => o.type === 'text' && o.text === '后桥整体压缩行程') &&
+   rplot.some((o) => o.type === 'text' && /^左 [-+−]?\d+\.\d\d°$/),
+  '横向位移图横轴为后桥整体压缩行程、纵轴为横向位移');
+const rser = R._charts.rearSeries();
+const rHeaveP = rs.axle.solve(200, 200), rHeaveN = rs.axle.solve(-200, -200);
+near(rser.s.lateral[rser.s.lateral.length - 1], rHeaveP.d[1], 1e-6,
+  '横向位移曲线终点取整体压缩 +200mm（tL=tR）');
+near(rser.s.longitudinal[0], rHeaveN.d[0], 1e-6,
+  '纵向位移曲线起点取整体压缩 −200mm（tL=tR）');
 ok(hasText(rplot, /^左 [-+−]?\d+\.\d\d°$/) && hasText(rplot, /^右 [-+−]?\d+\.\d\d°$/) &&
    hasText(rplot, /^标准 0° ± 30′ · 轮高差 [+−]\d+\.\d mm$/) &&
    hasText(rplot, /^偏差 [+−]\d+′ \/ [+−]\d+′$/),
@@ -788,9 +797,11 @@ ok(spl.length === 1 && spl[0].style === rpal.accent &&
   '纵向位移是单条主色折线且不画容差带');
 ok(side.pops.some((o) => o.type === 'text' && o.y === 17 && o.text === '后桥纵向位移') &&
    hasText(side.pops, '后移为正 · 零线=原厂') &&
+   hasText(side.pops, '后桥整体压缩行程') &&
+   !hasText(side.pops, '右高') && !hasText(side.pops, '左高') &&
    side.pops.some((o) => o.type === 'text' && /^(0\.0|[+−]\d+\.\d) mm$/.test(o.text)) &&
    side.pops.some((o) => o.type === 'text' && /^（(原位|后移|前移)）$/.test(o.text)),
-  '纵向位移图画图名、符号约定与当前值');
+  '纵向位移图画图名、整体压缩行程横轴、符号约定与当前值');
 ok(side.sops.some((o) => o.type === 'text' &&
    /^轮心行程 左 [+−]\d{3}\.\dmm \/ 右 [+−]\d{3}\.\dmm$/.test(o.text)) &&
    side.sops.some((o) => o.type === 'text' &&

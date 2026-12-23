@@ -72,12 +72,12 @@ var HELP = {
     low: '负推进角绝对值过大（后桥行驶方向偏左）：同样会造成跑偏、方向盘不正和轮胎异常磨损；接近零位最理想。'
   },
   lateral: {
-    intro: '后桥横向位移是后桥中心相对原厂位置在车辆横向（左右）的偏移量；右移为正、左移为负，主要随左右轮高差与车身侧倾变化。',
+    intro: '后桥横向位移是后桥中心相对原厂位置在车辆横向（左右）的偏移量；曲线只按后桥整体压缩（左右轮同行程、不计扭转）计算，右移为正、左移为负。',
     high: '横向位移过大（后桥明显偏向一侧）：车轮在轮拱内偏置，轮胎与车身间隙不均，侧倾时车尾横向晃动、循迹性下降。',
     low: '反向横向位移过大（后桥偏向另一侧）：同样会造成两侧间隙不均、胎面偏磨，过弯或单侧起伏时车尾不稳定。'
   },
   longitudinal: {
-    intro: '后桥纵向位移是后桥中心相对原厂位置在车辆纵向（前后）的偏移量；后移为正、前移为负，随车轮上下跳动及后桥俯仰变化。',
+    intro: '后桥纵向位移是后桥中心相对原厂位置在车辆纵向（前后）的偏移量；曲线只按后桥整体压缩（左右轮同行程、不计扭转）计算，后移为正、前移为负。',
     high: '后移过大：后轴相对车身向后偏，轴距与传动系夹角变化，传动轴工作角变大、振动和万向节磨损增加，制动与过弯时后轴稳定性变差。',
     low: '前移过大：后轴相对车身向前偏，同样改变轴距和传动轴夹角，压缩行程中后轮易与轮拱干涉，车尾循迹与舒适性下降。'
   }
@@ -108,19 +108,26 @@ var C = Charts.prototype;
 /** Front curves come straight from the stage, which invalidates them when the eccentrics move. */
 C.series = function () { return this.st.series(); };
 
-/** Rear curves: wheel-height difference tL - tR with the mean held at the factory pose. */
+/** Rear curves: camber/thrust sweep the roll difference tL - tR with zero mean; lateral and
+    longitudinal sweep pure heave tL = tR = t (no roll), so their x axis is overall compression. */
 C.rearSeries = function () {
   if (this.RSER) return this.RSER;
   var st = this.st, axle = st.axle, range = st.RANGE || [-200, 200];
-  var n = 81, d = [], s = { camberL: [], camberR: [], thrust: [], lateral: [], longitudinal: [] };
+  var n = 81, d = [], t = [], lo = range[0], hi = range[1];
+  var s = { camberL: [], camberR: [], thrust: [], lateral: [], longitudinal: [] };
   for (var i = 0; i < n; i++) {
-    var diff = range[0] + (range[1] - range[0]) * i / (n - 1);
+    var diff = lo + (hi - lo) * i / (n - 1);
     var p = axle.solve(diff / 2, -diff / 2);
     d.push(diff);
     s.camberL.push(p.camberL); s.camberR.push(p.camberR); s.thrust.push(p.thrust);
-    s.lateral.push(p.d[1]); s.longitudinal.push(p.d[0]);
   }
-  return (this.RSER = { d: d, s: s });
+  for (i = 0; i < n; i++) {
+    var tr = lo + (hi - lo) * i / (n - 1);
+    var q = axle.solve(tr, tr);
+    t.push(tr);
+    s.lateral.push(q.d[1]); s.longitudinal.push(q.d[0]);
+  }
+  return (this.RSER = { d: d, t: t, s: s });
 };
 
 C.keys = function () {
@@ -428,6 +435,9 @@ C.rearOne = function (cell, key, pose, x, w) {
 
   var S = this.rearSeries(), series, cols, i, j;
   var isDisp = key === 'lateral' || key === 'longitudinal';
+  var xs = isDisp ? S.t : S.d;
+  var diff = pose.travelL - pose.travelR, mean = (pose.travelL + pose.travelR) / 2;
+  var heavePose = isDisp ? st.axle.solve(mean, mean) : pose;
   if (key === 'camber') {
     series = [S.s.camberL, S.s.camberR]; cols = [P.accent, P.alt];
   } else if (key === 'lateral') {
@@ -456,8 +466,7 @@ C.rearOne = function (cell, key, pose, x, w) {
     lo -= pad; hi += pad;
   }
   if (!(hi > lo)) { c.restore(); return; }
-  var d0 = S.d[0], d1 = S.d[S.d.length - 1];
-  var X = function (v) { return x0 + (v - d0) / (d1 - d0) * (x1 - x0); };
+  var X = function (v) { return x0 + (v - xs[0]) / (xs[xs.length - 1] - xs[0]) * (x1 - x0); };
   var Y = function (v) { return y1 - (v - lo) / (hi - lo) * (y1 - y0); };
 
   if (!isDisp) {
@@ -474,7 +483,7 @@ C.rearOne = function (cell, key, pose, x, w) {
     c.fillText(isDisp ? mmTick(v) : v.toFixed(2) + '°', x0 - 5, Y(v));
   });
   c.textBaseline = 'alphabetic';
-  [[d0, 'left'], [0, 'center'], [d1, 'right']].forEach(function (v) {
+  [[xs[0], 'left'], [0, 'center'], [xs[xs.length - 1], 'right']].forEach(function (v) {
     c.textAlign = v[1];
     c.fillStyle = st.fade(P.dim, .9);
     c.fillText((v[0] > 0 ? '+' : '') + v[0].toFixed(0) + (v[1] === 'right' ? ' mm' : ''),
@@ -482,25 +491,29 @@ C.rearOne = function (cell, key, pose, x, w) {
   });
   c.textAlign = 'center';
   c.fillStyle = st.fade(P.dim, .6);
-  c.fillText('右高', X(-100), y0 + 6);
-  c.fillText('左高', X(100), y0 + 6);
+  if (isDisp) {
+    c.fillText('后桥整体压缩行程', X(0), y0 + 6);
+  } else {
+    c.fillText('右高', X(-100), y0 + 6);
+    c.fillText('左高', X(100), y0 + 6);
+  }
   c.strokeStyle = st.fade(P.dim, .35); c.lineWidth = 1;
   c.beginPath(); c.moveTo(X(0), y0); c.lineTo(X(0), y1); c.stroke();
 
   for (i = 0; i < series.length; i++) {
     c.beginPath();
     for (j = 0; j < series[i].length; j++) {
-      j ? c.lineTo(X(S.d[j]), Y(series[i][j])) : c.moveTo(X(S.d[j]), Y(series[i][j]));
+      j ? c.lineTo(X(xs[j]), Y(series[i][j])) : c.moveTo(X(xs[j]), Y(series[i][j]));
     }
     c.strokeStyle = cols[i]; c.lineWidth = 2; c.lineJoin = 'round'; c.stroke();
   }
 
-  var diff = pose.travelL - pose.travelR, cx = X(diff);
+  var cx = X(isDisp ? mean : diff);
   c.setLineDash([2, 3]); c.strokeStyle = st.fade(P.dim, .55); c.lineWidth = 1;
   c.beginPath(); c.moveTo(cx, y0); c.lineTo(cx, y1); c.stroke(); c.setLineDash([]);
   var cur = key === 'camber' ? [pose.camberL, pose.camberR] :
-            key === 'lateral' ? [pose.d[1]] :
-            key === 'longitudinal' ? [pose.d[0]] : [pose.thrust];
+            key === 'lateral' ? [heavePose.d[1]] :
+            key === 'longitudinal' ? [heavePose.d[0]] : [pose.thrust];
   for (i = 0; i < cur.length; i++) {
     c.beginPath(); c.arc(cx, Y(cur[i]), 4, 0, 6.2832);
     c.fillStyle = cols[i]; c.fill();
@@ -519,7 +532,7 @@ C.rearOne = function (cell, key, pose, x, w) {
     c.fillText('偏差 ' + alignDelta(a, pose.camberL) + ' / ' + alignDelta(a, pose.camberR),
       x1, h - 8);
   } else if (isDisp) {
-    var dv = key === 'lateral' ? pose.d[1] : pose.d[0];
+    var dv = key === 'lateral' ? heavePose.d[1] : heavePose.d[0];
     var dw = key === 'lateral' ? rearLateralWord(dv) : rearLongWord(dv);
     c.textAlign = 'left'; c.fillStyle = P.txt;
     c.fillText(dispText(dv), x0, h - 21);
