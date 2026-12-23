@@ -107,7 +107,7 @@ function makeCanvas(w, h) {
 /* --------------------------------------------------------------- wx stub */
 const LAYOUT = {
   '#stage': { width: 364, height: 455, left: 13, top: 132 },
-  '#plot': { width: 364, height: 346, left: 13, top: 700 }
+  '#plot': { width: 364, height: 524, left: 13, top: 700 }
 };
 const nodes = { '#stage': makeCanvas(), '#plot': makeCanvas() };
 const store = {};
@@ -272,7 +272,7 @@ ok(page.data.theme === 'gold', '切回黑金');
 
 /* 曲线排布：另起一块读一遍 #plot 上的绘制记录，看这一轮画了几个图名、容差带多宽。
    容差带 fillRect 的宽度 = 子图宽 - 48（x0=38 到 x1=w-10）：单图 364-48=316，双图各 (364-10)/2-48=129。
-   前视四图按 2×2 排（上排两角度，下排 Scrub 与主销偏距，后两者无容差带）；侧视双图并排。 */
+   前视六图按 2×3 排（上排两角度，其余无容差带）；侧视两图并排加底部整行 Anti-Dive。 */
 const CHm = require(p.join(DIST, 'engine', 'charts.js'));
 function plotNames(ops) { return ops.filter((o) => o.type === 'text' && o.y === 17).map((o) => o.text); }
 function plotBands(ops) { return ops.filter((o) => o.type === 'rect').map((o) => o.w); }
@@ -281,23 +281,23 @@ function plotBands(ops) { return ops.filter((o) => o.type === 'rect').map((o) =>
   page.pickView(v);
   const ops = nodes['#plot'].ctx.rec.ops.slice(from);
   const keys = page._charts.keys(), names = plotNames(ops), bw = plotBands(ops);
-  const want = { front: 4, side: 2, top: 1 }[v];
+  const want = { front: 6, side: 3, top: 1 }[v];
   ok(page.data.view === v && keys.length === want,
     v + ' 视角的曲线数量 ' + keys.length + ' -> ' + keys.join(','));
   const qbtns = ops.filter((o) => o.type === 'text' && o.text === '?');
   ok(qbtns.length === want && page._charts._btns.length === want,
     v + ' 每张曲线图都画了一个 ? 按钮: ' + qbtns.length + ' / 命中区 ' + page._charts._btns.length);
   if (v === 'front') {
-    ok(names.join(',') === '主销内倾,前轮外倾,横向位移,主销偏距' &&
+    ok(names.join(',') === '主销内倾,前轮外倾,横向位移,主销偏距,压缩比,侧倾中心' &&
        bw.length === 2 && bw.every((w) => Math.abs(w - 129) < 1),
-      'front 2×2 排布: ' + names.join(',') + ' 带宽 ' + bw.map(Math.round).join('/'));
-    ok(keys.join('/') === 'sai_deg/camber_deg/scrub_mm/kp_offset_mm',
+      'front 2×3 排布: ' + names.join(',') + ' 带宽 ' + bw.map(Math.round).join('/'));
+    ok(keys.join('/') === 'sai_deg/camber_deg/scrub_mm/kp_offset_mm/motion_ratio/roll_center_mm',
       '前视曲线顺序: ' + keys.join('/'));
   } else if (v === 'side') {
-    ok(names.join(',') === '主销后倾,主销拖距' &&
+    ok(names.join(',') === '主销后倾,主销拖距,Anti-Dive' &&
        bw.length === 1 && Math.abs(bw[0] - 129) < 1,
-      'side 双图并排: ' + names.join(',') + ' 带宽 ' + bw.map(Math.round).join('/'));
-    ok(keys.join('/') === 'caster_deg/trail_mm', '侧视曲线顺序: ' + keys.join('/'));
+      'side 双图并排 + Anti-Dive 整行: ' + names.join(',') + ' 带宽 ' + bw.map(Math.round).join('/'));
+    ok(keys.join('/') === 'caster_deg/trail_mm/anti_dive_pct', '侧视曲线顺序: ' + keys.join('/'));
   } else {
     ok(names.length === 1 && names[0] === CHm.NAME[keys[0]] && bw.length === 1 && bw[0] > 300,
       v + ' 单图拉满整行: ' + names.join(',') + ' 带宽 ' + bw.map(Math.round).join('/') + ' / 画布宽 ' + page._cell.w);
@@ -358,6 +358,9 @@ console.log('\n--- 物理一致性：与 GEO.lifts 冻结表逐项核对');
 near(stage.scrub(stage.poseAtRel(0)), 0, 0.05, '原厂高度 Scrub 零位');
 near(stage.kpOffset(stage.poseAtRel(0)), -16.020, 0.03, '原厂高度主销偏距 −16.02 mm（外偏）');
 near(stage.trail(stage.poseAtRel(0)), 30.109, 0.03, '原厂高度主销拖距 +30.11 mm（正拖距）');
+near(stage.motionRatio(stage.AT_SPEC), 1.866, 0.02, '原厂压缩比约 1.87（车轮/减振器）');
+near(stage.rollCenter(stage.AT_SPEC), 162.82, 0.5, '原厂侧倾中心高度 +162.8 mm');
+near(stage.antiDive(stage.AT_SPEC), 80.2, 0.5, '原厂刹车抗点头 +80.2%');
 stage.setRel(-38.1);
 near(stage.scrub(stage.pose()), -9.308, 0.03, '1.5″ Scrub 冻结值');
 stage.setRel(-50.8);
@@ -384,6 +387,10 @@ ok(labels.some((t) => /^标准 /.test(t)), 'caption 已入画: ' + (labels.find(
 ok(labels.some((t) => /^偏差 /.test(t)), '偏差行已入画: ' + (labels.find((t) => /^偏差/.test(t)) || ''));
 ok(labels.some((t) => /mm$/.test(t)) && labels.indexOf('拉伸') >= 0 && labels.indexOf('压缩') >= 0,
   '横轴与拉伸/压缩标注齐备');
+['motion_ratio', 'roll_center_mm', 'anti_dive_pct'].forEach((k) => {
+  ok(Array.isArray(S.s[k]) && S.s[k].length === 121 && S.s[k].every((v) => isFinite(v)),
+    k + ' 序列 121 点且无奇异值');
+});
 ok(Array.isArray(S.s.scrub_mm) && S.s.scrub_mm.length === 121 &&
    Math.min.apply(null, S.s.scrub_mm) < -15 && Math.max.apply(null, S.s.scrub_mm) > 12,
   'Scrub 序列 121 点，扫过内/外移两向: ' +
@@ -418,11 +425,12 @@ ok(scOps.some((o) => o.type === 'text' && /^主销内倾 \d+\.\d\d°$/.test(o.te
   '主销上标出主销内倾，落地点标出主销偏距，不再叠底部读数');
 
 /* 曲线图 ? 按钮：说明浮层画在同一块画布里，点按钮展开、点 × / 遮罩关闭。 */
-ok(page._charts._btns.length === 4 &&
-   page._charts._btns.map((b) => b.key).join('/') === 'sai_deg/camber_deg/scrub_mm/kp_offset_mm' &&
+ok(page._charts._btns.length === 6 &&
+   page._charts._btns.map((b) => b.key).join('/') ===
+     'sai_deg/camber_deg/scrub_mm/kp_offset_mm/motion_ratio/roll_center_mm' &&
    page._charts._btns.every((b) => b.x > 0 && b.x < page._plotRect.width &&
      b.y > 0 && b.y < page._plotRect.height),
-  '前视四图 ? 按钮命中区与曲线一一对应并落在画布内');
+  '前视六图 ? 按钮命中区与曲线一一对应并落在画布内');
 const hScrub = page._charts._btns.find((b) => b.key === 'scrub_mm');
 const hp0 = nodes['#plot'].ctx.rec.ops.length;
 onPlotOf(page, hScrub.x, hScrub.y);
@@ -601,7 +609,7 @@ const frontFull = st1.asm.draw(wTmp, st1.cam, st1.wb, st1.pose(), st1.minPx());
 ok(st1.asm.faces === frontFull && frontFull > frontBare,
   '前视恢复车轮模型: ' + frontFull + ' faces（无车轮 ' + frontBare + '）');
 near(st1.rel(), r1b, 1e-6, '切视角保持轮心高度');
-ok(P1._charts.keys().join('/') === 'sai_deg/camber_deg/scrub_mm/kp_offset_mm', '切回前视仍是两角度 + Scrub + 主销偏距四图');
+ok(P1._charts.keys().join('/') === 'sai_deg/camber_deg/scrub_mm/kp_offset_mm/motion_ratio/roll_center_mm', '切回前视仍是六图');
 P1.onUnload();
 
 const L0s = nodes['#stage'].ctx.rec.ops.length, L0p = nodes['#plot'].ctx.rec.ops.length;
@@ -705,6 +713,9 @@ near(rser.s.lateral[rser.s.lateral.length - 1], rHeaveP.d[1], 1e-6,
   '横向位移曲线终点取整体压缩 +200mm（tL=tR）');
 near(rser.s.longitudinal[0], rHeaveN.d[0], 1e-6,
   '纵向位移曲线起点取整体压缩 −200mm（tL=tR）');
+near(R.stage.rearAntiSquat(rs.axle.solve(0, 0)), 66.2, 0.5, '原厂加速抗下蹲 +66.2%');
+ok(Array.isArray(rser.s.antiSquat) && rser.s.antiSquat.length === 81 &&
+   rser.s.antiSquat.every((v) => isFinite(v)), 'Anti-Squat 序列 81 点且无奇异值');
 ok(hasText(rplot, /^左 [-+−]?\d+\.\d\d°$/) && hasText(rplot, /^右 [-+−]?\d+\.\d\d°$/) &&
    hasText(rplot, /^标准 0° ± 30′ · 轮高差 [+−]\d+\.\d mm$/) &&
    hasText(rplot, /^偏差 [+−]\d+′ \/ [+−]\d+′$/),
@@ -790,18 +801,21 @@ ok(rs._rpills.L[3].on && rs._rpills.R[3].on &&
 const side = switchView(R, rs, 1);
 ok(R.data.view === 'side' && rs.view === 'side' && dot3(rs.cam.fwd, [0, 1, 0]) > .999,
   '点「侧视」换到内侧面');
-ok(R._charts.keys().join('/') === 'longitudinal', '侧视曲线为后桥纵向位移');
+ok(R._charts.keys().join('/') === 'longitudinal/anti_squat_pct', '侧视曲线为后桥纵向位移与 Anti-Squat');
 const spl = side.pops.filter((o) => o.type === 'stroke' && o.path.length > 60);
-ok(spl.length === 1 && spl[0].style === rpal.accent &&
+ok(spl.length === 2 && spl.every((o) => o.style === rpal.accent) &&
    side.pops.filter((o) => o.type === 'rect').length === 0,
-  '纵向位移是单条主色折线且不画容差带');
+  '纵向位移与 Anti-Squat 都是主色折线且不画容差带');
 ok(side.pops.some((o) => o.type === 'text' && o.y === 17 && o.text === '后桥纵向位移') &&
+   side.pops.some((o) => o.type === 'text' && o.y === 17 && o.text === 'Anti-Squat') &&
    hasText(side.pops, '后移为正 · 零线=原厂') &&
+   hasText(side.pops, '零线=无抗下蹲') &&
+   hasText(side.pops, '加速抗下蹲') &&
    hasText(side.pops, '后桥整体压缩行程') &&
    !hasText(side.pops, '右高') && !hasText(side.pops, '左高') &&
    side.pops.some((o) => o.type === 'text' && /^(0\.0|[+−]\d+\.\d) mm$/.test(o.text)) &&
    side.pops.some((o) => o.type === 'text' && /^（(原位|后移|前移)）$/.test(o.text)),
-  '纵向位移图画图名、整体压缩行程横轴、符号约定与当前值');
+  '纵向位移与 Anti-Squat 图画图名、整体压缩行程横轴、符号约定与当前值');
 ok(side.sops.some((o) => o.type === 'text' &&
    /^轮心行程 左 [+−]\d{3}\.\dmm \/ 右 [+−]\d{3}\.\dmm$/.test(o.text)) &&
    side.sops.some((o) => o.type === 'text' &&
@@ -866,8 +880,8 @@ ok(/susp=rear/.test(R.shareQuery()), '后悬架分享路径带回 susp=rear');
 const nBack = nodes['#stage'].ctx.rec.ops.length;
 R.pickSusp('front');
 ok(R.data.susp === 'front' && rs.susp === 'front' &&
-   R._charts.keys().join('/') === 'sai_deg/camber_deg/scrub_mm/kp_offset_mm',
-  'pickSusp(front) 回到双叉臂与两角度 + Scrub + 主销偏距四图');
+   R._charts.keys().join('/') === 'sai_deg/camber_deg/scrub_mm/kp_offset_mm/motion_ratio/roll_center_mm',
+  'pickSusp(front) 回到双叉臂六图');
 ok(rs._viewLabels.join('/') === '前视/侧视/俯视/三维', '切回前悬架后首个视角按钮变回「前视」');
 ok(dot3(rs.cam.fwd, [1, 0, 0]) > .999, '前视重新朝车头后方看');
 near(rs.rel(), 0, 0.6, '前悬架行程保持原值');
@@ -889,7 +903,7 @@ ok(hasText(mOps, '左轮行程') &&
    !!thumbAt(mOps, M.stage.rearRailGeom('L').x), '后视滑轨与读数是切过去那一刻画出的');
 M.pickSusp({ currentTarget: { dataset: { a: 'front' } } });
 ok(M.data.susp === 'front' &&
-   M._charts.keys().join('/') === 'sai_deg/camber_deg/scrub_mm/kp_offset_mm' &&
+   M._charts.keys().join('/') === 'sai_deg/camber_deg/scrub_mm/kp_offset_mm/motion_ratio/roll_center_mm' &&
    !/susp=rear/.test(M.shareQuery()), 'bindtap 事件对象的 data-a 能切回前悬架');
 M.onUnload();
 
@@ -1076,9 +1090,9 @@ const accentMain = aPlot.filter((o) => o.type === 'stroke' && o.path.length === 
   o.style === as.PAL.accent);
 const scrubMain = aPlot.filter((o) => o.type === 'stroke' && o.path.length === 121 &&
   o.style === as.PAL.alt);
-ok(baseLines.length === 4 && baseLines.every((o) => o.style !== as.PAL.accent),
-  '四张图各加一条灰虚线原厂安装位曲线（61 点）');
-ok(accentMain.length === 4, '四张图的主曲线都是 121 点主色折线（含横向位移）');
+ok(baseLines.length === 6 && baseLines.every((o) => o.style !== as.PAL.accent),
+  '六张图各加一条灰虚线原厂安装位曲线（61 点）');
+ok(accentMain.length === 6, '六张图的主曲线都是 121 点主色折线（含横向位移）');
 ok(scrubMain.length === 0, '横向位移不再使用次色折线');
 const aBase = as.baseSeries();
 ok(aBase && aBase.s.kp_offset_mm && aBase.s.kp_offset_mm.length === 61 &&
@@ -1455,6 +1469,8 @@ D.onUnload(); C2.onUnload(); RX.onUnload(); A.onUnload();
 const HELP_TITLES = {
   sai_deg: '主销内倾', caster_deg: '主销后倾', camber_deg: '前轮外倾', toe_deg: '前轮前束',
   scrub_mm: '横向位移', kp_offset_mm: '主销偏距', trail_mm: '主销拖距',
+  motion_ratio: '压缩比', roll_center_mm: '侧倾中心', anti_dive_pct: 'Anti-Dive',
+  anti_squat_pct: 'Anti-Squat',
   camber: '左右车轮外倾角', lateral: '后桥横向位移',
   longitudinal: '后桥纵向位移', thrust: '后桥推进角'
 };

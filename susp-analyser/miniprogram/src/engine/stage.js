@@ -31,7 +31,9 @@ var S45 = Math.SQRT2 / 2;
 var CURVES = [['sai_deg', '主销内倾'], ['caster_deg', '主销后倾'],
               ['camber_deg', '前轮外倾'], ['toe_deg', '前轮前束']];
 var SCRUB_KEY = 'scrub_mm', KP_OFFSET_KEY = 'kp_offset_mm', TRAIL_KEY = 'trail_mm';
-var EXTRA_KEYS = [SCRUB_KEY, KP_OFFSET_KEY, TRAIL_KEY];
+var MOTION_KEY = 'motion_ratio', ROLL_KEY = 'roll_center_mm', ANTI_DIVE_KEY = 'anti_dive_pct';
+var EXTRA_KEYS = [SCRUB_KEY, KP_OFFSET_KEY, TRAIL_KEY, MOTION_KEY, ROLL_KEY, ANTI_DIVE_KEY];
+var CG_HEIGHT_MM = 800, RC_SPAN_MM = 400, WHEELBASE_MM = 2749.8;
 
 function clamp(v, lo, hi) { return v < lo ? lo : v > hi ? hi : v; }
 function signed(v, d) { return (v >= 0 ? '+' : '−') + Math.abs(v).toFixed(d); }
@@ -513,13 +515,103 @@ P.trail = function (pose) {
 function kpOffsetWord(v) { return Math.abs(v) < .05 ? '零位' : v > 0 ? '内偏' : '外偏'; }
 function trailWord(v) { return Math.abs(v) < .05 ? '零拖距' : v > 0 ? '正拖距' : '负拖距'; }
 function metricText(v) { return (Math.abs(v) < .05 ? '0.0' : signed(v, 1)) + ' mm'; }
+function pctText(v) { return (Math.abs(v) < .05 ? '0.0' : signed(v, 1)) + '%'; }
+function pctTick(v) { return (Math.abs(v) < .05 ? '0' : signed(v, 0)) + '%'; }
 function dispText(v) { return (Math.abs(v) < .05 ? '0.0' : signed(v, 1)) + ' mm'; }
 function rearLateralWord(v) { return Math.abs(v) < .05 ? '原位' : v > 0 ? '右移' : '左移'; }
 function rearLongWord(v) { return Math.abs(v) < .05 ? '原位' : v > 0 ? '后移' : '前移'; }
+
+function lineInt2(a, b, c, d) {
+  var r = [b[0] - a[0], b[1] - a[1]], s = [d[0] - c[0], d[1] - c[1]];
+  var det = r[0] * s[1] - r[1] * s[0];
+  if (Math.abs(det) < 1e-12) return null;
+  var t = ((c[0] - a[0]) * s[1] - (c[1] - a[1]) * s[0]) / det;
+  return [a[0] + r[0] * t, a[1] + r[1] * t];
+}
+P.dThetaPose = function (pose, solver) {
+  var eps = 1e-4;
+  var a = solver.solve(pose.theta - eps), b = solver.solve(pose.theta + eps);
+  if (!a && !b) return null;
+  if (!a) a = pose;
+  if (!b) b = pose;
+  var dt = b.theta - a.theta;
+  return Math.abs(dt) > 1e-12 ? { a: a, b: b, dt: dt } : null;
+};
+/** 压缩比：当前行程附近车轮压缩量 / 减振器压缩量。 */
+P.motionRatio = function (pose, base) {
+  var solver = base ? this.wbBase : this.wb, d = this.dThetaPose(pose, solver);
+  if (!d) return NaN;
+  var dz = (d.b.wheelCentre[2] - d.a.wheelCentre[2]) / d.dt;
+  var ds = (d.b.shockLength - d.a.shockLength) / d.dt;
+  if (Math.abs(ds) < 1e-9) return NaN;
+  return -dz / ds;
+};
+/** 侧倾中心高度：前视图上由上下球头投影速度求瞬心，再与接地点连线交于车辆中心线。 */
+P.rollCenter = function (pose, base) {
+  var solver = base ? this.wbBase : this.wb, d = this.dThetaPose(pose, solver);
+  if (!d) return NaN;
+  var a = d.a, b = d.b, dt = d.dt;
+  var uy = (b.ballUpper[1] - a.ballUpper[1]) / dt, uz = (b.ballUpper[2] - a.ballUpper[2]) / dt;
+  var ly = (b.ballLower[1] - a.ballLower[1]) / dt, lz = (b.ballLower[2] - a.ballLower[2]) / dt;
+  var det = uy * lz - uz * ly;
+  if (Math.abs(det) < 1e-14) return NaN;
+  var cu = uy * a.ballUpper[1] + uz * a.ballUpper[2];
+  var cl = ly * a.ballLower[1] + lz * a.ballLower[2];
+  var iy = (cu * lz - uz * cl) / det;
+  var iz = (uy * cl - cu * ly) / det;
+  var c = this.contact(pose);
+  if (Math.abs(iy - c[1]) < 1e-9) return NaN;
+  var t = (0 - c[1]) / (iy - c[1]);
+  return t * (iz - c[2]);
+};
+P.wheelbase = function () {
+  var a = this.GR && this.GR.reference && this.GR.reference.axle_centre;
+  return a && a[0] ? a[0] : WHEELBASE_MM;
+};
+/** 侧视瞬心：上、下控制臂安装轴线在 XZ 平面的交点。 */
+P.frontSideIC = function (solver) {
+  return lineInt2([solver.uf[0], solver.uf[2]], [solver.ur[0], solver.ur[2]],
+                  [solver.lf[0], solver.lf[2]], [solver.lr[0], solver.lr[2]]);
+};
+/** 刹车抗点头：侧视瞬心到前轮接地点的连线斜率折算的抗点头率。 */
+P.antiDive = function (pose, base) {
+  var solver = base ? this.wbBase : this.wb, ic = this.frontSideIC(solver);
+  if (!ic) return NaN;
+  var c = this.contact(pose), c0 = this.contact(base ? this.AT_BASE : this.AT_SPEC);
+  var dx = ic[0] - c[0];
+  if (Math.abs(dx) < 1e-6) return NaN;
+  var tan = (ic[1] - c[2]) / dx;
+  var h = CG_HEIGHT_MM + c0[2] - c[2];
+  if (Math.abs(h) < 1e-6) return NaN;
+  return tan * this.wheelbase() / h * 100;
+};
+/** 后桥加速抗下蹲：上下连杆平均线的侧视瞬心到后轮平均接地点的连线。 */
+P.rearAntiSquat = function (pose) {
+  var axle = this.axle, ch = axle.chassis, pts = pose.points;
+  var u0 = [(ch.ul[0] + ch.ur[0]) / 2, (ch.ul[2] + ch.ur[2]) / 2],
+      u1 = [(pts.ul[0] + pts.ur[0]) / 2, (pts.ul[2] + pts.ur[2]) / 2];
+  var l0 = [(ch.ll[0] + ch.lr[0]) / 2, (ch.ll[2] + ch.lr[2]) / 2],
+      l1 = [(pts.ll[0] + pts.lr[0]) / 2, (pts.ll[2] + pts.lr[2]) / 2];
+  var ic = lineInt2(u0, u1, l0, l1);
+  if (!ic) return NaN;
+  var cl = this.rearContact(pose);
+  var cx = (cl[0][0] + cl[1][0]) / 2, cz = (cl[0][2] + cl[1][2]) / 2;
+  var dx = cx - ic[0];
+  if (Math.abs(dx) < 1e-6) return NaN;
+  var tan = (ic[1] - cz) / dx;
+  if (this.R_Z_FACTORY === undefined) this.R_Z_FACTORY = this.rearGroundZ(axle.solve(0, 0));
+  var h = CG_HEIGHT_MM + this.R_Z_FACTORY - cz;
+  if (Math.abs(h) < 1e-6) return NaN;
+  return tan * this.wheelbase() / h * 100;
+};
 P.metricValue = function (key, pose, base) {
   if (key === SCRUB_KEY) return base ? this.scrubBase(pose) : this.scrub(pose);
   if (key === KP_OFFSET_KEY) return this.kpOffset(pose);
-  return this.trail(pose);
+  if (key === TRAIL_KEY) return this.trail(pose);
+  if (key === MOTION_KEY) return this.motionRatio(pose, base);
+  if (key === ROLL_KEY) return this.rollCenter(pose, base);
+  if (key === ANTI_DIVE_KEY) return this.antiDive(pose, base);
+  return NaN;
 };
 
 /**

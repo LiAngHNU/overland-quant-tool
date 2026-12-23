@@ -144,7 +144,7 @@ function makeCtx(canvas, log) {
   }
   const ctx = {
     canvas: canvas, rec: rec,
-    save() {}, restore() {}, setTransform() {}, translate() {}, scale() {},
+    save() {}, restore() {}, setTransform() {}, translate() {}, scale() {}, clip() {},
     beginPath() { path = []; },
     moveTo(x, y) { path.push({ x: x, y: y }); },
     lineTo(x, y) { path.push({ x: x, y: y }); },
@@ -499,18 +499,20 @@ ok(A.byId('theme') === null, 'the 白绿/黑金 pair is gone');
 ok(views.filter((b) => b.className === 'on').map((b) => b.dataset.v).join() === 'front',
   '前视 is the default view');
 
-/* ---- 8. 前视 charts the two angles in its own plane plus scrub and kingpin offset ---- */
+/* ---- 8. 前视 charts the two angles in its own plane plus scrub, kingpin offset, motion ratio and roll centre ---- */
 const ALT = themeVars('gold')['--alt'] || '#68b0ff';
-ok(APP.curves().join('/') === 'sai_deg/camber_deg/scrub_mm/kp_offset_mm',
-  '前视 draws 主销内倾, 前轮外倾, Scrub and 主销偏距 together: ' + APP.curves().join(' '));
-ok(A.plots.length === 4 && A.byId('plots').className === 'plots quad',
-  '前视 gets four canvases in a 2×2 grid, not one tab at a time');
+ok(APP.curves().join('/') === 'sai_deg/camber_deg/scrub_mm/kp_offset_mm/motion_ratio/roll_center_mm',
+  '前视 draws 主销内倾, 前轮外倾, 横向位移, 主销偏距, 压缩比 and 侧倾中心 together: ' + APP.curves().join(' '));
+ok(A.plots.length === 6 && A.byId('plots').className === 'plots six',
+  '前视 gets six canvases in a 2×3 grid, not one tab at a time');
 ok(A.plots.every((c) => c.parent.className === 'cell') &&
-   A.byId('plots').children.map((c) => c.className).join('/') === 'cell/cell/cell/cell',
-  'the four charts share the grid evenly, two per row');
+   A.byId('plots').children.map((c) => c.className).join('/') === 'cell/cell/cell/cell/cell/cell',
+  'the six charts share the grid evenly, two per row');
 A.plots.forEach(function (c, i) {
   const o = c.rec.ops, key = APP.curves()[i], isScrub = key === 'scrub_mm';
-  const isGeo = key === 'kp_offset_mm' || key === 'trail_mm', isMetric = isScrub || isGeo;
+  const isRatio = key === 'motion_ratio', isRoll = key === 'roll_center_mm';
+  const isGeo = key === 'kp_offset_mm' || key === 'trail_mm';
+  const isMetric = isScrub || isGeo || isRatio || isRoll;
   if (!isMetric) {
     const band = o.filter((x) => x.type === 'fillRect')[0];
     ok(!!band && band.h > 0, key + ': tolerance band is a ' + (band && band.h.toFixed(1)) + ' px fillRect');
@@ -545,14 +547,19 @@ A.plots.forEach(function (c, i) {
       return t.text;
     }).join(' ') : ''));
   if (isMetric) {
-    ok(o.filter((x) => x.type === 'text' && /mm$/.test(x.text)).length >= 3,
-      key + ': both y-axis ends read in mm, like the travel axis');
     ok(o.filter((x) => x.type === 'text' && /°$/.test(x.text)).length === 0,
       key + ': no degree label leaks onto the metric chart');
+    if (isRatio) {
+      ok(o.filter((x) => x.type === 'text' && /^\d+\.\d\d$/.test(x.text)).length >= 3,
+        key + ': the motion-ratio axis reads as a decimal ratio');
+    } else {
+      ok(o.filter((x) => x.type === 'text' && /mm$/.test(x.text)).length >= 3,
+        key + ': both y-axis ends read in mm, like the travel axis');
+    }
     const axes = o.filter((x) => x.type === 'text' && /mm$/.test(x.text));
     if (isScrub) ok(axes.some((x) => x.text === '0mm'), key + ': the zero datum is labelled on the y axis');
-    else ok(axes.filter((x) => /^[+−]?\d+\.\dmm$/.test(x.text)).length >= 3,
-      key + ': the kingpin dimension axis keeps one decimal');
+    else if (!isRatio) ok(axes.filter((x) => /^[+−]?\d+\.\dmm$/.test(x.text)).length >= 3,
+      key + ': the metric axis keeps one decimal');
   } else {
     ok(o.filter((x) => x.type === 'text' && /°$/.test(x.text)).length >= 3,
       key + ': the angle axis is labelled');
@@ -564,6 +571,13 @@ A.plots.forEach(function (c, i) {
   } else if (isGeo) {
     ok(/mm/.test(sp.innerHTML) && /虚线=原厂高度/.test(sp.innerHTML) && /内偏|外偏|零位|正拖距|负拖距|零拖距/.test(sp.innerHTML),
       key + ': the caption prints the metric value, direction and datum');
+  } else if (isRatio) {
+    ok(/\d+\.\d\d/.test(sp.innerHTML) && /车轮\/减振器/.test(sp.innerHTML) &&
+       /虚线=原厂高度/.test(sp.innerHTML),
+      key + ': the caption prints the motion ratio, meaning and datum');
+  } else if (isRoll) {
+    ok(/mm/.test(sp.innerHTML) && /离地高度/.test(sp.innerHTML) && /虚线=原厂高度/.test(sp.innerHTML),
+      key + ': the caption prints the roll-centre height and datum');
   } else {
     ok(/标准/.test(sp.innerHTML) && /偏差/.test(sp.innerHTML),
       key + ': the caption prints the target and the deviation');
@@ -593,7 +607,7 @@ A.plots.forEach(function (c, i) {
   const textOf = (el) => [el].concat(el.all()).map((n) => n.textContent).join('');
   const cells = S.byId('plots').querySelectorAll('.cell');
   const titles = cells.map((c) => c.querySelector('.ph').querySelector('span').textContent);
-  ok(titles.join('/') === '主销内倾/前轮外倾/横向位移/主销偏距',
+  ok(titles.join('/') === '主销内倾/前轮外倾/横向位移/主销偏距/压缩比/侧倾中心',
     'the front chart titles use the new 横向位移 name: ' + titles.join(' / '));
   ok(/\.plots \.desc\s*\{[^}]*display:\s*none/.test(cssText) &&
      /\.plots \.desc\.show\s*\{[^}]*display:\s*block/.test(cssText),
@@ -619,10 +633,10 @@ A.plots.forEach(function (c, i) {
   const sd = textOf(cells[2].querySelector('.desc'));
   ok(/Scrub/.test(sd) && /向外/.test(sd) && /向内/.test(sd),
     '横向位移 help defines the Scrub zero, outward-positive sign and both directions');
-  [['?v=side', '主销后倾/主销拖距'], ['?v=top', '前轮前束'],
+  [['?v=side', '主销后倾/主销拖距/Anti-Dive'], ['?v=top', '前轮前束'],
    ['?dbg=1&susp=rear', '左右车轮外倾角/后桥横向位移'],
    ['?dbg=1&susp=rear&v=top', '后桥推进角'],
-   ['?dbg=1&susp=rear&v=side', '后桥纵向位移']]
+   ['?dbg=1&susp=rear&v=side', '后桥纵向位移/Anti-Squat']]
     .forEach(function (row) {
       const T = boot(row[0]);
       const cs = T.byId('plots').querySelectorAll('.cell');
@@ -694,9 +708,9 @@ A.plots.forEach(function (c, i) {
     '侧视 labels the kingpin with 主销后倾 and its angle: ' + (casLbl && casLbl.text));
   ok(!side.byId('trail') && !side.byId('scrub') && !side.byId('kp'),
     '侧视 has no bottom metric readout block');
-  ok(side.sb.__app.curves().join('/') === 'caster_deg/trail_mm' &&
+  ok(side.sb.__app.curves().join('/') === 'caster_deg/trail_mm/anti_dive_pct' &&
      !side.sb.__app.curves().some((k) => k === 'scrub_mm'),
-    'and its chart row pairs caster with trail: ' + side.sb.__app.curves().join(' '));
+    'and its chart row pairs caster with trail plus anti-dive: ' + side.sb.__app.curves().join(' '));
   const top = boot('?v=top');
   ok(top.byId('sr false') === null && !top.byId('scrub') && !top.byId('kp') && !top.byId('trail') &&
      !top.stage.rec.ops.some((o) => o.type === 'text' && /^Scrub |^主销偏距 |^主销拖距 /.test(o.text)),
@@ -719,6 +733,24 @@ A.plots.forEach(function (c, i) {
       x.dash.join() === '3,3' && x.path.length >= 40 && x.path.length <= 61);
     ok(baseLine.length === 1, SW.curves()[i] + ': factory-mount dashed reference joins the chart');
   });
+}
+
+/* ---- 8b. motion ratio, roll centre, anti-dive and anti-squat metrics ---- */
+{
+  const U = A.sb.__app;
+  near(U.motionRatio(), 1.866, 0.02, 'factory motion ratio is wheel travel over damper travel');
+  near(U.rollCenter(), 162.82, 0.5, 'factory roll-centre height is +162.8 mm above ground');
+  near(U.antiDive(), 80.2, 0.5, 'factory brake anti-dive is +80.2%');
+  ['motion_ratio', 'roll_center_mm', 'anti_dive_pct'].forEach(function (k) {
+    const sv = U.metricSeries(k);
+    ok(sv.length === 121 && sv.every((v) => isFinite(v)),
+      k + ': the 121-point sweep has no gaps or singular values');
+  });
+  const R = boot('?dbg=1&susp=rear'), RW = R.sb.__app.rear;
+  near(RW.antiSquat(), 66.2, 0.5, 'factory acceleration anti-squat is +66.2%');
+  const as = RW.antiSquatSeries();
+  ok(as.length === 81 && as.every((v) => isFinite(v)),
+    'rear anti-squat curve covers the 81-point pure-heave sweep with finite values');
 }
 
 /* ---- 9. nothing is drawn off-stage ---- */
@@ -758,10 +790,10 @@ ok(stray.length === 0, 'no canvas label falls outside the stage' +
 }
 
 /* ---- 11. the other states boot clean, and each carries its own chart ---- */
-[['?v=side', '侧视', 'gold', 'caster_deg/trail_mm'],
+[['?v=side', '侧视', 'gold', 'caster_deg/trail_mm/anti_dive_pct'],
  ['?v=top', '俯视', 'gold', 'toe_deg'],
  ['?v=iso', '三维', 'gold', 'sai_deg/camber_deg'],
- ['?theme=green', '白绿', 'green', 'sai_deg/camber_deg/scrub_mm/kp_offset_mm'],
+ ['?theme=green', '白绿', 'green', 'sai_deg/camber_deg/scrub_mm/kp_offset_mm/motion_ratio/roll_center_mm'],
  ['?v=top&theme=green&lift=3.0', '俯视+白绿+3寸', 'green', 'toe_deg']].forEach((c) => {
   const H = HUES[c[2]], TUBE = c[0].indexOf('green') >= 0 ? H.tube : HUE.tube, top = c[0].indexOf('top') >= 0;
   let S;
@@ -824,7 +856,7 @@ ok(stray.length === 0, 'no canvas label falls outside the stage' +
     const b = T.byId('views').children.filter((x) => x.dataset.v === v)[0];
     b.onclick();
     ok(W.st.view === v, 'tapping ' + b.textContent + ' switches the view');
-    ok(W.curves().length === (v === 'front' ? 4 : v === 'iso' ? 2 : v === 'side' ? 2 : 1),
+    ok(W.curves().length === (v === 'front' ? 6 : v === 'iso' ? 2 : v === 'side' ? 3 : 1),
       v + ': the row shows ' + W.curves().join(' '));
     ok(T.plots.every((p) => p.rec.ops.some((x) => x.type === 'stroke')), v + ': the charts redrew');
   });
@@ -889,7 +921,7 @@ ok(stray.length === 0, 'no canvas label falls outside the stage' +
   front.onclick();
   ok(A.st.view === 'front' && dot(A.cam().fwd, [1, 0, 0]) > .999, 'tapping 前视 returns to the front view');
   ok(Math.abs(A.rel() - rel1) < 1e-9 &&
-     A.curves().join('/') === 'sai_deg/camber_deg/scrub_mm/kp_offset_mm',
+     A.curves().join('/') === 'sai_deg/camber_deg/scrub_mm/kp_offset_mm/motion_ratio/roll_center_mm',
     'and keeps both the height and the chart row');
 
   /* lifted: the factory ground reappears dashed under the wheel */
@@ -1157,8 +1189,8 @@ ok(stray.length === 0, 'no canvas label falls outside the stage' +
   const nSide = R.stage.rec.ops.length;
   R.byId('views').children.filter((x) => x.dataset.v === 'side')[0].onclick();
   ok(T.st.view === 'side' && dot(T.cam().fwd, [0, 1, 0]) > .999, 'tapping 侧视 looks inboard');
-  ok(T.curves().join('/') === 'longitudinal', '侧视 charts the axle longitudinal displacement: ' +
-    T.curves().join(' '));
+  ok(T.curves().join('/') === 'longitudinal/anti_squat_pct',
+    '侧视 charts the axle longitudinal displacement and anti-squat: ' + T.curves().join(' '));
   const po = R.plots[0].rec.ops;
   ok(R.plots[0].parent.querySelector('.ph span').textContent === '后桥纵向位移' &&
      R.plots[0].parent.querySelector('.spec').innerHTML.indexOf('后移为正') >= 0,
@@ -1250,7 +1282,7 @@ ok(stray.length === 0, 'no canvas label falls outside the stage' +
     'tapping 前悬架 returns to the double wishbone');
   ok(R.byId('views').children[0].textContent === '前视', 'and the first view reads 前视 again');
   ok(R.byId('board').className === '', 'the rear board class is cleared');
-  ok(T.curves().join('/') === 'sai_deg/camber_deg/scrub_mm/kp_offset_mm',
+  ok(T.curves().join('/') === 'sai_deg/camber_deg/scrub_mm/kp_offset_mm/motion_ratio/roll_center_mm',
     'the front chart row comes back: ' + T.curves().join(' '));
   const back = R.byId('live').querySelectorAll('.r').map((r) => r.querySelector('i').textContent);
   ok(back.join('/') === '主销内倾/主销后倾/前轮外倾/前轮前束',
@@ -1382,7 +1414,7 @@ ok(stray.length === 0, 'no canvas label falls outside the stage' +
 
 /* ---- 12c. rear mode boots straight from the deep link in both themes ---- */
 [['?susp=rear', 'front', 'gold', 'camber/lateral', '后视'],
- ['?susp=rear&v=side', 'side', 'gold', 'longitudinal', '侧视'],
+ ['?susp=rear&v=side', 'side', 'gold', 'longitudinal/anti_squat_pct', '侧视'],
  ['?susp=rear&v=top&theme=green', 'top', 'green', 'thrust', '俯视']].forEach((c) => {
   let S;
   try { S = boot(c[0]); } catch (e) { ok(false, c[4] + ': rear boot threw ' + e.message); return }
@@ -1964,8 +1996,8 @@ ok(stray.length === 0, 'no canvas label falls outside the stage' +
   const liveRows = (bodyHTML.match(/class="r"/g) || []).length;
   const cells = (bodyHTML.match(/<div class="cell">/g) || []).length;
   ok(liveRows === 4, 'the angle chip is written out statically, not left to JS: ' + liveRows + ' rows');
-  ok(cells === 4 && /class="plots quad"/.test(bodyHTML),
-    'the 前视 chart row is pre-rendered as a 2×2 quad: ' + cells + ' cells');
+  ok(cells === 6 && /class="plots six"/.test(bodyHTML),
+    'the 前视 chart row is pre-rendered as a 2×3 six-pack: ' + cells + ' cells');
   ok(/<h1>悬架升高改装计算器<\/h1>/.test(bodyHTML), 'the title is in the HTML before any script runs');
 }
 

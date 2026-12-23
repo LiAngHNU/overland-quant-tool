@@ -18,8 +18,8 @@ var TH = require('../../engine/theme');
 
 var THEME_KEY = 'susp-theme';
 var CANVASES = ['#stage', '#plot'];
-var CHART_H = 346;          /* two stacked rows: 前视 fits four charts in a 2×2 grid, 侧视 pairs
-                               caster with trail side by side; single-chart views use the whole box
+var CHART_H = 524;          /* three stacked rows: 前视 fits six charts in a 2×3 grid, 侧视 pairs
+                               two charts plus one full-width, 后视 uses the whole box
                                (each row = 88 px plot + 28 px name + 52 px caption). */
 var STAGE_MIN = 330, STAGE_MAX = 480, STAGE_FRAC = .54;
 

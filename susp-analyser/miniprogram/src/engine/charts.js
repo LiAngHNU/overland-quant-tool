@@ -13,18 +13,24 @@ var signed = function (v, d) { return (v >= 0 ? '+' : '−') + Math.abs(v).toFix
 var CURVES = [['sai_deg', '主销内倾'], ['caster_deg', '主销后倾'],
               ['camber_deg', '前轮外倾'], ['toe_deg', '前轮前束']];
 var SCRUB_KEY = 'scrub_mm', KP_OFFSET_KEY = 'kp_offset_mm', TRAIL_KEY = 'trail_mm';
-var VIEW_CURVES = { front: ['sai_deg', 'camber_deg', SCRUB_KEY, KP_OFFSET_KEY],
-                    side: ['caster_deg', TRAIL_KEY],
+var MOTION_KEY = 'motion_ratio', ROLL_KEY = 'roll_center_mm';
+var ANTI_DIVE_KEY = 'anti_dive_pct', ANTI_SQUAT_KEY = 'anti_squat_pct';
+var VIEW_CURVES = { front: ['sai_deg', 'camber_deg', SCRUB_KEY, KP_OFFSET_KEY, MOTION_KEY, ROLL_KEY],
+                    side: ['caster_deg', TRAIL_KEY, ANTI_DIVE_KEY],
                     top: ['toe_deg'], iso: ['sai_deg', 'camber_deg'] };
-var REAR_VIEW_CURVES = { top: ['thrust'], side: ['longitudinal'],
+var REAR_VIEW_CURVES = { top: ['thrust'], side: ['longitudinal', ANTI_SQUAT_KEY],
                          front: ['camber', 'lateral'], iso: ['camber'] };
 var R_TITLE = { camber: '左右车轮外倾角', lateral: '后桥横向位移',
-                longitudinal: '后桥纵向位移', thrust: '后桥推进角' };
+                longitudinal: '后桥纵向位移', thrust: '后桥推进角',
+                anti_squat_pct: 'Anti-Squat' };
 var NAME = {};
 CURVES.forEach(function (c) { NAME[c[0]] = c[1]; });
 NAME[SCRUB_KEY] = '横向位移';
 NAME[KP_OFFSET_KEY] = '主销偏距';
 NAME[TRAIL_KEY] = '主销拖距';
+NAME[MOTION_KEY] = '压缩比';
+NAME[ROLL_KEY] = '侧倾中心';
+NAME[ANTI_DIVE_KEY] = 'Anti-Dive';
 var HELP = {
   sai_deg: {
     intro: '主销内倾是前视方向主销轴线与铅垂线的夹角，轴线上端向车内倾斜；它提供回正力矩并减轻转向时车身抬升。',
@@ -61,6 +67,26 @@ var HELP = {
     high: '正拖距过大：转向沉重、入弯迟钝，回正力过强，路面颠簸和单侧冲击对方向盘的反作用更明显。',
     low: '拖距过小或变成负拖距：回正力不足，方向盘发飘，直线稳定性差，高速或过坎时容易跑偏。'
   },
+  motion_ratio: {
+    intro: '压缩比（Motion Ratio）是车轮压缩量与减振器压缩量之比，即车轮跳动一个单位时减振器压缩多少；这里取当前行程附近的瞬时比值，大于 1 说明车轮行程大于减振器行程。',
+    high: '压缩比过大：减振器相对车轮的传动比变小，轮端刚度与阻尼变软，车身侧倾、制动点头和多余晃动增加，减振器需要更强阻尼才能控制车身。',
+    low: '压缩比过小（接近 1）：减振器几乎随车轮同步压缩，轮端刚度和阻尼偏硬，过坎冲击直接、舒适性下降，同时减振器活塞速度更高、易触底。'
+  },
+  roll_center_mm: {
+    intro: '侧倾中心（Roll Center）这里指前视图中左右车轮接地点与上下控制臂瞬心连线在车辆中心线上的交点高度，以当前接地面为零位、高于地面为正；图中虚线为原厂高度侧倾中心。',
+    high: '侧倾中心过高：侧倾力臂缩短、车身侧倾变小，但侧倾时车身被几何“顶起”（jacking）的趋势增强，轮距变化和轮胎横向刮擦加大，操控容易突然。',
+    low: '侧倾中心过低（甚至低于地面）：侧倾力臂变长，车身侧倾变大、响应变慢，外侧车轮外倾损失和胎肩偏磨增加；接近机械极限时上下摆臂趋于平行，侧倾中心会急剧下降。'
+  },
+  anti_dive_pct: {
+    intro: 'Anti-Dive（刹车抗点头）由侧视图中上下控制臂安装轴线交点（侧视瞬心）到前轮接地点的连线估算，表示制动时几何抵抗车头下沉的比例；按 100% 前轴制动力、轴距约 2750 mm、质心高度约 800 mm 计算，正值抑制点头，0% 表示不提供几何抗点头。',
+    high: '抗点头率过高（尤其接近或超过 100%）：制动时前悬几乎不下沉甚至向上顶起，车头冲击感硬、路面跟随变差，前轮载荷变化不线性，弯中制动容易发飘或跑偏。',
+    low: '抗点头率过低：制动时车头明显下沉，前悬压缩行程被大量占用，主销后倾和外倾变化增大，转向发沉、车尾易抬，制动距离和稳定性变差。'
+  },
+  anti_squat_pct: {
+    intro: 'Anti-Squat（加速抗下蹲）由侧视图中上下推力杆/控制臂连线交点（侧视瞬心）到后轮接地点的连线估算，表示加速时几何抵抗车尾下沉的比例；按 100% 后轴驱动力、轴距约 2750 mm、质心高度约 800 mm、后桥整体压缩计算，正值抑制下蹲，0% 表示不提供几何抗下蹲。',
+    high: '抗下蹲率过高（超过 100%）：加速时后悬几乎不下沉甚至向上顶起，后桥容易跳动、传动系冲击和噪声变大，后轮抓地随路面起伏变差，弯中加速车尾更活跃。',
+    low: '抗下蹲率过低：加速时车尾明显下蹲，后悬压缩行程被占用，后轮外倾和推进角变化增大，动力响应变钝、后轮易打滑或触底。'
+  },
   camber: {
     intro: '左右车轮外倾角：后桥两侧车轮中心面与铅垂线的夹角，反映后轴在左右轮高差下的外倾变化。',
     high: '两侧外倾过大或差值过大：后轮胎肩偏磨，直线行驶抓地下降，车尾循迹性变差。',
@@ -90,6 +116,8 @@ function scrubTick(v) {
 function kpOffsetWord(v) { return Math.abs(v) < .05 ? '零位' : v > 0 ? '内偏' : '外偏'; }
 function trailWord(v) { return Math.abs(v) < .05 ? '零拖距' : v > 0 ? '正拖距' : '负拖距'; }
 function metricText(v) { return (Math.abs(v) < .05 ? '0.0' : signed(v, 1)) + ' mm'; }
+function pctText(v) { return (Math.abs(v) < .05 ? '0.0' : signed(v, 1)) + '%'; }
+function pctTick(v) { return (Math.abs(v) < .05 ? '0' : signed(v, 0)) + '%'; }
 function mmTick(v) { return (Math.abs(v) < .05 ? '0.0' : signed(v, 1)) + 'mm'; }
 function dispText(v) { return (Math.abs(v) < .05 ? '0.0' : signed(v, 1)) + ' mm'; }
 function rearLateralWord(v) { return Math.abs(v) < .05 ? '原位' : v > 0 ? '右移' : '左移'; }
@@ -114,7 +142,7 @@ C.rearSeries = function () {
   if (this.RSER) return this.RSER;
   var st = this.st, axle = st.axle, range = st.RANGE || [-200, 200];
   var n = 81, d = [], t = [], lo = range[0], hi = range[1];
-  var s = { camberL: [], camberR: [], thrust: [], lateral: [], longitudinal: [] };
+  var s = { camberL: [], camberR: [], thrust: [], lateral: [], longitudinal: [], antiSquat: [] };
   for (var i = 0; i < n; i++) {
     var diff = lo + (hi - lo) * i / (n - 1);
     var p = axle.solve(diff / 2, -diff / 2);
@@ -126,6 +154,7 @@ C.rearSeries = function () {
     var q = axle.solve(tr, tr);
     t.push(tr);
     s.lateral.push(q.d[1]); s.longitudinal.push(q.d[0]);
+    s.antiSquat.push(st.rearAntiSquat(q));
   }
   return (this.RSER = { d: d, t: t, s: s });
 };
@@ -159,7 +188,7 @@ function alignOk(a, v) { return Math.abs(v - a.target_deg) <= a.tol_deg + 1e-9; 
  * 10px gutter. Two DOM canvases would be resized by the view switch, and the simulator's native
  * canvas layer does not follow a reflow - one fixed full-width canvas avoids it.
  */
-var GAP = 10;
+var GAP = 10, RC_SPAN_MM = 400;
 
 C.draw = function (cell, pose) {
   var keys = this.keys(), n = keys.length, c = cell && cell.ctx;
@@ -168,19 +197,27 @@ C.draw = function (cell, pose) {
   this._modal = null;
   if (this.helpKey && keys.indexOf(this.helpKey) < 0) this.helpKey = null;
   c.clearRect(0, 0, cell.w, cell.h);
-  /* 前视四图按 2×2 排布（角度两张在上，Scrub 与主销偏距在下），三图时 Scrub 整宽占第二行，
-     免得三列挤成看不清的窄条。 */
-  if (this.st.susp !== 'rear' && (n === 3 || n === 4)) {
-    var rowH = (cell.h - GAP) / 2, side = (cell.w - GAP) / 2;
-    if (n === 4) {
-      this.one(cell, keys[0], pose, 0, side, 0, rowH);
-      this.one(cell, keys[1], pose, side + GAP, side, 0, rowH);
-      this.one(cell, keys[2], pose, 0, side, rowH + GAP, rowH);
-      this.one(cell, keys[3], pose, side + GAP, side, rowH + GAP, rowH);
+  /* 前视六图按 2×3 排布（每行两张）；三图时前两张并排，第三张整宽占第二行。 */
+  if (this.st.susp !== 'rear' && (n === 3 || n === 4 || n === 6)) {
+    var side = (cell.w - GAP) / 2, i;
+    if (n === 6) {
+      var rowH6 = (cell.h - GAP * 2) / 3;
+      for (i = 0; i < 6; i++) {
+        this.one(cell, keys[i], pose, (i % 2) ? side + GAP : 0, side,
+          Math.floor(i / 2) * (rowH6 + GAP), rowH6);
+      }
     } else {
-      this.one(cell, keys[0], pose, 0, side, 0, rowH);
-      this.one(cell, keys[1], pose, side + GAP, side, 0, rowH);
-      this.one(cell, keys[2], pose, 0, cell.w, rowH + GAP, rowH);
+      var rowH = (cell.h - GAP) / 2;
+      if (n === 4) {
+        this.one(cell, keys[0], pose, 0, side, 0, rowH);
+        this.one(cell, keys[1], pose, side + GAP, side, 0, rowH);
+        this.one(cell, keys[2], pose, 0, side, rowH + GAP, rowH);
+        this.one(cell, keys[3], pose, side + GAP, side, rowH + GAP, rowH);
+      } else {
+        this.one(cell, keys[0], pose, 0, side, 0, rowH);
+        this.one(cell, keys[1], pose, side + GAP, side, 0, rowH);
+        this.one(cell, keys[2], pose, 0, cell.w, rowH + GAP, rowH);
+      }
     }
     this.helpOverlay(cell);
     return;
@@ -288,13 +325,17 @@ C.one = function (cell, key, pose, x, w, oy, oh) {
   var st = this.st, c = cell.ctx, h = oh || cell.h, P = st.PAL;
   oy = oy || 0;
   var S = this.series(), isScrub = key === SCRUB_KEY, isKpOff = key === KP_OFFSET_KEY,
-      isTrail = key === TRAIL_KEY, isGeo = isKpOff || isTrail, isMetric = isScrub || isGeo;
+      isTrail = key === TRAIL_KEY, isRatio = key === MOTION_KEY, isRoll = key === ROLL_KEY,
+      isPct = key === ANTI_DIVE_KEY, isGeo = isKpOff || isTrail,
+      isMetric = isScrub || isGeo || isRatio || isRoll || isPct;
   var a = st.SPEC[key], yv = S.s[key];
   if (!S.t.length || (!isMetric && !a) || !yv) return;
-  var x0 = isGeo ? 48 : 38, x1 = w - 10, y0 = 28, y1 = h - 52;
+  var x0 = isRoll ? 56 : isGeo ? 48 : isPct ? 42 : 38, x1 = w - 10, y0 = 28, y1 = h - 52;
   var tx = Math.min.apply(null, S.t), tX = Math.max.apply(null, S.t);
   var band = isMetric ? null : [a.target_deg - a.tol_deg, a.target_deg + a.tol_deg];
-  var ref = isScrub ? 0 : isKpOff ? st.kpOffset(st.AT_SPEC) : isTrail ? st.trail(st.AT_SPEC) : a.target_deg;
+  var ref = isScrub ? 0 : isKpOff ? st.kpOffset(st.AT_SPEC) : isTrail ? st.trail(st.AT_SPEC) :
+            isRatio ? st.motionRatio(st.AT_SPEC) : isRoll ? st.rollCenter(st.AT_SPEC) :
+            isPct ? 0 : a.target_deg;
   var lo = Math.min.apply(null, yv), hi = Math.max.apply(null, yv);
   var base = st.baseSeries ? st.baseSeries() : null, bi, bv;
   if (base) {
@@ -304,13 +345,13 @@ C.one = function (cell, key, pose, x, w, oy, oh) {
       if (bv < lo) lo = bv; if (bv > hi) hi = bv;
     }
   }
-  if (isScrub) {
-    var span0 = hi - lo, pad0 = Math.max(span0 * .12, .5);
-    lo = Math.min(lo, 0) - pad0;
-    hi = Math.max(hi, 0) + pad0;
-  } else if (isGeo) {
+  if (isRoll) {
+    lo = Math.max(lo, ref - RC_SPAN_MM);
+    hi = Math.min(hi, ref + RC_SPAN_MM);
+  }
+  if (isMetric) {
     lo = Math.min(lo, ref); hi = Math.max(hi, ref);
-    var span1 = hi - lo, pad1 = Math.max(span1 * .12, .3);
+    var span1 = hi - lo, pad1 = Math.max(span1 * .12, isRatio ? .02 : .5);
     lo -= pad1; hi += pad1;
   } else {
     lo = Math.min(lo, band[0]) - Math.max((hi - lo) * .12, .05);
@@ -340,7 +381,8 @@ C.one = function (cell, key, pose, x, w, oy, oh) {
   c.font = '9.5px sans-serif'; c.textAlign = 'right'; c.textBaseline = 'middle';
   [hi, ref, lo].forEach(function (v) {
     c.fillStyle = v === ref ? P.accent : st.fade(P.dim, .9);
-    c.fillText(isScrub ? scrubTick(v) : isGeo ? mmTick(v) : v.toFixed(2) + '°', x0 - 5, Y(v));
+    c.fillText(isScrub ? scrubTick(v) : isGeo || isRoll ? mmTick(v) :
+      isRatio ? v.toFixed(2) : isPct ? pctTick(v) : v.toFixed(2) + '°', x0 - 5, Y(v));
   });
   c.textBaseline = 'alphabetic';
 
@@ -364,6 +406,8 @@ C.one = function (cell, key, pose, x, w, oy, oh) {
     c.beginPath(); c.moveTo(X(pr.rel), y1); c.lineTo(X(pr.rel), y1 + 4); c.stroke();
   });
 
+  c.save();
+  c.beginPath(); c.rect(x0, y0, x1 - x0, y1 - y0); c.clip();
   /* Once the eccentrics move, the factory-mount curve stays on as a faint dashed reference. */
   if (base) {
     c.beginPath();
@@ -384,10 +428,11 @@ C.one = function (cell, key, pose, x, w, oy, oh) {
     i ? c.lineTo(X(S.t[i]), Y(yv[i])) : c.moveTo(X(S.t[i]), Y(yv[i]));
   }
   c.strokeStyle = P.accent; c.lineWidth = 2; c.lineJoin = 'round'; c.stroke();
+  c.restore();
 
-  var cur = isScrub ? st.scrub(pose) : isKpOff ? st.kpOffset(pose) : isTrail ? st.trail(pose)
-                                                     : pose[key.slice(0, -4)];
+  var cur = isMetric ? st.metricValue(key, pose, false) : pose[key.slice(0, -4)];
   var cx = X(pose.travel - st.FAC), cy = Y(cur);
+  if (isRoll) cy = Math.max(y0, Math.min(y1, cy));
   c.setLineDash([2, 3]); c.strokeStyle = st.fade(P.dim, .55); c.lineWidth = 1;
   c.beginPath(); c.moveTo(cx, y0); c.lineTo(cx, y1); c.stroke(); c.setLineDash([]);
   c.beginPath(); c.arc(cx, cy, 4, 0, 6.2832);
@@ -409,6 +454,27 @@ C.one = function (cell, key, pose, x, w, oy, oh) {
     c.fillText(isKpOff ? kpOffsetWord(cur) : trailWord(cur), x1, h - 21);
     c.textAlign = 'left'; c.font = '9.5px sans-serif'; c.fillStyle = st.fade(P.dim, .9);
     c.fillText('虚线=原厂高度', x0, h - 8);
+  } else if (isRoll) {
+    c.textAlign = 'left'; c.fillStyle = P.txt;
+    c.fillText(metricText(cur), x0, h - 21);
+    c.textAlign = 'right'; c.fillStyle = P.accent;
+    c.fillText('离地高度', x1, h - 21);
+    c.textAlign = 'left'; c.font = '9.5px sans-serif'; c.fillStyle = st.fade(P.dim, .9);
+    c.fillText('虚线=原厂高度', x0, h - 8);
+  } else if (isRatio) {
+    c.textAlign = 'left'; c.fillStyle = P.txt;
+    c.fillText(cur.toFixed(2), x0, h - 21);
+    c.textAlign = 'right'; c.fillStyle = P.accent;
+    c.fillText('车轮/减振器', x1, h - 21);
+    c.textAlign = 'left'; c.font = '9.5px sans-serif'; c.fillStyle = st.fade(P.dim, .9);
+    c.fillText('虚线=原厂高度', x0, h - 8);
+  } else if (isPct) {
+    c.textAlign = 'left'; c.fillStyle = P.txt;
+    c.fillText(pctText(cur), x0, h - 21);
+    c.textAlign = 'right'; c.fillStyle = P.accent;
+    c.fillText('刹车抗点头', x1, h - 21);
+    c.textAlign = 'left'; c.font = '9.5px sans-serif'; c.fillStyle = st.fade(P.dim, .9);
+    c.fillText('零线=无抗点头', x0, h - 8);
   } else {
     var d = cur - a.target_deg, inTol = Math.abs(d) <= a.tol_deg + 1e-9;
     c.textAlign = 'left'; c.fillStyle = P.txt;
@@ -435,28 +501,32 @@ C.rearOne = function (cell, key, pose, x, w) {
 
   var S = this.rearSeries(), series, cols, i, j;
   var isDisp = key === 'lateral' || key === 'longitudinal';
-  var xs = isDisp ? S.t : S.d;
+  var isAs = key === ANTI_SQUAT_KEY, isHeave = isDisp || isAs;
+  var xs = isHeave ? S.t : S.d;
   var diff = pose.travelL - pose.travelR, mean = (pose.travelL + pose.travelR) / 2;
-  var heavePose = isDisp ? st.axle.solve(mean, mean) : pose;
+  var heavePose = isHeave ? st.axle.solve(mean, mean) : pose;
   if (key === 'camber') {
     series = [S.s.camberL, S.s.camberR]; cols = [P.accent, P.alt];
   } else if (key === 'lateral') {
     series = [S.s.lateral]; cols = [P.accent];
   } else if (key === 'longitudinal') {
     series = [S.s.longitudinal]; cols = [P.accent];
+  } else if (isAs) {
+    series = [S.s.antiSquat]; cols = [P.accent];
   } else {
     series = [S.s.thrust]; cols = [P.accent];
   }
-  var x0 = 38, x1 = w - 10, y0 = 28, y1 = h - 52;
-  var a = isDisp ? null : (st.RSPEC || {})[key === 'camber' ? 'camber_deg' : 'thrust_deg'];
-  var band = isDisp ? null : [a.target_deg - a.tol_deg, a.target_deg + a.tol_deg];
-  var ref = isDisp ? 0 : a.target_deg;
+  var x0 = isAs ? 42 : 38, x1 = w - 10, y0 = 28, y1 = h - 52;
+  var a = isHeave ? null : (st.RSPEC || {})[key === 'camber' ? 'camber_deg' : 'thrust_deg'];
+  var band = isHeave ? null : [a.target_deg - a.tol_deg, a.target_deg + a.tol_deg];
+  var ref = isHeave ? 0 : a.target_deg;
   var lo = 1e9, hi = -1e9;
   for (i = 0; i < series.length; i++) for (j = 0; j < series[i].length; j++) {
     var v = series[i][j];
+    if (!isFinite(v)) continue;
     if (v < lo) lo = v; if (v > hi) hi = v;
   }
-  if (isDisp) {
+  if (isHeave) {
     lo = Math.min(lo, 0); hi = Math.max(hi, 0);
     var padD = Math.max((hi - lo) * .12, .5);
     lo -= padD; hi += padD;
@@ -469,7 +539,7 @@ C.rearOne = function (cell, key, pose, x, w) {
   var X = function (v) { return x0 + (v - xs[0]) / (xs[xs.length - 1] - xs[0]) * (x1 - x0); };
   var Y = function (v) { return y1 - (v - lo) / (hi - lo) * (y1 - y0); };
 
-  if (!isDisp) {
+  if (!isHeave) {
     c.fillStyle = st.fade(P.accent, .15);
     c.fillRect(x0, Y(band[1]), x1 - x0, Y(band[0]) - Y(band[1]));
   }
@@ -480,7 +550,7 @@ C.rearOne = function (cell, key, pose, x, w) {
   c.font = '9.5px sans-serif'; c.textAlign = 'right'; c.textBaseline = 'middle';
   [hi, ref, lo].forEach(function (v) {
     c.fillStyle = v === ref ? P.accent : st.fade(P.dim, .9);
-    c.fillText(isDisp ? mmTick(v) : v.toFixed(2) + '°', x0 - 5, Y(v));
+    c.fillText(isDisp ? mmTick(v) : isAs ? pctTick(v) : v.toFixed(2) + '°', x0 - 5, Y(v));
   });
   c.textBaseline = 'alphabetic';
   [[xs[0], 'left'], [0, 'center'], [xs[xs.length - 1], 'right']].forEach(function (v) {
@@ -491,7 +561,7 @@ C.rearOne = function (cell, key, pose, x, w) {
   });
   c.textAlign = 'center';
   c.fillStyle = st.fade(P.dim, .6);
-  if (isDisp) {
+  if (isHeave) {
     c.fillText('后桥整体压缩行程', X(0), y0 + 6);
   } else {
     c.fillText('右高', X(-100), y0 + 6);
@@ -508,12 +578,13 @@ C.rearOne = function (cell, key, pose, x, w) {
     c.strokeStyle = cols[i]; c.lineWidth = 2; c.lineJoin = 'round'; c.stroke();
   }
 
-  var cx = X(isDisp ? mean : diff);
+  var cx = X(isHeave ? mean : diff);
   c.setLineDash([2, 3]); c.strokeStyle = st.fade(P.dim, .55); c.lineWidth = 1;
   c.beginPath(); c.moveTo(cx, y0); c.lineTo(cx, y1); c.stroke(); c.setLineDash([]);
   var cur = key === 'camber' ? [pose.camberL, pose.camberR] :
             key === 'lateral' ? [heavePose.d[1]] :
-            key === 'longitudinal' ? [heavePose.d[0]] : [pose.thrust];
+            key === 'longitudinal' ? [heavePose.d[0]] :
+            isAs ? [st.rearAntiSquat(heavePose)] : [pose.thrust];
   for (i = 0; i < cur.length; i++) {
     c.beginPath(); c.arc(cx, Y(cur[i]), 4, 0, 6.2832);
     c.fillStyle = cols[i]; c.fill();
@@ -540,6 +611,13 @@ C.rearOne = function (cell, key, pose, x, w) {
     c.fillText('（' + dw + '）', x1, h - 21);
     c.textAlign = 'left'; c.fillStyle = st.fade(P.dim, .9);
     c.fillText((key === 'lateral' ? '右移为正' : '后移为正') + ' · 零线=原厂', x0, h - 8);
+  } else if (isAs) {
+    c.textAlign = 'left'; c.fillStyle = P.txt;
+    c.fillText(pctText(cur[0]), x0, h - 21);
+    c.textAlign = 'right'; c.font = '9.5px sans-serif'; c.fillStyle = P.accent;
+    c.fillText('加速抗下蹲', x1, h - 21);
+    c.textAlign = 'left'; c.fillStyle = st.fade(P.dim, .9);
+    c.fillText('零线=无抗下蹲', x0, h - 8);
   } else {
     c.textAlign = 'left'; c.fillStyle = P.txt;
     c.fillText(pose.thrust.toFixed(2) + '°', x0, h - 21);
