@@ -181,11 +181,13 @@
   #curve { padding: 11px 12px 12px; }
   #curve h2, #motion h2 { font-size: 11px; font-weight: 650; letter-spacing: .12em; color: var(--dim);
     margin: 0 0 9px; }
-  /* One chart per view, and 前视 gets two side by side, since that is the plane both of its
-     angles live in. */
-  .plots { display: flex; }
+  /* One chart per view. 前视 gets its two angles side by side with the scrub curve underneath,
+     since scrub is the sideways displacement that same front plane shows. */
+  .plots { display: flex; flex-wrap: wrap; }
   .plots > * + * { margin-left: 10px; }
   .plots .cell { flex: 1 1 0; min-width: 0; }
+  .plots.tri .cell.half { flex: 1 1 calc(50% - 5px); }
+  .plots.tri .cell.full { flex: 1 1 100%; margin-left: 0; margin-top: 10px; }
   .plots .ph { font-size: 11.5px; font-weight: 600; margin: 0 0 2px; }
   .plots canvas { display: block; width: 100%; height: 158px; }
   .plots .spec { font-size: 10.5px; color: var(--dim); margin-top: 3px; display: flex;
@@ -228,6 +230,7 @@
       <div class="chip" id="hint">
         <div><b id="read"></b></div>
         <div><b id="len"></b></div>
+        <div><b id="scrub"></b></div>
       </div>
     </div>
     <div id="adj">
@@ -264,10 +267,11 @@
   </section>
 
   <section class="card" id="curve">
-    <h2>四轮定位角度曲线</h2>
-    <div class="plots" id="plots">
-      <div class="cell"><div class="ph">主销内倾</div><canvas></canvas><div class="spec"></div></div>
-      <div class="cell"><div class="ph">前轮外倾</div><canvas></canvas><div class="spec"></div></div>
+    <h2>定位角度与 Scrub 曲线</h2>
+    <div class="plots tri" id="plots">
+      <div class="cell half"><div class="ph">主销内倾</div><canvas></canvas><div class="spec"></div></div>
+      <div class="cell half"><div class="ph">前轮外倾</div><canvas></canvas><div class="spec"></div></div>
+      <div class="cell full"><div class="ph">Scrub 横向位移</div><canvas></canvas><div class="spec"></div></div>
     </div>
   </section>
 </div>

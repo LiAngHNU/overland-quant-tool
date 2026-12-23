@@ -454,6 +454,11 @@ near(parseFloat(got[1].b), spec.caster_deg.fit_deg, 0.005, 'the live 主销后�
     'the travel number is the model\'s own');
   near(parseFloat(len.slice(5)), pose.shockLength, .06, 'so is the damper length');
   ok(!/压缩余|回弹余|拖动/.test(read + len), 'no stroke-budget line, no drag hint: ' + read + ' / ' + len);
+  const scr = A.byId('scrub').textContent;
+  ok(/^Scrub：[+−]?\d+\.\d mm（(外移|内移|原位)）$/.test(scr),
+    'the hint adds the contact-patch scrub: ' + scr);
+  near(parseFloat(scr.slice(6).replace('−', '-')), A.sb.__app.scrub(), .06,
+    'and the scrub number is the solver\'s own');
 })();
 
 /* ---- 7. controls are built from the data ---- */
@@ -482,18 +487,31 @@ ok(A.byId('theme') === null, 'the 白绿/黑金 pair is gone');
 ok(views.filter((b) => b.className === 'on').map((b) => b.dataset.v).join() === 'front',
   '前视 is the default view');
 
-/* ---- 8. 前视 charts the two angles in its own plane, side by side ---- */
-ok(APP.curves().join('/') === 'sai_deg/camber_deg',
-  '前视 draws 主销内倾 and 前轮外倾 together: ' + APP.curves().join(' '));
-ok(A.plots.length === 2, 'and they get two canvases, not one tab at a time');
+/* ---- 8. 前视 charts the two angles in its own plane plus the scrub curve ---- */
+const ALT = themeVars('gold')['--alt'] || '#68b0ff';
+ok(APP.curves().join('/') === 'sai_deg/camber_deg/scrub_mm',
+  '前视 draws 主销内倾, 前轮外倾 and Scrub together: ' + APP.curves().join(' '));
+ok(A.plots.length === 3 && A.byId('plots').className === 'plots tri',
+  '前视 gets three canvases in a 2+1 grid, not one tab at a time');
+ok(A.plots[0].parent.className === 'cell half' && A.plots[1].parent.className === 'cell half' &&
+   A.plots[2].parent.className === 'cell full',
+  'the two angles share the first row and Scrub takes the full second row');
 A.plots.forEach(function (c, i) {
-  const o = c.rec.ops, key = APP.curves()[i];
-  const band = o.filter((x) => x.type === 'fillRect')[0];
-  ok(!!band && band.h > 0, key + ': tolerance band is a ' + (band && band.h.toFixed(1)) + ' px fillRect');
+  const o = c.rec.ops, key = APP.curves()[i], isScrub = key === 'scrub_mm';
+  if (!isScrub) {
+    const band = o.filter((x) => x.type === 'fillRect')[0];
+    ok(!!band && band.h > 0, key + ': tolerance band is a ' + (band && band.h.toFixed(1)) + ' px fillRect');
+  } else {
+    ok(!o.some((x) => x.type === 'fillRect'), key + ': there is no tolerance band on the scrub curve');
+    const zero = o.filter((x) => x.type === 'stroke' && x.dash && x.dash.join() === '4,4' &&
+      x.path.length === 2);
+    ok(zero.length >= 1, key + ': the zero-scrub line is drawn dashed');
+  }
   const curve = o.filter((x) => x.type === 'stroke' && x.path.length > 60)
     .sort((a, b) => b.path.length - a.path.length)[0];
   ok(!!curve, key + ': the curve is a ' + (curve ? curve.path.length : 0) + '-point polyline');
-  ok(curve && curve.style === ACCENT, key + ': the curve uses the accent colour');
+  ok(curve && curve.style === (isScrub ? ALT : ACCENT),
+    key + ': the curve uses the ' + (isScrub ? 'alt' : 'accent') + ' colour');
   const axis = o.filter((x) => x.type === 'text' && /(?:^|\s)[+−-]?\d+$/.test(x.text) &&
     Math.abs(x.y - (158 - 6)) < 1);
   ok(o.filter((x) => x.type === 'text' && /mm$/.test(x.text)).length >= 1 && axis.length >= 2,
@@ -513,12 +531,65 @@ A.plots.forEach(function (c, i) {
       const t = o.filter((x) => x.type === 'text')[+k.split('/')[0]];
       return t.text;
     }).join(' ') : ''));
-  ok(o.filter((x) => x.type === 'text' && /°$/.test(x.text)).length >= 3,
-    key + ': the angle axis is labelled');
+  if (isScrub) {
+    ok(o.filter((x) => x.type === 'text' && /mm$/.test(x.text)).length >= 3,
+      key + ': both y-axis ends read in mm, like the travel axis');
+    ok(o.filter((x) => x.type === 'text' && /°$/.test(x.text)).length === 0,
+      key + ': no degree label leaks onto the scrub chart');
+    const axes = o.filter((x) => x.type === 'text' && /mm$/.test(x.text));
+    ok(axes.some((x) => x.text === '0mm'), key + ': the zero datum is labelled on the y axis');
+  } else {
+    ok(o.filter((x) => x.type === 'text' && /°$/.test(x.text)).length >= 3,
+      key + ': the angle axis is labelled');
+  }
   const sp = c.parent.querySelector('.spec');
-  ok(/标准/.test(sp.innerHTML) && /偏差/.test(sp.innerHTML),
-    key + ': the caption prints the target and the deviation');
+  if (isScrub) {
+    ok(/mm/.test(sp.innerHTML) && /零位=原厂高度/.test(sp.innerHTML) && /原位|外移|内移/.test(sp.innerHTML),
+      key + ': the caption prints the scrub value, direction and datum');
+  } else {
+    ok(/标准/.test(sp.innerHTML) && /偏差/.test(sp.innerHTML),
+      key + ': the caption prints the target and the deviation');
+  }
 });
+
+/* ---- 8a. scrub numbers, front-only overlay and factory-mount reference ---- */
+{
+  const U = A.sb.__app;
+  near(U.scrub(), 0, 0.05, 'factory height puts the contact patch at the scrub datum');
+  const sv = U.scrubSeries();
+  ok(sv.length === 121 && Math.min.apply(null, sv) < -15 && Math.max.apply(null, sv) > 12,
+    'scrub runs from ' + Math.min.apply(null, sv).toFixed(1) + ' to +' +
+    Math.max.apply(null, sv).toFixed(1) + ' mm over the travel sweep');
+  [['?dbg=1&lift=1.5', -38.1, -9.308, '内移'],
+   ['?dbg=1&lift=2.0', -50.8, -12.665, '内移'],
+   ['?dbg=1&lift=3.0', -76.2, -19.035, '内移']].forEach(function (row) {
+    const T = boot(row[0]), W = T.sb.__app;
+    near(W.rel(), row[1], 0.05, row[0] + ': lift lands on ' + row[1] + ' mm');
+    near(W.scrub(), row[2], 0.03, row[0] + ': scrub = ' + row[2] + ' mm');
+    ok(T.byId('scrub').textContent.indexOf(row[3]) >= 0,
+      row[0] + ': the hint names the direction: ' + T.byId('scrub').textContent);
+    const label = T.stage.rec.ops.filter((o) => o.type === 'text' && /^Scrub /.test(o.text))[0];
+    ok(!!label && label.text.indexOf(row[3]) >= 0,
+      row[0] + ': the front stage marks the scrub at the contact patch: ' + (label && label.text));
+  });
+  const side = boot('?v=side');
+  ok(!side.stage.rec.ops.some((o) => o.type === 'text' && /^Scrub /.test(o.text)),
+    '侧视 does not inherit the front-plane scrub marker');
+  ok(!side.sb.__app.curves().some((k) => k === 'scrub_mm'),
+    'and its chart row stays on 主销后倾 alone');
+  const shifted = boot('?dbg=1&sf=9.39&lift=1.5'), SW = shifted.sb.__app;
+  ok(SW.adj.shifted() && SW.scrub() !== 0 && Math.abs(SW.scrub() - SW.scrubBase()) > 0.01,
+    'moving the mount makes the factory-mount scrub reference distinct: ' +
+    SW.scrub().toFixed(2) + ' vs ' + SW.scrubBase().toFixed(2));
+  const bs = SW.adj.base();
+  ok(bs && bs.s.scrub_mm && bs.s.scrub_mm.length === 61 && bs.s.scrub_mm[0] !== null,
+    'the dashed reference series carries scrub too');
+  shifted.plots.forEach(function (c, i) {
+    const baseLine = c.rec.ops.filter((x) => x.type === 'stroke' && x.dash &&
+      x.dash.join() === '3,3' && x.path.length >= 40 && x.path.length <= 61);
+    ok(baseLine.length === 1, SW.curves()[i] + ': factory-mount dashed reference joins the chart');
+  });
+}
 
 /* ---- 9. nothing is drawn off-stage ---- */
 const stray = ops.filter((o) => o.type === 'text' &&
@@ -556,7 +627,7 @@ ok(stray.length === 0, 'no canvas label falls outside the stage' +
 [['?v=side', '侧视', 'gold', 'caster_deg'],
  ['?v=top', '俯视', 'gold', 'toe_deg'],
  ['?v=iso', '三维', 'gold', 'sai_deg/camber_deg'],
- ['?theme=green', '白绿', 'green', 'sai_deg/camber_deg'],
+ ['?theme=green', '白绿', 'green', 'sai_deg/camber_deg/scrub_mm'],
  ['?v=top&theme=green&lift=3.0', '俯视+白绿+3寸', 'green', 'toe_deg']].forEach((c) => {
   const H = HUES[c[2]], TUBE = c[0].indexOf('green') >= 0 ? H.tube : HUE.tube, top = c[0].indexOf('top') >= 0;
   let S;
@@ -619,7 +690,7 @@ ok(stray.length === 0, 'no canvas label falls outside the stage' +
     const b = T.byId('views').children.filter((x) => x.dataset.v === v)[0];
     b.onclick();
     ok(W.st.view === v, 'tapping ' + b.textContent + ' switches the view');
-    ok(W.curves().length === (v === 'front' || v === 'iso' ? 2 : 1),
+    ok(W.curves().length === (v === 'front' ? 3 : v === 'iso' ? 2 : 1),
       v + ': the row shows ' + W.curves().join(' '));
     ok(T.plots.every((p) => p.rec.ops.some((x) => x.type === 'stroke')), v + ': the charts redrew');
   });
@@ -674,8 +745,8 @@ ok(stray.length === 0, 'no canvas label falls outside the stage' +
   const front = T.byId('views').children.filter((x) => x.dataset.v === 'front')[0];
   front.onclick();
   ok(A.st.view === 'front' && dot(A.cam().fwd, [1, 0, 0]) > .999, 'tapping 前视 returns to the front view');
-  ok(Math.abs(A.rel() - rel1) < 1e-9 && A.curves().join('/') === 'sai_deg/camber_deg',
-    'and keeps both the height and the chart pair');
+  ok(Math.abs(A.rel() - rel1) < 1e-9 && A.curves().join('/') === 'sai_deg/camber_deg/scrub_mm',
+    'and keeps both the height and the chart row');
 
   /* lifted: the factory ground reappears dashed under the wheel */
   const L = boot('?v=iso&lift=2.5'), U = L.sb.__app, lops = L.stage.rec.ops;
@@ -929,7 +1000,7 @@ ok(stray.length === 0, 'no canvas label falls outside the stage' +
     'tapping 前悬架 returns to the double wishbone');
   ok(R.byId('views').children[0].textContent === '前视', 'and the first view reads 前视 again');
   ok(R.byId('board').className === '', 'the rear board class is cleared');
-  ok(T.curves().join('/') === 'sai_deg/camber_deg', 'the front chart row comes back: ' +
+  ok(T.curves().join('/') === 'sai_deg/camber_deg/scrub_mm', 'the front chart row comes back: ' +
     T.curves().join(' '));
   const back = R.byId('live').querySelectorAll('.r').map((r) => r.querySelector('i').textContent);
   ok(back.join('/') === '主销内倾/主销后倾/前轮外倾/前轮前束',
@@ -1160,13 +1231,15 @@ ok(stray.length === 0, 'no canvas label falls outside the stage' +
     const added = c.rec.ops.slice(nPlot0[i]);
     const strokes = added.filter((o) => o.type === 'stroke' && o.path.length > 20);
     const baseLine = strokes.filter((o) => o.dash && o.dash.join() === '3,3');
-    const main = strokes.filter((o) => o.style === ACCENT).sort((a, b) => b.path.length - a.path.length)[0];
+    const mainColor = U.curves()[i] === 'scrub_mm' ? ALT : ACCENT;
+    const main = strokes.filter((o) => o.style === mainColor)
+      .sort((a, b) => b.path.length - a.path.length)[0];
     ok(baseLine.length === 1 && baseLine[0].path.length >= 40 && baseLine[0].path.length <= 61 &&
        baseLine[0].style !== ACCENT,
       U.curves()[i] + ': a faint dashed factory-mount curve joins the chart (' +
       (baseLine[0] ? baseLine[0].path.length : 0) + ' pts)');
     ok(!!main && main.path.length === 121,
-      U.curves()[i] + ': the live shifted curve is still the long accent polyline');
+      U.curves()[i] + ': the live shifted curve is still the long main polyline');
   });
   near(p1.travel - GA.factory_travel_mm, 0, 0.02,
     'wheel height held across the rebuild');
@@ -1620,9 +1693,12 @@ ok(stray.length === 0, 'no canvas label falls outside the stage' +
 
   /* 首屏: with app.js held back the entry still shows the real card shapes. */
   const liveRows = (bodyHTML.match(/class="r"/g) || []).length;
-  const cells = (bodyHTML.match(/class="cell"/g) || []).length;
+  const cells = (bodyHTML.match(/class="cell /g) || []).length;
+  const halves = (bodyHTML.match(/class="cell half"/g) || []).length;
+  const fulls = (bodyHTML.match(/class="cell full"/g) || []).length;
   ok(liveRows === 4, 'the angle chip is written out statically, not left to JS: ' + liveRows + ' rows');
-  ok(cells === 2, 'the 前视 chart pair is pre-rendered: ' + cells + ' cells');
+  ok(cells === 3 && halves === 2 && fulls === 1,
+    'the 前视 chart row is pre-rendered: ' + halves + ' side-by-side angles + ' + fulls + ' full-width Scrub');
   ok(/<h1>悬架升高改装计算器<\/h1>/.test(bodyHTML), 'the title is in the HTML before any script runs');
 }
 

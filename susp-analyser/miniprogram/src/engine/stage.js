@@ -30,6 +30,7 @@ var S45 = Math.SQRT2 / 2;
 
 var CURVES = [['sai_deg', '主销内倾'], ['caster_deg', '主销后倾'],
               ['camber_deg', '前轮外倾'], ['toe_deg', '前轮前束']];
+var SCRUB_KEY = 'scrub_mm';
 
 function clamp(v, lo, hi) { return v < lo ? lo : v > hi ? hi : v; }
 function signed(v, d) { return (v >= 0 ? '+' : '−') + Math.abs(v).toFixed(d); }
@@ -313,11 +314,13 @@ P.series = function () {
   if (this._SER) return this._SER;
   var wb = this.wb, n = 121, t = [], s = {};
   CURVES.forEach(function (c) { s[c[0]] = []; });
+  s[SCRUB_KEY] = [];
   for (var i = 0; i < n; i++) {
     var p = wb.solve(this.LO_TH + (this.HI_TH - this.LO_TH) * i / (n - 1));
     if (!p) continue;
     t.push(p.travel - this.FAC);
     CURVES.forEach(function (c) { s[c[0]].push(p[c[0].slice(0, -4)]); });
+    s[SCRUB_KEY].push(this.scrub(p));
   }
   return (this._SER = { t: t, s: s });
 };
@@ -328,11 +331,13 @@ P.baseSeries = function () {
   if (this._BASER) return this._BASER;
   var S = this.series(), n = 61, t = [], s = {}, i;
   CURVES.forEach(function (c) { s[c[0]] = []; });
+  s[SCRUB_KEY] = [];
   for (i = 0; i < n; i++) {
     var rel = S.t[Math.round(i * (S.t.length - 1) / (n - 1))];
     var p = this.wbBase.solveWheelHeight(this.Z_SPEC + rel);
     t.push(rel);
     CURVES.forEach(function (c) { s[c[0]].push(p ? p[c[0].slice(0, -4)] : null); });
+    s[SCRUB_KEY].push(p ? this.scrubBase(p) : null);
   }
   return (this._BASER = { t: t, s: s });
 };
@@ -469,6 +474,12 @@ P.contact = function (pose) {
   if (l < 1e-6) return K.add(c, [0, 0, -R]);
   return K.sub(c, K.mul(K.unit(d), R));
 };
+/** 接地点相对当前安装位原厂高度接地点的横向位移，向外为正（左角在 -Y）。 */
+P.scrub = function (pose) { return this.contact(this.AT_SPEC)[1] - this.contact(pose)[1]; };
+/** 同一个零点定义，但用固定的原厂安装位，作灰虚线参照。 */
+P.scrubBase = function (pose) { return this.contact(this.AT_BASE)[1] - this.contact(pose)[1]; };
+function scrubWord(v) { return Math.abs(v) < .05 ? '原位' : v > 0 ? '外移' : '内移'; }
+function scrubText(v) { return (Math.abs(v) < .05 ? '0.0' : signed(v, 1)) + ' mm'; }
 
 /**
  * Frame the whole travel sweep, not just the current pose, so the model neither jumps nor
@@ -633,6 +644,7 @@ P.draw = function () {
   if (this.view === 'iso') this.isoFloor(pose);
   else if (this.view !== 'top') this.ground(pose);
   else this.plan(pose);
+  if (this.view === 'front') this.scrubMark(pose);
   this.asm.overlay(ctx, this.cam, this.wb, pose,
     { arm: this.PAL.arm, tube: this.PAL.tube, rod: this.PAL.rod, knu: this.PAL.knu, frame: this.PAL.frame });
   this.protractor(pose);
@@ -691,6 +703,26 @@ P.ground = function (pose) {
     this.seg([a.x, yr], [a.x + a.w, yr], this.fade(this.T.accent, .55), 1, [4, 5]);
     this.txt('原厂接地面', a.x + a.w, yr - 5, this.fade(this.T.accent, .8), 10, 'right');
   }
+};
+
+/** 前视的 Scrub 标尺：原厂高度接地点为竖虚线，两点之间画横向位移量。 */
+P.scrubMark = function (pose) {
+  if (this.view !== 'front') return;
+  var ctx = this.ctx, a = this.cam.area, K = this.K;
+  var c0 = this.contact(this.AT_SPEC), c1 = this.contact(pose);
+  var p0 = this.proj(c0), p1 = this.proj(c1), y = p1[1], cur = this.scrub(pose);
+  var col = this.PAL.alt;
+  this.seg([p0[0], y - 24], [p0[0], y + 14], this.fade(col, .55), 1, [3, 4]);
+  this.seg([p0[0], y - 5], [p0[0], y + 5], this.fade(col, .85), 1.4);
+  this.seg([p1[0], y - 5], [p1[0], y + 5], this.fade(col, .85), 1.4);
+  if (Math.abs(p1[0] - p0[0]) > .8) this.seg([p0[0], y], [p1[0], y], col, 2);
+  ctx.beginPath(); ctx.arc(p1[0], y, 3.4, 0, TAU);
+  ctx.fillStyle = col; ctx.fill();
+  ctx.strokeStyle = this.PAL.card; ctx.lineWidth = 1.4; ctx.stroke();
+  var label = 'Scrub ' + scrubText(cur) + '（' + scrubWord(cur) + '）';
+  var half = this.measure(label, 10) / 2;
+  var lx = Math.max(a.x + half + 4, Math.min(a.x + a.w - half - 4, (p0[0] + p1[0]) / 2));
+  this.txt(label, lx, Math.max(a.y + 14, y - 10), this.fade(this.PAL.txt, .95), 10, 'center');
 };
 
 /** Seen from above there is no horizon, so the datum becomes the heading the car is pointing. */
@@ -1101,10 +1133,18 @@ P.readout = function (pose) {
     this.txt(CURVES[i][2].toFixed(2) + '°', cx, cy + 24, P.txt, 13, 'left', true);
   }
 
-  /* #hint, bottom-left of the stage: the two numbers the rail is actually about. */
+  /* #hint, bottom-left of the stage: the two numbers the rail is actually about, plus scrub
+     in 前视 where the contact-patch sideways motion is visible. */
   var hx = this.RAIL + 20, hb = this.H - 6 - 4;
-  this.txt('轮心行程：' + fmtMm(pose.travel - this.FAC, true), hx, hb - 17, T.txt, 11, 'left', true);
-  this.txt('减震长度：' + fmtMm(pose.shockLength, false), hx, hb, T.txt, 11, 'left', true);
+  if (this.view === 'front') {
+    var sc = this.scrub(pose);
+    this.txt('轮心行程：' + fmtMm(pose.travel - this.FAC, true), hx, hb - 34, T.txt, 11, 'left', true);
+    this.txt('减震长度：' + fmtMm(pose.shockLength, false), hx, hb - 17, T.txt, 11, 'left', true);
+    this.txt('Scrub：' + scrubText(sc) + '（' + scrubWord(sc) + '）', hx, hb, T.txt, 11, 'left', true);
+  } else {
+    this.txt('轮心行程：' + fmtMm(pose.travel - this.FAC, true), hx, hb - 17, T.txt, 11, 'left', true);
+    this.txt('减震长度：' + fmtMm(pose.shockLength, false), hx, hb, T.txt, 11, 'left', true);
+  }
 };
 
 P.rearReadout = function (pose) {

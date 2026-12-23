@@ -18,8 +18,9 @@ var TH = require('../../engine/theme');
 
 var THEME_KEY = 'susp-theme';
 var CANVASES = ['#stage', '#plot'];
-var CHART_H = 206;          /* the web page's 158 px plot, plus the 32 px caption row drawn below
-                               it and the 16 px curve name drawn above it */
+var CHART_H = 346;          /* two stacked rows: 前视 has 内倾+外倾 side by side on top and a
+                               full-width Scrub chart below; single-chart views use the whole box
+                               (each row = 88 px plot + 28 px name + 52 px caption). */
 var STAGE_MIN = 330, STAGE_MAX = 480, STAGE_FRAC = .54;
 
 /* 首帧数据就是终态数据：模拟器里 <canvas type="2d"> 的原生层按首帧布局落位，onLoad 里再 setData
@@ -208,7 +209,7 @@ Page({
   pickView: function (v) {
     var self = this;
     if (!this.stage || !this.stage.setView(v)) return;
-    /* 单图 / 双图的排布由 charts.js 在同一块整宽画布里完成，这里只需把曲线重画一遍。 */
+    /* 单图 / 双图 / 前视 2+1 的排布由 charts.js 在同一块整宽画布里完成，这里只需把曲线重画一遍。 */
     this.setData({ view: v }, function () {
       self.paintCharts(true);
     });

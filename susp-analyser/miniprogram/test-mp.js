@@ -107,7 +107,7 @@ function makeCanvas(w, h) {
 /* --------------------------------------------------------------- wx stub */
 const LAYOUT = {
   '#stage': { width: 364, height: 455, left: 13, top: 132 },
-  '#plot': { width: 364, height: 206, left: 13, top: 700 }
+  '#plot': { width: 364, height: 346, left: 13, top: 700 }
 };
 const nodes = { '#stage': makeCanvas(), '#plot': makeCanvas() };
 const store = {};
@@ -266,7 +266,8 @@ page.onNight();
 ok(page.data.theme === 'gold', '切回黑金');
 
 /* 曲线排布：另起一块读一遍 #plot 上的绘制记录，看这一轮画了几个图名、容差带多宽。
-   容差带 fillRect 的宽度 = 子图宽 - 48（x0=38 到 x1=w-10）：单图 364-48=316，双图各 (364-10)/2-48=129。 */
+   容差带 fillRect 的宽度 = 子图宽 - 48（x0=38 到 x1=w-10）：单图 364-48=316，双图各 (364-10)/2-48=129。
+   前视三图按 2+1 排：第一行两个角度并排，第二行整宽 Scrub（无容差带）。 */
 const CHm = require(p.join(DIST, 'engine', 'charts.js'));
 function plotNames(ops) { return ops.filter((o) => o.type === 'text' && o.y === 17).map((o) => o.text); }
 function plotBands(ops) { return ops.filter((o) => o.type === 'rect').map((o) => o.w); }
@@ -275,11 +276,14 @@ function plotBands(ops) { return ops.filter((o) => o.type === 'rect').map((o) =>
   page.pickView(v);
   const ops = nodes['#plot'].ctx.rec.ops.slice(from);
   const keys = page._charts.keys(), names = plotNames(ops), bw = plotBands(ops);
-  ok(page.data.view === v && keys.length === (v === 'front' ? 2 : 1),
+  ok(page.data.view === v && keys.length === (v === 'front' ? 3 : 1),
     v + ' 视角的曲线数量 ' + keys.length + ' -> ' + keys.join(','));
   if (v === 'front') {
-    ok(names.join(',') === '主销内倾,前轮外倾' && bw.length === 2 && bw.every((w) => Math.abs(w - 129) < 1),
-      'front 双图并排: ' + names.join(',') + ' 带宽 ' + bw.map(Math.round).join('/'));
+    ok(names.join(',') === '主销内倾,前轮外倾,Scrub 横向位移' &&
+       bw.length === 2 && bw.every((w) => Math.abs(w - 129) < 1),
+      'front 2+1 排布: ' + names.join(',') + ' 带宽 ' + bw.map(Math.round).join('/'));
+    ok(keys.join('/') === 'sai_deg/camber_deg/scrub_mm',
+      '前视曲线顺序: ' + keys.join('/'));
   } else {
     ok(names.length === 1 && names[0] === CHm.NAME[keys[0]] && bw.length === 1 && bw[0] > 300,
       v + ' 单图拉满整行: ' + names.join(',') + ' 带宽 ' + bw.map(Math.round).join('/') + ' / 画布宽 ' + page._cell.w);
@@ -330,7 +334,17 @@ console.log('\n--- 物理一致性：与 GEO.lifts 冻结表逐项核对');
   near(pose.camber, row.camber_deg, 0.02, inch + '″ 前轮外倾');
   near(pose.track, row.track_mm, 0.6, inch + '″ 轮距');
   near(pose.shockLength, row.shock_length, 0.6, inch + '″ 减震长度');
+  near(stage.scrub(pose), { 1.5: -9.308, 2: -12.665, 3: -19.035 }[inch], 0.05,
+    inch + '″ Scrub 横向位移（内移为负）');
 });
+near(stage.scrub(stage.poseAtRel(0)), 0, 0.05, '原厂高度 Scrub 零位');
+stage.setRel(-38.1);
+near(stage.scrub(stage.pose()), -9.308, 0.03, '1.5″ Scrub 冻结值');
+stage.setRel(-50.8);
+near(stage.scrub(stage.pose()), -12.665, 0.03, '2.0″ Scrub 冻结值');
+stage.setRel(-76.2);
+near(stage.scrub(stage.pose()), -19.035, 0.03, '3.0″ Scrub 冻结值');
+stage.setRel(0);
 
 /* -------------------------------------------------------------- step four */
 console.log('\n--- ④ 角度曲线');
@@ -350,6 +364,30 @@ ok(labels.some((t) => /^标准 /.test(t)), 'caption 已入画: ' + (labels.find(
 ok(labels.some((t) => /^偏差 /.test(t)), '偏差行已入画: ' + (labels.find((t) => /^偏差/.test(t)) || ''));
 ok(labels.some((t) => /mm$/.test(t)) && labels.indexOf('拉伸') >= 0 && labels.indexOf('压缩') >= 0,
   '横轴与拉伸/压缩标注齐备');
+ok(Array.isArray(S.s.scrub_mm) && S.s.scrub_mm.length === 121 &&
+   Math.min.apply(null, S.s.scrub_mm) < -15 && Math.max.apply(null, S.s.scrub_mm) > 12,
+  'Scrub 序列 121 点，扫过内/外移两向: ' +
+  Math.min.apply(null, S.s.scrub_mm).toFixed(1) + ' .. ' + Math.max.apply(null, S.s.scrub_mm).toFixed(1) + ' mm');
+ok(hasText(cp.ops, 'Scrub 横向位移') && hasText(cp.ops, '零位=原厂高度') &&
+   labels.some((t) => /^[-+−]?\d+\.\d mm$/.test(t)),
+  '前视曲线卡画出 Scrub 图名、零位说明与当前毫米读数');
+ok(cp.ops.some((o) => o.type === 'text' && o.text === '0mm') &&
+   cp.ops.filter((o) => o.type === 'text' && /mm$/.test(o.text)).length >= 4,
+  'Scrub 纵轴用毫米刻度并标出 0mm 基准');
+const sc0 = nodes['#stage'].ctx.rec.ops.length;
+stage.setRel(0);
+const scOps = stageOpsFrom(sc0);
+ok(hasText(scOps, 'Scrub：0.0 mm（原位）') &&
+   scOps.some((o) => o.type === 'text' && o.text === 'Scrub 0.0 mm（原位）'),
+  '前视舞台读数与接地点标尺都标出 Scrub 零位');
+const sbefore = nodes['#stage'].ctx.rec.ops.length;
+page.pickView('side');
+const sideStageOps = stageOpsFrom(sbefore);
+ok(!sideStageOps.some((o) => o.type === 'text' && /^Scrub /.test(o.text)) &&
+   !page._charts.keys().some((k) => k === 'scrub_mm'),
+  '侧视不画前视 Scrub 标尺，也不带 Scrub 曲线');
+page.pickView('front');
+page.paintCharts(true);
 ok(cp.bad.length === 0, '曲线图无非法颜色 / NaN');
 page.onShareAppMessage();
 page.onShareTimeline();
@@ -452,7 +490,7 @@ onStageOf(P1, 'touchend', (vb1.xs[0].a + vb1.xs[0].b) / 2, vb1.y + vb1.h / 2);
 ok(st1.view === 'front' && P1.data.view === 'front' && dot3(st1.cam.fwd, [1, 0, 0]) > .999,
   '点画布上的「前视」切回前视');
 near(st1.rel(), r1b, 1e-6, '切视角保持轮心高度');
-ok(P1._charts.keys().join('/') === 'sai_deg/camber_deg', '切回前视仍是双图');
+ok(P1._charts.keys().join('/') === 'sai_deg/camber_deg/scrub_mm', '切回前视仍是两角度 + Scrub 三图');
 P1.onUnload();
 
 const L0s = nodes['#stage'].ctx.rec.ops.length, L0p = nodes['#plot'].ctx.rec.ops.length;
@@ -633,8 +671,8 @@ ok(rback.sops.some((o) => o.type === 'text' && /^左外倾 /.test(o.text)), '后
 ok(/susp=rear/.test(R.shareQuery()), '后悬架分享路径带回 susp=rear');
 const nBack = nodes['#stage'].ctx.rec.ops.length;
 R.pickSusp('front');
-ok(R.data.susp === 'front' && rs.susp === 'front' && R._charts.keys().join('/') === 'sai_deg/camber_deg',
-  'pickSusp(front) 回到双叉臂与双图');
+ok(R.data.susp === 'front' && rs.susp === 'front' && R._charts.keys().join('/') === 'sai_deg/camber_deg/scrub_mm',
+  'pickSusp(front) 回到双叉臂与两角度 + Scrub 三图');
 ok(rs._viewLabels.join('/') === '前视/侧视/俯视/三维', '切回前悬架后首个视角按钮变回「前视」');
 ok(dot3(rs.cam.fwd, [1, 0, 0]) > .999, '前视重新朝车头后方看');
 near(rs.rel(), 0, 0.6, '前悬架行程保持原值');
@@ -655,7 +693,7 @@ ok(M.stage.rasm && M.stage.rasm.faces > 0 && badAll(M).length === 0,
 ok(hasText(mOps, '左轮行程') &&
    !!thumbAt(mOps, M.stage.rearRailGeom('L').x), '后视滑轨与读数是切过去那一刻画出的');
 M.pickSusp({ currentTarget: { dataset: { a: 'front' } } });
-ok(M.data.susp === 'front' && M._charts.keys().join('/') === 'sai_deg/camber_deg' &&
+ok(M.data.susp === 'front' && M._charts.keys().join('/') === 'sai_deg/camber_deg/scrub_mm' &&
    !/susp=rear/.test(M.shareQuery()), 'bindtap 事件对象的 data-a 能切回前悬架');
 M.onUnload();
 
@@ -713,7 +751,7 @@ console.log('\n--- ⑦ 模拟四轮定位（四滑块 / 上下可调复选框 / 
 const G_WB = require(p.join(DIST, 'engine', 'kinematics.js'));
 const wxml = fs.readFileSync(p.join(DIST, 'pages', 'index', 'index.wxml'), 'utf8');
 const wIxStage = wxml.indexOf('id="stage"'), wIxPlot = wxml.indexOf('id="plot"'),
-      wIxCurveSec = wxml.indexOf('四轮定位角度曲线'), wIxAdj = wxml.indexOf('模拟四轮定位');
+      wIxCurveSec = wxml.indexOf('定位角度与 Scrub 曲线'), wIxAdj = wxml.indexOf('模拟四轮定位');
 ok(wIxStage >= 0 && wIxAdj > wIxStage && wIxCurveSec > wIxAdj && wIxPlot > wIxCurveSec,
   '模拟四轮定位与网页版同位：在舞台卡片内、曲线卡之前');
 ok((wxml.match(/class="arow/g) || []).length === 4 &&
@@ -804,9 +842,12 @@ const baseLines = aPlot.filter((o) => o.type === 'stroke' && o.dash && o.dash.jo
   o.path.length >= 40 && o.path.length <= 61);
 const accentMain = aPlot.filter((o) => o.type === 'stroke' && o.path.length === 121 &&
   o.style === as.PAL.accent);
-ok(baseLines.length === 2 && baseLines.every((o) => o.style !== as.PAL.accent),
-  '两张图各加一条灰虚线原厂安装位曲线（61 点）');
-ok(accentMain.length === 2, '两张图的主曲线仍为 121 点主色折线');
+const scrubMain = aPlot.filter((o) => o.type === 'stroke' && o.path.length === 121 &&
+  o.style === as.PAL.alt);
+ok(baseLines.length === 3 && baseLines.every((o) => o.style !== as.PAL.accent),
+  '三张图各加一条灰虚线原厂安装位曲线（61 点）');
+ok(accentMain.length === 2, '两张角度图的主曲线仍为 121 点主色折线');
+ok(scrubMain.length === 1, 'Scrub 图的主曲线是 121 点次色折线');
 
 /* swing the rear pivot outboard as well */
 as0 = nodes['#stage'].ctx.rec.ops.length; ap0 = nodes['#plot'].ctx.rec.ops.length;

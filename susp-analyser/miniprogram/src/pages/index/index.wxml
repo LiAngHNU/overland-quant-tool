@@ -102,10 +102,11 @@
       </view>
     </view>
 
-    <view class="sec">四轮定位角度曲线</view>
+    <view class="sec">定位角度与 Scrub 曲线</view>
     <view class="card curve">
-      <!-- 曲线名画在画布顶端（engine/charts.js），理由同上；单曲线拉满整行、双曲线并排也都在
-           这一块固定宽度的画布里排。不按视角切换 DOM 画布：原生层既藏不住，撑宽了也不跟着重排。 -->
+      <!-- 曲线名画在画布顶端（engine/charts.js），理由同上；单曲线拉满整行、双曲线并排、
+           前视三图 2+1 都在这块固定宽度的画布里排。不按视角切换 DOM 画布：原生层既藏不住，
+           撑宽了也不跟着重排。 -->
       <canvas type="2d" id="plot" class="plot" style="height:{{chartH}}px"></canvas>
       <view class="soon">更多车型待开发</view>
     </view>

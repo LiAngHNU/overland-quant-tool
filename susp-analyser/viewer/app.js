@@ -50,11 +50,14 @@ var PRESETS = [0, 1.5, 2.0, 2.5, 3.0].map(function (inch) {
 
 var CURVES = [['sai_deg', '主销内倾'], ['caster_deg', '主销后倾'],
               ['camber_deg', '前轮外倾'], ['toe_deg', '前轮前束']];
+var SCRUB_KEY = 'scrub_mm', SCRUB_NAME = 'Scrub 横向位移';
 var CURVE_NAME = {};
 CURVES.forEach(function (c) { CURVE_NAME[c[0]] = c[1]; });
-/* The bottom row charts the angles the current view is actually looking at. */
-var VIEW_CURVES = { front: ['sai_deg', 'camber_deg'], side: ['caster_deg'], top: ['toe_deg'],
-                    iso: ['sai_deg', 'camber_deg'] };
+CURVE_NAME[SCRUB_KEY] = SCRUB_NAME;
+/* The bottom row charts the angles the current view is actually looking at; 前视 adds the
+   contact-patch scrub, which is the lateral displacement it can see. */
+var VIEW_CURVES = { front: ['sai_deg', 'camber_deg', SCRUB_KEY], side: ['caster_deg'],
+                    top: ['toe_deg'], iso: ['sai_deg', 'camber_deg'] };
 /* Per view: the direction the camera looks and what it calls up. 俯视 has to give up world +Z,
    since that is the axis it looks down, so the car's nose carries the top of the screen.
    三维 is a true orthographic 45° view: the camera sits off the front-left corner, 45° round in
@@ -260,6 +263,13 @@ function signed(v, d) {
   var r = Number(Math.abs(v).toFixed(d));
   return (v < 0 && r > 0 ? '−' : '+') + r.toFixed(d);
 }
+/* Scrub is how far the tyre contact patch moves sideways as the suspension travels, measured from
+   where the same mount put it at factory ride height. The left corner lives at -Y, so outward is
+   negative Y and the sign is flipped to make outward positive. */
+function scrubOf(pose) { return contact(AT_SPEC)[1] - contact(pose)[1]; }
+function scrubBaseOf(pose) { return contact(AT_BASE)[1] - contact(pose)[1]; }
+function scrubWord(v) { return Math.abs(v) < .05 ? '原位' : v > 0 ? '外移' : '内移'; }
+function scrubText(v) { return (Math.abs(v) < .05 ? '0.0' : signed(v, 1)) + ' mm'; }
 
 /* ---------------------------------------------------------------- canvas */
 
@@ -303,6 +313,7 @@ function draw() {
   if (st.view === 'iso') isoFloor(pose);
   else if (st.view !== 'top') ground(pose);
   else plan(pose);
+  if (st.view === 'front') scrubMark(pose);
   asm.overlay(ctx, cam, wb, pose, { arm: PAL.arm, tube: PAL.tube, rod: PAL.rod, knu: PAL.knu, frame: PAL.frame });
   protractor(pose);
   rail(pose);
@@ -325,6 +336,30 @@ function ground(pose) {
     txt('原厂接地面', a.x + a.w, yr - 5, fade(PAL.accent, .8), 10, 'right');
   }
 }
+/* 前视 is the plane scrub lives in: mark the contact patch's sideways displacement from the
+   factory-height contact of the same mount, with outward to the right on screen. */
+function scrubMark(pose) {
+  if (st.view !== 'front') return;
+  var a = cam.area, c0 = contact(AT_SPEC), c1 = contact(pose);
+  var p0 = proj(c0), p1 = proj(c1), y = p1[1], cur = scrubOf(pose);
+  var col = PAL.alt;
+  seg([p0[0], y - 24], [p0[0], y + 14], fade(col, .55), 1, [3, 4]);
+  seg([p0[0], y - 5], [p0[0], y + 5], fade(col, .85), 1.4);
+  seg([p1[0], y - 5], [p1[0], y + 5], fade(col, .85), 1.4);
+  if (Math.abs(p1[0] - p0[0]) > .8) seg([p0[0], y], [p1[0], y], col, 2);
+  ctx.beginPath(); ctx.arc(p1[0], y, 3.4, 0, 6.2832);
+  ctx.fillStyle = col; ctx.fill();
+  ctx.strokeStyle = PAL.card; ctx.lineWidth = 1.4; ctx.stroke();
+  var label = 'Scrub ' + scrubText(cur) + '（' + scrubWord(cur) + '）';
+  var half = 0, j, ch;
+  for (j = 0; j < label.length; j++) {
+    ch = label.charCodeAt(j);
+    half += (ch > 255 ? 10.5 : 5.8) * .5;
+  }
+  var lx = Math.max(a.x + half + 4, Math.min(a.x + a.w - half - 4, (p0[0] + p1[0]) / 2));
+  txt(label, lx, Math.max(a.y + 14, y - 10), fade(PAL.txt, .95), 10, 'center');
+}
+
 /* Seen from above there is no horizon to draw, so the datum becomes the direction the car is
    pointing: a straight-ahead line through the tyre's own centre plane, which is where ET puts it. */
 function plan(pose) {
@@ -702,7 +737,8 @@ function rearThrustWedge(pose) {
 
 /* ------------------------------------------------------------------ live */
 
-var liveRows = null, readEl = document.getElementById('read'), lenEl = document.getElementById('len');
+var liveRows = null, readEl = document.getElementById('read'), lenEl = document.getElementById('len'),
+    scrubEl = document.getElementById('scrub');
 var liftBtns = null, liveMode = '';
 /** Millimetres with the sign out front and the integer part padded, so a stack of readings keeps
     its decimal point in one column: +000.0mm, −038.1mm, +201.5mm. */
@@ -723,6 +759,12 @@ function live(pose) {
   var box = document.getElementById('live'), rel = pose.travel - FAC;
   readEl.textContent = '轮心行程：' + fmtMm(rel, true);
   lenEl.textContent = '减震长度：' + fmtMm(pose.shockLength, false);
+  if (scrubEl) {
+    var showScrub = st.view === 'front', sc = scrubOf(pose);
+    scrubEl.textContent = showScrub ? 'Scrub：' + scrubText(sc) + '（' + scrubWord(sc) + '）' : '';
+    var row = scrubEl.parentNode || scrubEl.parent;
+    if (row && row.style) row.style.display = showScrub ? '' : 'none';
+  }
   if (liveMode !== 'front') { liveMode = 'front'; liveRows = null; liftBtns = null; }
   if (!liftBtns) {
     var chip = document.getElementById('lifts');
@@ -762,6 +804,11 @@ var R_LIVE = ['左轮外倾', '右轮外倾', '后桥推力角', '轮距'];
 function rearLive(pose) {
   readEl.textContent = '左轮行程：' + fmtMm(pose.travelL, true);
   lenEl.textContent = '右轮行程：' + fmtMm(pose.travelR, true);
+  if (scrubEl) {
+    scrubEl.textContent = '';
+    var row = scrubEl.parentNode || scrubEl.parent;
+    if (row && row.style) row.style.display = 'none';
+  }
   if (liveMode !== 'rear') {
     liveMode = 'rear'; liveRows = null; liftBtns = null;
     var box = document.getElementById('live');
@@ -814,10 +861,12 @@ function series() {
   if (SER) return SER;
   var n = 121, t = [], s = {};
   CURVES.forEach(function (c) { s[c[0]] = []; });
+  s[SCRUB_KEY] = [];
   for (var i = 0; i < n; i++) {
     var p = wb.solve(LO_TH + (HI_TH - LO_TH) * i / (n - 1));
     t.push(p.travel - FAC);
     CURVES.forEach(function (c) { s[c[0]].push(p[c[0].slice(0, -4)]); });
+    s[SCRUB_KEY].push(scrubOf(p));
   }
   return (SER = { t: t, s: s });
 }
@@ -830,11 +879,13 @@ function baseSeries() {
   if (BASER) return BASER;
   var S = series(), n = 61, t = [], s = {}, i;
   CURVES.forEach(function (c) { s[c[0]] = []; });
+  s[SCRUB_KEY] = [];
   for (i = 0; i < n; i++) {
     var rel = S.t[Math.round(i * (S.t.length - 1) / (n - 1))];
     var p = wbBase.solveWheelHeight(Z_SPEC + rel);
     t.push(rel);
     CURVES.forEach(function (c) { s[c[0]].push(p ? p[c[0].slice(0, -4)] : null); });
+    s[SCRUB_KEY].push(p ? scrubBaseOf(p) : null);
   }
   return (BASER = { t: t, s: s });
 }
@@ -843,9 +894,11 @@ var CHARTS = null, RCHARTS = null;
 function chartKeys() { return VIEW_CURVES[st.view] || ['sai_deg']; }
 function buildCharts() {
   RCHARTS = null;
-  var keys = chartKeys(), box = document.getElementById('plots');
-  box.innerHTML = keys.map(function (k) {
-    return '<div class="cell"><div class="ph">' + CURVE_NAME[k] + '</div>' +
+  var keys = chartKeys(), box = document.getElementById('plots'), tri = keys.length === 3;
+  box.className = 'plots' + (tri ? ' tri' : '');
+  box.innerHTML = keys.map(function (k, i) {
+    return '<div class="cell' + (tri ? (i === 2 ? ' full' : ' half') : '') + '">' +
+      '<div class="ph">' + CURVE_NAME[k] + '</div>' +
       '<canvas></canvas><div class="spec"></div></div>';
   }).join('');
   CHARTS = [].map.call(box.querySelectorAll('.cell'), function (cell, i) {
@@ -871,10 +924,11 @@ function chart(cell, pose) {
   p2.setTransform(dpr, 0, 0, dpr, 0, 0);
   p2.clearRect(0, 0, w, h);
 
-  var S = series(), key = cell.key, a = SPEC[key], yv = S.s[key];
+  var S = series(), key = cell.key, isScrub = key === SCRUB_KEY, a = SPEC[key], yv = S.s[key];
   var x0 = 38, x1 = w - 10, y0 = 12, y1 = h - 22;
   var tx = Math.min(S.t[0], S.t[S.t.length - 1]), tX = Math.max(S.t[0], S.t[S.t.length - 1]);
-  var band = [a.target_deg - a.tol_deg, a.target_deg + a.tol_deg];
+  var band = isScrub ? null : [a.target_deg - a.tol_deg, a.target_deg + a.tol_deg];
+  var ref = isScrub ? 0 : a.target_deg;
   var lo = Math.min.apply(null, yv), hi = Math.max.apply(null, yv);
   var base = baseSeries(), bi, bv;
   if (base) {
@@ -884,21 +938,29 @@ function chart(cell, pose) {
       if (bv < lo) lo = bv; if (bv > hi) hi = bv;
     }
   }
-  lo = Math.min(lo, band[0]) - Math.max((hi - lo) * .12, .05);
-  hi = Math.max(hi, band[1]) + Math.max((hi - lo) * .12, .05);
+  if (isScrub) {
+    var span0 = hi - lo, pad0 = Math.max(span0 * .12, .5);
+    lo = Math.min(lo, 0) - pad0;
+    hi = Math.max(hi, 0) + pad0;
+  } else {
+    lo = Math.min(lo, band[0]) - Math.max((hi - lo) * .12, .05);
+    hi = Math.max(hi, band[1]) + Math.max((hi - lo) * .12, .05);
+  }
   var X = function (v) { return x0 + (v - tx) / ((tX - tx) || 1) * (x1 - x0); };
   var Y = function (v) { return y1 - (v - lo) / ((hi - lo) || 1) * (y1 - y0); };
 
-  p2.fillStyle = fade(PAL.accent, .15);
-  p2.fillRect(x0, Y(band[1]), x1 - x0, Y(band[0]) - Y(band[1]));
-  p2.setLineDash([4, 4]); p2.strokeStyle = fade(PAL.accent, .85); p2.lineWidth = 1;
-  p2.beginPath(); p2.moveTo(x0, Y(a.target_deg)); p2.lineTo(x1, Y(a.target_deg)); p2.stroke();
+  if (!isScrub) {
+    p2.fillStyle = fade(PAL.accent, .15);
+    p2.fillRect(x0, Y(band[1]), x1 - x0, Y(band[0]) - Y(band[1]));
+  }
+  p2.setLineDash([4, 4]); p2.strokeStyle = fade(isScrub ? PAL.alt : PAL.accent, isScrub ? .7 : .85); p2.lineWidth = 1;
+  p2.beginPath(); p2.moveTo(x0, Y(ref)); p2.lineTo(x1, Y(ref)); p2.stroke();
   p2.setLineDash([]);
 
   p2.font = '9.5px system-ui'; p2.textAlign = 'right'; p2.textBaseline = 'middle';
-  [hi, a.target_deg, lo].forEach(function (v) {
-    p2.fillStyle = v === a.target_deg ? PAL.accent : fade(PAL.dim, .9);
-    p2.fillText(v.toFixed(2) + '°', x0 - 5, Y(v));
+  [hi, ref, lo].forEach(function (v) {
+    p2.fillStyle = v === ref ? PAL.accent : fade(PAL.dim, .9);
+    p2.fillText(isScrub ? scrubTick(v) : v.toFixed(2) + '°', x0 - 5, Y(v));
   });
   p2.textBaseline = 'alphabetic';
   /* Two charts share one card, so the axis gets its unit once - on the end that has room for it. */
@@ -935,19 +997,28 @@ function chart(cell, pose) {
   for (var i = 0; i < yv.length; i++) {
     i ? p2.lineTo(X(S.t[i]), Y(yv[i])) : p2.moveTo(X(S.t[i]), Y(yv[i]));
   }
-  p2.strokeStyle = PAL.accent; p2.lineWidth = 2; p2.lineJoin = 'round'; p2.stroke();
+  p2.strokeStyle = isScrub ? PAL.alt : PAL.accent; p2.lineWidth = 2; p2.lineJoin = 'round'; p2.stroke();
 
-  var cur = pose[key.slice(0, -4)], cx = X(pose.travel - FAC), cy = Y(cur);
+  var cur = isScrub ? scrubOf(pose) : pose[key.slice(0, -4)];
+  var cx = X(pose.travel - FAC), cy = Y(cur);
   p2.setLineDash([2, 3]); p2.strokeStyle = fade(PAL.dim, .55);
   p2.beginPath(); p2.moveTo(cx, y0); p2.lineTo(cx, y1); p2.stroke(); p2.setLineDash([]);
   p2.beginPath(); p2.arc(cx, cy, 4, 0, 6.2832);
-  p2.fillStyle = PAL.accent; p2.fill();
+  p2.fillStyle = isScrub ? PAL.alt : PAL.accent; p2.fill();
   p2.strokeStyle = PAL.card; p2.lineWidth = 1.6; p2.stroke();
 
-  var d = cur - a.target_deg, inTol = Math.abs(d) <= a.tol_deg + 1e-9;
-  cell.spec.innerHTML = '<span><b>' + cur.toFixed(2) + '°</b> <i>标准 ' + specText(a) + '</i></span>' +
-    '<span class="' + (inTol ? 'ok' : 'no') + '">偏差 ' +
-    (a.as_minutes ? signed(d * 60, 0) + '′' : signed(d, 2) + '°') + '</span>';
+  if (isScrub) {
+    cell.spec.innerHTML = '<span><b>' + scrubText(cur) + '</b> <i>' + scrubWord(cur) + '</i></span>' +
+      '<span>零位=原厂高度</span>';
+  } else {
+    var d = cur - a.target_deg, inTol = Math.abs(d) <= a.tol_deg + 1e-9;
+    cell.spec.innerHTML = '<span><b>' + cur.toFixed(2) + '°</b> <i>标准 ' + specText(a) + '</i></span>' +
+      '<span class="' + (inTol ? 'ok' : 'no') + '">偏差 ' +
+      (a.as_minutes ? signed(d * 60, 0) + '′' : signed(d, 2) + '°') + '</span>';
+  }
+}
+function scrubTick(v) {
+  return (Math.abs(v) < .05 ? '0' : (v > 0 ? '+' : '−') + Math.abs(v).toFixed(0)) + 'mm';
 }
 function specText(a) {
   return a.as_minutes ? Math.round(a.target_deg * 60) + '′ ± ' + Math.round(a.tol_deg * 60) + '′'
@@ -1540,6 +1611,9 @@ if (window.location.search.indexOf('dbg') >= 0) {
     rel: function () { return wb.solve(st.th).travel - FAC; },
     domain: [REL_DROP, REL_BUMP], stroke: [MECH_DROP, BUMP_STOP], presets: PRESETS,
     et: ET, views: VIEWS,
+    scrub: function () { return scrubOf(wb.solve(st.th)); },
+    scrubBase: function () { return scrubBaseOf(wbBase.solveWheelHeight(Z_SPEC + curRel())); },
+    scrubSeries: function () { return series().s[SCRUB_KEY]; },
     adj: ADJ ? {
       front: ADJ.front, rear: ADJ.rear,
       shifted: adjShifted,
