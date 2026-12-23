@@ -12,8 +12,9 @@ var signed = function (v, d) { return (v >= 0 ? '+' : '−') + Math.abs(v).toFix
 
 var CURVES = [['sai_deg', '主销内倾'], ['caster_deg', '主销后倾'],
               ['camber_deg', '前轮外倾'], ['toe_deg', '前轮前束']];
-var SCRUB_KEY = 'scrub_mm';
-var VIEW_CURVES = { front: ['sai_deg', 'camber_deg', SCRUB_KEY], side: ['caster_deg'],
+var SCRUB_KEY = 'scrub_mm', KP_OFFSET_KEY = 'kp_offset_mm', TRAIL_KEY = 'trail_mm';
+var VIEW_CURVES = { front: ['sai_deg', 'camber_deg', SCRUB_KEY, KP_OFFSET_KEY],
+                    side: ['caster_deg', TRAIL_KEY],
                     top: ['toe_deg'], iso: ['sai_deg', 'camber_deg'] };
 var REAR_VIEW_CURVES = { top: ['thrust'], side: ['placeholder'],
                          front: ['camber'], iso: ['camber'] };
@@ -21,11 +22,17 @@ var R_TITLE = { camber: '左右车轮外倾角', placeholder: '侧视曲线（�
 var NAME = {};
 CURVES.forEach(function (c) { NAME[c[0]] = c[1]; });
 NAME[SCRUB_KEY] = 'Scrub 横向位移';
+NAME[KP_OFFSET_KEY] = '主销偏距';
+NAME[TRAIL_KEY] = '主销拖距';
 function scrubWord(v) { return Math.abs(v) < .05 ? '原位' : v > 0 ? '外移' : '内移'; }
 function scrubText(v) { return (Math.abs(v) < .05 ? '0.0' : signed(v, 1)) + ' mm'; }
 function scrubTick(v) {
   return (Math.abs(v) < .05 ? '0' : (v > 0 ? '+' : '−') + Math.abs(v).toFixed(0)) + 'mm';
 }
+function kpOffsetWord(v) { return Math.abs(v) < .05 ? '零位' : v > 0 ? '内偏' : '外偏'; }
+function trailWord(v) { return Math.abs(v) < .05 ? '零拖距' : v > 0 ? '正拖距' : '负拖距'; }
+function metricText(v) { return (Math.abs(v) < .05 ? '0.0' : signed(v, 1)) + ' mm'; }
+function mmTick(v) { return (Math.abs(v) < .05 ? '0.0' : signed(v, 1)) + 'mm'; }
 
 function Charts(st) {
   this.st = st;
@@ -75,12 +82,20 @@ C.draw = function (cell, pose) {
   var keys = this.keys(), n = keys.length, c = cell && cell.ctx;
   if (!c || !cell.w || !cell.h || !pose || !n) return;
   c.clearRect(0, 0, cell.w, cell.h);
-  /* 前视三图：两个角度并排占第一行，Scrub 整宽占第二行，免得三列挤成看不清的窄条。 */
-  if (this.st.susp !== 'rear' && n === 3) {
+  /* 前视四图按 2×2 排布（角度两张在上，Scrub 与主销偏距在下），三图时 Scrub 整宽占第二行，
+     免得三列挤成看不清的窄条。 */
+  if (this.st.susp !== 'rear' && (n === 3 || n === 4)) {
     var rowH = (cell.h - GAP) / 2, side = (cell.w - GAP) / 2;
-    this.one(cell, keys[0], pose, 0, side, 0, rowH);
-    this.one(cell, keys[1], pose, side + GAP, side, 0, rowH);
-    this.one(cell, keys[2], pose, 0, cell.w, rowH + GAP, rowH);
+    if (n === 4) {
+      this.one(cell, keys[0], pose, 0, side, 0, rowH);
+      this.one(cell, keys[1], pose, side + GAP, side, 0, rowH);
+      this.one(cell, keys[2], pose, 0, side, rowH + GAP, rowH);
+      this.one(cell, keys[3], pose, side + GAP, side, rowH + GAP, rowH);
+    } else {
+      this.one(cell, keys[0], pose, 0, side, 0, rowH);
+      this.one(cell, keys[1], pose, side + GAP, side, 0, rowH);
+      this.one(cell, keys[2], pose, 0, cell.w, rowH + GAP, rowH);
+    }
     return;
   }
   var sub = n > 1 ? (cell.w - GAP * (n - 1)) / n : cell.w;
@@ -93,12 +108,14 @@ C.draw = function (cell, pose) {
 C.one = function (cell, key, pose, x, w, oy, oh) {
   var st = this.st, c = cell.ctx, h = oh || cell.h, P = st.PAL;
   oy = oy || 0;
-  var S = this.series(), isScrub = key === SCRUB_KEY, a = st.SPEC[key], yv = S.s[key];
-  if (!S.t.length || (!isScrub && !a) || !yv) return;
-  var x0 = 38, x1 = w - 10, y0 = 28, y1 = h - 52;
+  var S = this.series(), isScrub = key === SCRUB_KEY, isKpOff = key === KP_OFFSET_KEY,
+      isTrail = key === TRAIL_KEY, isGeo = isKpOff || isTrail, isMetric = isScrub || isGeo;
+  var a = st.SPEC[key], yv = S.s[key];
+  if (!S.t.length || (!isMetric && !a) || !yv) return;
+  var x0 = isGeo ? 48 : 38, x1 = w - 10, y0 = 28, y1 = h - 52;
   var tx = Math.min.apply(null, S.t), tX = Math.max.apply(null, S.t);
-  var band = isScrub ? null : [a.target_deg - a.tol_deg, a.target_deg + a.tol_deg];
-  var ref = isScrub ? 0 : a.target_deg;
+  var band = isMetric ? null : [a.target_deg - a.tol_deg, a.target_deg + a.tol_deg];
+  var ref = isScrub ? 0 : isKpOff ? st.kpOffset(st.AT_SPEC) : isTrail ? st.trail(st.AT_SPEC) : a.target_deg;
   var lo = Math.min.apply(null, yv), hi = Math.max.apply(null, yv);
   var base = st.baseSeries ? st.baseSeries() : null, bi, bv;
   if (base) {
@@ -112,6 +129,10 @@ C.one = function (cell, key, pose, x, w, oy, oh) {
     var span0 = hi - lo, pad0 = Math.max(span0 * .12, .5);
     lo = Math.min(lo, 0) - pad0;
     hi = Math.max(hi, 0) + pad0;
+  } else if (isGeo) {
+    lo = Math.min(lo, ref); hi = Math.max(hi, ref);
+    var span1 = hi - lo, pad1 = Math.max(span1 * .12, .3);
+    lo -= pad1; hi += pad1;
   } else {
     lo = Math.min(lo, band[0]) - Math.max((hi - lo) * .12, .05);
     hi = Math.max(hi, band[1]) + Math.max((hi - lo) * .12, .05);
@@ -128,18 +149,18 @@ C.one = function (cell, key, pose, x, w, oy, oh) {
   c.font = 'bold 11px sans-serif'; c.textAlign = 'left'; c.textBaseline = 'alphabetic';
   c.fillStyle = P.txt;
   c.fillText(NAME[key] || '', 0, 17);
-  if (!isScrub) {
+  if (!isMetric) {
     c.fillStyle = st.fade(P.accent, .15);
     c.fillRect(x0, Y(band[1]), x1 - x0, Y(band[0]) - Y(band[1]));
   }
-  c.setLineDash([4, 4]); c.strokeStyle = st.fade(isScrub ? P.alt : P.accent, isScrub ? .7 : .85); c.lineWidth = 1;
+  c.setLineDash([4, 4]); c.strokeStyle = st.fade(isScrub ? P.alt : P.accent, isMetric ? .7 : .85); c.lineWidth = 1;
   c.beginPath(); c.moveTo(x0, Y(ref)); c.lineTo(x1, Y(ref)); c.stroke();
   c.setLineDash([]);
 
   c.font = '9.5px sans-serif'; c.textAlign = 'right'; c.textBaseline = 'middle';
   [hi, ref, lo].forEach(function (v) {
     c.fillStyle = v === ref ? P.accent : st.fade(P.dim, .9);
-    c.fillText(isScrub ? scrubTick(v) : v.toFixed(2) + '°', x0 - 5, Y(v));
+    c.fillText(isScrub ? scrubTick(v) : isGeo ? mmTick(v) : v.toFixed(2) + '°', x0 - 5, Y(v));
   });
   c.textBaseline = 'alphabetic';
 
@@ -184,7 +205,8 @@ C.one = function (cell, key, pose, x, w, oy, oh) {
   }
   c.strokeStyle = isScrub ? P.alt : P.accent; c.lineWidth = 2; c.lineJoin = 'round'; c.stroke();
 
-  var cur = isScrub ? st.scrub(pose) : pose[key.slice(0, -4)];
+  var cur = isScrub ? st.scrub(pose) : isKpOff ? st.kpOffset(pose) : isTrail ? st.trail(pose)
+                                                     : pose[key.slice(0, -4)];
   var cx = X(pose.travel - st.FAC), cy = Y(cur);
   c.setLineDash([2, 3]); c.strokeStyle = st.fade(P.dim, .55); c.lineWidth = 1;
   c.beginPath(); c.moveTo(cx, y0); c.lineTo(cx, y1); c.stroke(); c.setLineDash([]);
@@ -200,6 +222,13 @@ C.one = function (cell, key, pose, x, w, oy, oh) {
     c.fillText(scrubWord(cur), x1, h - 21);
     c.textAlign = 'left'; c.font = '9.5px sans-serif'; c.fillStyle = st.fade(P.dim, .9);
     c.fillText('零位=原厂高度', x0, h - 8);
+  } else if (isGeo) {
+    c.textAlign = 'left'; c.fillStyle = P.txt;
+    c.fillText(metricText(cur), x0, h - 21);
+    c.textAlign = 'right'; c.fillStyle = P.accent;
+    c.fillText(isKpOff ? kpOffsetWord(cur) : trailWord(cur), x1, h - 21);
+    c.textAlign = 'left'; c.font = '9.5px sans-serif'; c.fillStyle = st.fade(P.dim, .9);
+    c.fillText('虚线=原厂高度', x0, h - 8);
   } else {
     var d = cur - a.target_deg, inTol = Math.abs(d) <= a.tol_deg + 1e-9;
     c.textAlign = 'left'; c.fillStyle = P.txt;

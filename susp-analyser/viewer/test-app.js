@@ -459,6 +459,12 @@ near(parseFloat(got[1].b), spec.caster_deg.fit_deg, 0.005, 'the live 主销后�
     'the hint adds the contact-patch scrub: ' + scr);
   near(parseFloat(scr.slice(6).replace('−', '-')), A.sb.__app.scrub(), .06,
     'and the scrub number is the solver\'s own');
+  const kp = A.byId('kp').textContent;
+  ok(/^主销偏距：[+−]?\d+\.\d mm（(内偏|外偏|零位)）$/.test(kp),
+    'the hint adds the kingpin offset: ' + kp);
+  near(parseFloat(kp.slice(5).replace('−', '-')), A.sb.__app.kpOffset(), .06,
+    'and the kingpin offset is the solver\'s own');
+  ok(A.byId('trail').textContent === '', 'the front view hides the side-view trail hint');
 })();
 
 /* ---- 7. controls are built from the data ---- */
@@ -487,25 +493,26 @@ ok(A.byId('theme') === null, 'the 白绿/黑金 pair is gone');
 ok(views.filter((b) => b.className === 'on').map((b) => b.dataset.v).join() === 'front',
   '前视 is the default view');
 
-/* ---- 8. 前视 charts the two angles in its own plane plus the scrub curve ---- */
+/* ---- 8. 前视 charts the two angles in its own plane plus scrub and kingpin offset ---- */
 const ALT = themeVars('gold')['--alt'] || '#68b0ff';
-ok(APP.curves().join('/') === 'sai_deg/camber_deg/scrub_mm',
-  '前视 draws 主销内倾, 前轮外倾 and Scrub together: ' + APP.curves().join(' '));
-ok(A.plots.length === 3 && A.byId('plots').className === 'plots tri',
-  '前视 gets three canvases in a 2+1 grid, not one tab at a time');
-ok(A.plots[0].parent.className === 'cell half' && A.plots[1].parent.className === 'cell half' &&
-   A.plots[2].parent.className === 'cell full',
-  'the two angles share the first row and Scrub takes the full second row');
+ok(APP.curves().join('/') === 'sai_deg/camber_deg/scrub_mm/kp_offset_mm',
+  '前视 draws 主销内倾, 前轮外倾, Scrub and 主销偏距 together: ' + APP.curves().join(' '));
+ok(A.plots.length === 4 && A.byId('plots').className === 'plots quad',
+  '前视 gets four canvases in a 2×2 grid, not one tab at a time');
+ok(A.plots.every((c) => c.parent.className === 'cell') &&
+   A.byId('plots').children.map((c) => c.className).join('/') === 'cell/cell/cell/cell',
+  'the four charts share the grid evenly, two per row');
 A.plots.forEach(function (c, i) {
   const o = c.rec.ops, key = APP.curves()[i], isScrub = key === 'scrub_mm';
-  if (!isScrub) {
+  const isGeo = key === 'kp_offset_mm' || key === 'trail_mm', isMetric = isScrub || isGeo;
+  if (!isMetric) {
     const band = o.filter((x) => x.type === 'fillRect')[0];
     ok(!!band && band.h > 0, key + ': tolerance band is a ' + (band && band.h.toFixed(1)) + ' px fillRect');
   } else {
-    ok(!o.some((x) => x.type === 'fillRect'), key + ': there is no tolerance band on the scrub curve');
-    const zero = o.filter((x) => x.type === 'stroke' && x.dash && x.dash.join() === '4,4' &&
+    ok(!o.some((x) => x.type === 'fillRect'), key + ': there is no tolerance band on the metric curve');
+    const ref = o.filter((x) => x.type === 'stroke' && x.dash && x.dash.join() === '4,4' &&
       x.path.length === 2);
-    ok(zero.length >= 1, key + ': the zero-scrub line is drawn dashed');
+    ok(ref.length >= 1, key + ': the datum line is drawn dashed');
   }
   const curve = o.filter((x) => x.type === 'stroke' && x.path.length > 60)
     .sort((a, b) => b.path.length - a.path.length)[0];
@@ -531,13 +538,15 @@ A.plots.forEach(function (c, i) {
       const t = o.filter((x) => x.type === 'text')[+k.split('/')[0]];
       return t.text;
     }).join(' ') : ''));
-  if (isScrub) {
+  if (isMetric) {
     ok(o.filter((x) => x.type === 'text' && /mm$/.test(x.text)).length >= 3,
       key + ': both y-axis ends read in mm, like the travel axis');
     ok(o.filter((x) => x.type === 'text' && /°$/.test(x.text)).length === 0,
-      key + ': no degree label leaks onto the scrub chart');
+      key + ': no degree label leaks onto the metric chart');
     const axes = o.filter((x) => x.type === 'text' && /mm$/.test(x.text));
-    ok(axes.some((x) => x.text === '0mm'), key + ': the zero datum is labelled on the y axis');
+    if (isScrub) ok(axes.some((x) => x.text === '0mm'), key + ': the zero datum is labelled on the y axis');
+    else ok(axes.filter((x) => /^[+−]?\d+\.\dmm$/.test(x.text)).length >= 3,
+      key + ': the kingpin dimension axis keeps one decimal');
   } else {
     ok(o.filter((x) => x.type === 'text' && /°$/.test(x.text)).length >= 3,
       key + ': the angle axis is labelled');
@@ -546,16 +555,41 @@ A.plots.forEach(function (c, i) {
   if (isScrub) {
     ok(/mm/.test(sp.innerHTML) && /零位=原厂高度/.test(sp.innerHTML) && /原位|外移|内移/.test(sp.innerHTML),
       key + ': the caption prints the scrub value, direction and datum');
+  } else if (isGeo) {
+    ok(/mm/.test(sp.innerHTML) && /虚线=原厂高度/.test(sp.innerHTML) && /内偏|外偏|零位|正拖距|负拖距|零拖距/.test(sp.innerHTML),
+      key + ': the caption prints the metric value, direction and datum');
   } else {
     ok(/标准/.test(sp.innerHTML) && /偏差/.test(sp.innerHTML),
       key + ': the caption prints the target and the deviation');
   }
 });
 
-/* ---- 8a. scrub numbers, front-only overlay and factory-mount reference ---- */
+/* ---- 8a. scrub, kingpin offset and trail numbers, per-view overlay and factory-mount reference ---- */
 {
   const U = A.sb.__app;
   near(U.scrub(), 0, 0.05, 'factory height puts the contact patch at the scrub datum');
+  near(U.kpOffset(), -16.020, 0.02, 'factory kingpin offset is −16.02 mm (外偏)');
+  near(U.trail(), 30.109, 0.02, 'factory mechanical trail is +30.11 mm (正拖距)');
+  const kpS = U.kpOffsetSeries(), trS = U.trailSeries();
+  ok(kpS.length === 121 && trS.length === 121,
+    'both kingpin series cover the full 121-point travel sweep');
+  ok(Math.min.apply(null, kpS) < -16.5 && Math.max.apply(null, kpS) < -15.9 &&
+     Math.min.apply(null, trS) < 0 && Math.max.apply(null, trS) > 60,
+    'kingpin offset sweeps ' + Math.min.apply(null, kpS).toFixed(1) + '..' +
+    Math.max.apply(null, kpS).toFixed(1) + ' mm and trail ' +
+    Math.min.apply(null, trS).toFixed(1) + '..+' + Math.max.apply(null, trS).toFixed(1) + ' mm');
+  [['?dbg=1&lift=1.5', -16.040, 20.754, '外偏', '正拖距'],
+   ['?dbg=1&lift=2.0', -16.048, 17.392, '外偏', '正拖距'],
+   ['?dbg=1&lift=3.0', -16.068, 10.055, '外偏', '正拖距']].forEach(function (row) {
+    const T = boot(row[0]), W = T.sb.__app;
+    near(W.kpOffset(), row[1], 0.02, row[0] + ': kingpin offset = ' + row[1] + ' mm');
+    near(W.trail(), row[2], 0.02, row[0] + ': trail = ' + row[2] + ' mm');
+    ok(T.byId('kp').textContent.indexOf(row[3]) >= 0,
+      row[0] + ': the front hint names the kingpin offset direction: ' + T.byId('kp').textContent);
+    const label = T.stage.rec.ops.filter((o) => o.type === 'text' && /^主销偏距 /.test(o.text))[0];
+    ok(!!label && label.text.indexOf(row[3]) >= 0,
+      row[0] + ': the front stage marks the kingpin offset at the ground: ' + (label && label.text));
+  });
   const sv = U.scrubSeries();
   ok(sv.length === 121 && Math.min.apply(null, sv) < -15 && Math.max.apply(null, sv) > 12,
     'scrub runs from ' + Math.min.apply(null, sv).toFixed(1) + ' to +' +
@@ -575,8 +609,25 @@ A.plots.forEach(function (c, i) {
   const side = boot('?v=side');
   ok(!side.stage.rec.ops.some((o) => o.type === 'text' && /^Scrub /.test(o.text)),
     '侧视 does not inherit the front-plane scrub marker');
-  ok(!side.sb.__app.curves().some((k) => k === 'scrub_mm'),
-    'and its chart row stays on 主销后倾 alone');
+  ok(!side.stage.rec.ops.some((o) => o.type === 'text' && /^主销偏距 /.test(o.text)),
+    '侧视 does not inherit the front-plane kingpin-offset marker');
+  const trLabel = side.stage.rec.ops.filter((o) => o.type === 'text' && /^主销拖距 /.test(o.text))[0];
+  ok(!!trLabel && /正拖距/.test(trLabel.text),
+    '侧视 marks the mechanical trail on the ground: ' + (trLabel && trLabel.text));
+  ok(/^主销拖距：[+−]?\d+\.\d mm（正拖距|负拖距|零拖距）$/.test(side.byId('trail').textContent),
+    '侧视 adds the trail readout: ' + side.byId('trail').textContent);
+  ok(side.byId('scrub').textContent === '' && side.byId('kp').textContent === '',
+    '侧视 hides the front-only scrub and kingpin-offset hints');
+  ok(side.sb.__app.curves().join('/') === 'caster_deg/trail_mm' &&
+     !side.sb.__app.curves().some((k) => k === 'scrub_mm'),
+    'and its chart row pairs caster with trail: ' + side.sb.__app.curves().join(' '));
+  const top = boot('?v=top');
+  ok(top.byId('sr false') === null && top.byId('scrub').textContent === '' &&
+     top.byId('kp').textContent === '' && top.byId('trail').textContent === '',
+    '俯视 hides every ground-plane metric hint');
+  const iso = boot('?v=iso');
+  ok(!iso.stage.rec.ops.some((o) => o.type === 'text' && /主销偏距|主销拖距|^Scrub /.test(o.text)),
+    '三维 draws no kingpin-offset, trail or scrub marker');
   const shifted = boot('?dbg=1&sf=9.39&lift=1.5'), SW = shifted.sb.__app;
   ok(SW.adj.shifted() && SW.scrub() !== 0 && Math.abs(SW.scrub() - SW.scrubBase()) > 0.01,
     'moving the mount makes the factory-mount scrub reference distinct: ' +
@@ -584,6 +635,9 @@ A.plots.forEach(function (c, i) {
   const bs = SW.adj.base();
   ok(bs && bs.s.scrub_mm && bs.s.scrub_mm.length === 61 && bs.s.scrub_mm[0] !== null,
     'the dashed reference series carries scrub too');
+  ok(bs && bs.s.kp_offset_mm && bs.s.kp_offset_mm.length === 61 && bs.s.kp_offset_mm[0] !== null &&
+     bs.s.trail_mm && bs.s.trail_mm.length === 61 && bs.s.trail_mm[0] !== null,
+    'and carries kingpin offset and trail for the dashed factory-mount curves');
   shifted.plots.forEach(function (c, i) {
     const baseLine = c.rec.ops.filter((x) => x.type === 'stroke' && x.dash &&
       x.dash.join() === '3,3' && x.path.length >= 40 && x.path.length <= 61);
@@ -624,10 +678,10 @@ ok(stray.length === 0, 'no canvas label falls outside the stage' +
 }
 
 /* ---- 11. the other states boot clean, and each carries its own chart ---- */
-[['?v=side', '侧视', 'gold', 'caster_deg'],
+[['?v=side', '侧视', 'gold', 'caster_deg/trail_mm'],
  ['?v=top', '俯视', 'gold', 'toe_deg'],
  ['?v=iso', '三维', 'gold', 'sai_deg/camber_deg'],
- ['?theme=green', '白绿', 'green', 'sai_deg/camber_deg/scrub_mm'],
+ ['?theme=green', '白绿', 'green', 'sai_deg/camber_deg/scrub_mm/kp_offset_mm'],
  ['?v=top&theme=green&lift=3.0', '俯视+白绿+3寸', 'green', 'toe_deg']].forEach((c) => {
   const H = HUES[c[2]], TUBE = c[0].indexOf('green') >= 0 ? H.tube : HUE.tube, top = c[0].indexOf('top') >= 0;
   let S;
@@ -690,7 +744,7 @@ ok(stray.length === 0, 'no canvas label falls outside the stage' +
     const b = T.byId('views').children.filter((x) => x.dataset.v === v)[0];
     b.onclick();
     ok(W.st.view === v, 'tapping ' + b.textContent + ' switches the view');
-    ok(W.curves().length === (v === 'front' ? 3 : v === 'iso' ? 2 : 1),
+    ok(W.curves().length === (v === 'front' ? 4 : v === 'iso' ? 2 : v === 'side' ? 2 : 1),
       v + ': the row shows ' + W.curves().join(' '));
     ok(T.plots.every((p) => p.rec.ops.some((x) => x.type === 'stroke')), v + ': the charts redrew');
   });
@@ -745,7 +799,8 @@ ok(stray.length === 0, 'no canvas label falls outside the stage' +
   const front = T.byId('views').children.filter((x) => x.dataset.v === 'front')[0];
   front.onclick();
   ok(A.st.view === 'front' && dot(A.cam().fwd, [1, 0, 0]) > .999, 'tapping 前视 returns to the front view');
-  ok(Math.abs(A.rel() - rel1) < 1e-9 && A.curves().join('/') === 'sai_deg/camber_deg/scrub_mm',
+  ok(Math.abs(A.rel() - rel1) < 1e-9 &&
+     A.curves().join('/') === 'sai_deg/camber_deg/scrub_mm/kp_offset_mm',
     'and keeps both the height and the chart row');
 
   /* lifted: the factory ground reappears dashed under the wheel */
@@ -1000,8 +1055,8 @@ ok(stray.length === 0, 'no canvas label falls outside the stage' +
     'tapping 前悬架 returns to the double wishbone');
   ok(R.byId('views').children[0].textContent === '前视', 'and the first view reads 前视 again');
   ok(R.byId('board').className === '', 'the rear board class is cleared');
-  ok(T.curves().join('/') === 'sai_deg/camber_deg/scrub_mm', 'the front chart row comes back: ' +
-    T.curves().join(' '));
+  ok(T.curves().join('/') === 'sai_deg/camber_deg/scrub_mm/kp_offset_mm',
+    'the front chart row comes back: ' + T.curves().join(' '));
   const back = R.byId('live').querySelectorAll('.r').map((r) => r.querySelector('i').textContent);
   ok(back.join('/') === '主销内倾/主销后倾/前轮外倾/前轮前束',
     'the four front readings are back: ' + back.join(' '));
@@ -1693,12 +1748,10 @@ ok(stray.length === 0, 'no canvas label falls outside the stage' +
 
   /* 首屏: with app.js held back the entry still shows the real card shapes. */
   const liveRows = (bodyHTML.match(/class="r"/g) || []).length;
-  const cells = (bodyHTML.match(/class="cell /g) || []).length;
-  const halves = (bodyHTML.match(/class="cell half"/g) || []).length;
-  const fulls = (bodyHTML.match(/class="cell full"/g) || []).length;
+  const cells = (bodyHTML.match(/<div class="cell">/g) || []).length;
   ok(liveRows === 4, 'the angle chip is written out statically, not left to JS: ' + liveRows + ' rows');
-  ok(cells === 3 && halves === 2 && fulls === 1,
-    'the 前视 chart row is pre-rendered: ' + halves + ' side-by-side angles + ' + fulls + ' full-width Scrub');
+  ok(cells === 4 && /class="plots quad"/.test(bodyHTML),
+    'the 前视 chart row is pre-rendered as a 2×2 quad: ' + cells + ' cells');
   ok(/<h1>悬架升高改装计算器<\/h1>/.test(bodyHTML), 'the title is in the HTML before any script runs');
 }
 

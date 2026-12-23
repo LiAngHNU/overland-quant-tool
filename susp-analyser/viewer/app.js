@@ -50,13 +50,17 @@ var PRESETS = [0, 1.5, 2.0, 2.5, 3.0].map(function (inch) {
 
 var CURVES = [['sai_deg', '主销内倾'], ['caster_deg', '主销后倾'],
               ['camber_deg', '前轮外倾'], ['toe_deg', '前轮前束']];
-var SCRUB_KEY = 'scrub_mm', SCRUB_NAME = 'Scrub 横向位移';
+var SCRUB_KEY = 'scrub_mm', KP_OFFSET_KEY = 'kp_offset_mm', TRAIL_KEY = 'trail_mm';
+var EXTRA_KEYS = [SCRUB_KEY, KP_OFFSET_KEY, TRAIL_KEY];
 var CURVE_NAME = {};
 CURVES.forEach(function (c) { CURVE_NAME[c[0]] = c[1]; });
-CURVE_NAME[SCRUB_KEY] = SCRUB_NAME;
-/* The bottom row charts the angles the current view is actually looking at; 前视 adds the
-   contact-patch scrub, which is the lateral displacement it can see. */
-var VIEW_CURVES = { front: ['sai_deg', 'camber_deg', SCRUB_KEY], side: ['caster_deg'],
+CURVE_NAME[SCRUB_KEY] = 'Scrub 横向位移';
+CURVE_NAME[KP_OFFSET_KEY] = '主销偏距';
+CURVE_NAME[TRAIL_KEY] = '主销拖距';
+/* The bottom row charts the angles and distances the current view is actually looking at:
+   前视 sees SAI, camber, contact-patch scrub and kingpin offset; 侧视 sees caster and trail. */
+var VIEW_CURVES = { front: ['sai_deg', 'camber_deg', SCRUB_KEY, KP_OFFSET_KEY],
+                    side: ['caster_deg', TRAIL_KEY],
                     top: ['toe_deg'], iso: ['sai_deg', 'camber_deg'] };
 /* Per view: the direction the camera looks and what it calls up. 俯视 has to give up world +Z,
    since that is the axis it looks down, so the car's nose carries the top of the screen.
@@ -271,6 +275,27 @@ function scrubBaseOf(pose) { return contact(AT_BASE)[1] - contact(pose)[1]; }
 function scrubWord(v) { return Math.abs(v) < .05 ? '原位' : v > 0 ? '外移' : '内移'; }
 function scrubText(v) { return (Math.abs(v) < .05 ? '0.0' : signed(v, 1)) + ' mm'; }
 
+/* The steering axis is the line through the two ball joints; take where it meets the ground
+   plane under the current contact patch. */
+function kingpinGround(pose) {
+  var c = contact(pose), b = pose.ballLower, k = pose.kingpin;
+  if (Math.abs(k[2]) < 1e-6) return [b[0], b[1], c[2]];
+  var t = (c[2] - b[2]) / k[2];
+  return [b[0] + k[0] * t, b[1] + k[1] * t, c[2]];
+}
+/* 主销偏距 / scrub radius: lateral distance from the tyre contact centre to where the kingpin
+   axis meets the ground. Positive when that point lies inboard of the tyre contact centre. */
+function kpOffsetOf(pose) {
+  var c = contact(pose), g = kingpinGround(pose);
+  return (g[1] - c[1]) * (c[1] <= 0 ? 1 : -1);
+}
+/* 主销拖距 / mechanical trail: X is +rearward, so positive when the kingpin ground point is
+   ahead of (smaller X than) the tyre contact centre. */
+function trailOf(pose) { var c = contact(pose), g = kingpinGround(pose); return c[0] - g[0]; }
+function kpOffsetWord(v) { return Math.abs(v) < .05 ? '零位' : v > 0 ? '内偏' : '外偏'; }
+function trailWord(v) { return Math.abs(v) < .05 ? '零拖距' : v > 0 ? '正拖距' : '负拖距'; }
+function metricText(v) { return (Math.abs(v) < .05 ? '0.0' : signed(v, 1)) + ' mm'; }
+
 /* ---------------------------------------------------------------- canvas */
 
 var cv = document.getElementById('stage'), ctx = cv.getContext('2d');
@@ -314,6 +339,8 @@ function draw() {
   else if (st.view !== 'top') ground(pose);
   else plan(pose);
   if (st.view === 'front') scrubMark(pose);
+  if (st.view === 'front') metricMark(pose, kpOffsetOf(pose), '主销偏距', kpOffsetWord(kpOffsetOf(pose)), true);
+  else if (st.view === 'side') metricMark(pose, trailOf(pose), '主销拖距', trailWord(trailOf(pose)), false);
   asm.overlay(ctx, cam, wb, pose, { arm: PAL.arm, tube: PAL.tube, rod: PAL.rod, knu: PAL.knu, frame: PAL.frame });
   protractor(pose);
   rail(pose);
@@ -358,6 +385,32 @@ function scrubMark(pose) {
   }
   var lx = Math.max(a.x + half + 4, Math.min(a.x + a.w - half - 4, (p0[0] + p1[0]) / 2));
   txt(label, lx, Math.max(a.y + 14, y - 10), fade(PAL.txt, .95), 10, 'center');
+}
+
+/* 主销偏距 (前视) and 主销拖距 (侧视) share one ground-plane dimension marker: the kingpin axis
+   extension, its ground point, and the span back to the tyre contact centre. */
+function metricMark(pose, value, name, word, below) {
+  if (st.view !== 'front' && st.view !== 'side') return;
+  var a = cam.area, c = contact(pose), g = kingpinGround(pose);
+  var pc = proj(c), pg = proj(g), y = pc[1], col = PAL.accent;
+  var pb = proj(pose.ballLower);
+  seg(pb, pg, fade(col, .45), 1, [3, 4]);
+  seg([pg[0], y - 5], [pg[0], y + 5], fade(col, .85), 1.4);
+  seg([pc[0], y - 5], [pc[0], y + 5], fade(col, .85), 1.4);
+  if (Math.abs(pg[0] - pc[0]) > .8) seg([pc[0], y], [pg[0], y], col, 2);
+  ctx.beginPath(); ctx.arc(pg[0], y, 3.4, 0, 6.2832);
+  ctx.fillStyle = col; ctx.fill();
+  ctx.strokeStyle = PAL.card; ctx.lineWidth = 1.4; ctx.stroke();
+  var label = name + ' ' + metricText(value) + '（' + word + '）';
+  var half = 0, j, ch;
+  for (j = 0; j < label.length; j++) {
+    ch = label.charCodeAt(j);
+    half += (ch > 255 ? 10.5 : 5.8) * .5;
+  }
+  var lx = Math.max(a.x + half + 4, Math.min(a.x + a.w - half - 4, (pg[0] + pc[0]) / 2));
+  var ly = below ? Math.min(H - 4, Math.max(a.y + 14, y + 16))
+                 : Math.max(a.y + 14, y - 10);
+  txt(label, lx, ly, fade(PAL.txt, .95), 10, 'center');
 }
 
 /* Seen from above there is no horizon to draw, so the datum becomes the direction the car is
@@ -738,7 +791,8 @@ function rearThrustWedge(pose) {
 /* ------------------------------------------------------------------ live */
 
 var liveRows = null, readEl = document.getElementById('read'), lenEl = document.getElementById('len'),
-    scrubEl = document.getElementById('scrub');
+    scrubEl = document.getElementById('scrub'), kpEl = document.getElementById('kp'),
+    trailEl = document.getElementById('trail');
 var liftBtns = null, liveMode = '';
 /** Millimetres with the sign out front and the integer part padded, so a stack of readings keeps
     its decimal point in one column: +000.0mm, −038.1mm, +201.5mm. */
@@ -759,11 +813,26 @@ function live(pose) {
   var box = document.getElementById('live'), rel = pose.travel - FAC;
   readEl.textContent = '轮心行程：' + fmtMm(rel, true);
   lenEl.textContent = '减震长度：' + fmtMm(pose.shockLength, false);
-  if (scrubEl) {
-    var showScrub = st.view === 'front', sc = scrubOf(pose);
-    scrubEl.textContent = showScrub ? 'Scrub：' + scrubText(sc) + '（' + scrubWord(sc) + '）' : '';
-    var row = scrubEl.parentNode || scrubEl.parent;
-    if (row && row.style) row.style.display = showScrub ? '' : 'none';
+  function hintRow(el, text) {
+    if (!el) return;
+    el.textContent = text;
+    var row = el.parentNode || el.parent;
+    if (row && row.style) row.style.display = text ? '' : 'none';
+  }
+  if (st.view === 'front') {
+    var sc = scrubOf(pose), kpo = kpOffsetOf(pose);
+    hintRow(scrubEl, 'Scrub：' + scrubText(sc) + '（' + scrubWord(sc) + '）');
+    hintRow(kpEl, '主销偏距：' + metricText(kpo) + '（' + kpOffsetWord(kpo) + '）');
+    hintRow(trailEl, '');
+  } else if (st.view === 'side') {
+    var tr = trailOf(pose);
+    hintRow(scrubEl, '');
+    hintRow(kpEl, '');
+    hintRow(trailEl, '主销拖距：' + metricText(tr) + '（' + trailWord(tr) + '）');
+  } else {
+    hintRow(scrubEl, '');
+    hintRow(kpEl, '');
+    hintRow(trailEl, '');
   }
   if (liveMode !== 'front') { liveMode = 'front'; liveRows = null; liftBtns = null; }
   if (!liftBtns) {
@@ -804,11 +873,12 @@ var R_LIVE = ['左轮外倾', '右轮外倾', '后桥推力角', '轮距'];
 function rearLive(pose) {
   readEl.textContent = '左轮行程：' + fmtMm(pose.travelL, true);
   lenEl.textContent = '右轮行程：' + fmtMm(pose.travelR, true);
-  if (scrubEl) {
-    scrubEl.textContent = '';
-    var row = scrubEl.parentNode || scrubEl.parent;
+  [scrubEl, kpEl, trailEl].forEach(function (el) {
+    if (!el) return;
+    el.textContent = '';
+    var row = el.parentNode || el.parent;
     if (row && row.style) row.style.display = 'none';
-  }
+  });
   if (liveMode !== 'rear') {
     liveMode = 'rear'; liveRows = null; liftBtns = null;
     var box = document.getElementById('live');
@@ -857,16 +927,21 @@ function adjShifted() {
          Math.abs(st.sr - FACTORY_SHIFT.rear) > 1e-6 || ucaMoved;
 }
 
+function extraValue(key, pose, base) {
+  if (key === SCRUB_KEY) return base ? scrubBaseOf(pose) : scrubOf(pose);
+  if (key === KP_OFFSET_KEY) return kpOffsetOf(pose);
+  return trailOf(pose);
+}
 function series() {
   if (SER) return SER;
   var n = 121, t = [], s = {};
   CURVES.forEach(function (c) { s[c[0]] = []; });
-  s[SCRUB_KEY] = [];
+  EXTRA_KEYS.forEach(function (k) { s[k] = []; });
   for (var i = 0; i < n; i++) {
     var p = wb.solve(LO_TH + (HI_TH - LO_TH) * i / (n - 1));
     t.push(p.travel - FAC);
     CURVES.forEach(function (c) { s[c[0]].push(p[c[0].slice(0, -4)]); });
-    s[SCRUB_KEY].push(scrubOf(p));
+    EXTRA_KEYS.forEach(function (k) { s[k].push(extraValue(k, p, false)); });
   }
   return (SER = { t: t, s: s });
 }
@@ -879,13 +954,13 @@ function baseSeries() {
   if (BASER) return BASER;
   var S = series(), n = 61, t = [], s = {}, i;
   CURVES.forEach(function (c) { s[c[0]] = []; });
-  s[SCRUB_KEY] = [];
+  EXTRA_KEYS.forEach(function (k) { s[k] = []; });
   for (i = 0; i < n; i++) {
     var rel = S.t[Math.round(i * (S.t.length - 1) / (n - 1))];
     var p = wbBase.solveWheelHeight(Z_SPEC + rel);
     t.push(rel);
     CURVES.forEach(function (c) { s[c[0]].push(p ? p[c[0].slice(0, -4)] : null); });
-    s[SCRUB_KEY].push(p ? scrubBaseOf(p) : null);
+    EXTRA_KEYS.forEach(function (k) { s[k].push(p ? extraValue(k, p, true) : null); });
   }
   return (BASER = { t: t, s: s });
 }
@@ -894,10 +969,11 @@ var CHARTS = null, RCHARTS = null;
 function chartKeys() { return VIEW_CURVES[st.view] || ['sai_deg']; }
 function buildCharts() {
   RCHARTS = null;
-  var keys = chartKeys(), box = document.getElementById('plots'), tri = keys.length === 3;
-  box.className = 'plots' + (tri ? ' tri' : '');
+  var keys = chartKeys(), n = keys.length, box = document.getElementById('plots');
+  var grid = n === 3 ? ' tri' : n === 4 ? ' quad' : '';
+  box.className = 'plots' + grid;
   box.innerHTML = keys.map(function (k, i) {
-    return '<div class="cell' + (tri ? (i === 2 ? ' full' : ' half') : '') + '">' +
+    return '<div class="cell' + (n === 3 ? (i === 2 ? ' full' : ' half') : '') + '">' +
       '<div class="ph">' + CURVE_NAME[k] + '</div>' +
       '<canvas></canvas><div class="spec"></div></div>';
   }).join('');
@@ -924,11 +1000,13 @@ function chart(cell, pose) {
   p2.setTransform(dpr, 0, 0, dpr, 0, 0);
   p2.clearRect(0, 0, w, h);
 
-  var S = series(), key = cell.key, isScrub = key === SCRUB_KEY, a = SPEC[key], yv = S.s[key];
-  var x0 = 38, x1 = w - 10, y0 = 12, y1 = h - 22;
+  var S = series(), key = cell.key, isScrub = key === SCRUB_KEY, isKpOff = key === KP_OFFSET_KEY,
+      isTrail = key === TRAIL_KEY, isGeo = isKpOff || isTrail, isMetric = isScrub || isGeo;
+  var a = SPEC[key], yv = S.s[key];
+  var x0 = isGeo ? 48 : 38, x1 = w - 10, y0 = 12, y1 = h - 22;
   var tx = Math.min(S.t[0], S.t[S.t.length - 1]), tX = Math.max(S.t[0], S.t[S.t.length - 1]);
-  var band = isScrub ? null : [a.target_deg - a.tol_deg, a.target_deg + a.tol_deg];
-  var ref = isScrub ? 0 : a.target_deg;
+  var band = isMetric ? null : [a.target_deg - a.tol_deg, a.target_deg + a.tol_deg];
+  var ref = isScrub ? 0 : isKpOff ? kpOffsetOf(AT_SPEC) : isTrail ? trailOf(AT_SPEC) : a.target_deg;
   var lo = Math.min.apply(null, yv), hi = Math.max.apply(null, yv);
   var base = baseSeries(), bi, bv;
   if (base) {
@@ -942,6 +1020,10 @@ function chart(cell, pose) {
     var span0 = hi - lo, pad0 = Math.max(span0 * .12, .5);
     lo = Math.min(lo, 0) - pad0;
     hi = Math.max(hi, 0) + pad0;
+  } else if (isGeo) {
+    lo = Math.min(lo, ref); hi = Math.max(hi, ref);
+    var span1 = hi - lo, pad1 = Math.max(span1 * .12, .3);
+    lo -= pad1; hi += pad1;
   } else {
     lo = Math.min(lo, band[0]) - Math.max((hi - lo) * .12, .05);
     hi = Math.max(hi, band[1]) + Math.max((hi - lo) * .12, .05);
@@ -949,18 +1031,18 @@ function chart(cell, pose) {
   var X = function (v) { return x0 + (v - tx) / ((tX - tx) || 1) * (x1 - x0); };
   var Y = function (v) { return y1 - (v - lo) / ((hi - lo) || 1) * (y1 - y0); };
 
-  if (!isScrub) {
+  if (!isMetric) {
     p2.fillStyle = fade(PAL.accent, .15);
     p2.fillRect(x0, Y(band[1]), x1 - x0, Y(band[0]) - Y(band[1]));
   }
-  p2.setLineDash([4, 4]); p2.strokeStyle = fade(isScrub ? PAL.alt : PAL.accent, isScrub ? .7 : .85); p2.lineWidth = 1;
+  p2.setLineDash([4, 4]); p2.strokeStyle = fade(isScrub ? PAL.alt : PAL.accent, isMetric ? .7 : .85); p2.lineWidth = 1;
   p2.beginPath(); p2.moveTo(x0, Y(ref)); p2.lineTo(x1, Y(ref)); p2.stroke();
   p2.setLineDash([]);
 
   p2.font = '9.5px system-ui'; p2.textAlign = 'right'; p2.textBaseline = 'middle';
   [hi, ref, lo].forEach(function (v) {
     p2.fillStyle = v === ref ? PAL.accent : fade(PAL.dim, .9);
-    p2.fillText(isScrub ? scrubTick(v) : v.toFixed(2) + '°', x0 - 5, Y(v));
+    p2.fillText(isScrub ? scrubTick(v) : isGeo ? mmTick(v) : v.toFixed(2) + '°', x0 - 5, Y(v));
   });
   p2.textBaseline = 'alphabetic';
   /* Two charts share one card, so the axis gets its unit once - on the end that has room for it. */
@@ -999,7 +1081,8 @@ function chart(cell, pose) {
   }
   p2.strokeStyle = isScrub ? PAL.alt : PAL.accent; p2.lineWidth = 2; p2.lineJoin = 'round'; p2.stroke();
 
-  var cur = isScrub ? scrubOf(pose) : pose[key.slice(0, -4)];
+  var cur = isScrub ? scrubOf(pose) : isKpOff ? kpOffsetOf(pose) : isTrail ? trailOf(pose)
+                                                 : pose[key.slice(0, -4)];
   var cx = X(pose.travel - FAC), cy = Y(cur);
   p2.setLineDash([2, 3]); p2.strokeStyle = fade(PAL.dim, .55);
   p2.beginPath(); p2.moveTo(cx, y0); p2.lineTo(cx, y1); p2.stroke(); p2.setLineDash([]);
@@ -1010,6 +1093,10 @@ function chart(cell, pose) {
   if (isScrub) {
     cell.spec.innerHTML = '<span><b>' + scrubText(cur) + '</b> <i>' + scrubWord(cur) + '</i></span>' +
       '<span>零位=原厂高度</span>';
+  } else if (isGeo) {
+    cell.spec.innerHTML = '<span><b>' + metricText(cur) + '</b> <i>' +
+      (isKpOff ? kpOffsetWord(cur) : trailWord(cur)) + '</i></span>' +
+      '<span>虚线=原厂高度</span>';
   } else {
     var d = cur - a.target_deg, inTol = Math.abs(d) <= a.tol_deg + 1e-9;
     cell.spec.innerHTML = '<span><b>' + cur.toFixed(2) + '°</b> <i>标准 ' + specText(a) + '</i></span>' +
@@ -1019,6 +1106,9 @@ function chart(cell, pose) {
 }
 function scrubTick(v) {
   return (Math.abs(v) < .05 ? '0' : (v > 0 ? '+' : '−') + Math.abs(v).toFixed(0)) + 'mm';
+}
+function mmTick(v) {
+  return (Math.abs(v) < .05 ? '0.0' : signed(v, 1)) + 'mm';
 }
 function specText(a) {
   return a.as_minutes ? Math.round(a.target_deg * 60) + '′ ± ' + Math.round(a.tol_deg * 60) + '′'
@@ -1614,6 +1704,11 @@ if (window.location.search.indexOf('dbg') >= 0) {
     scrub: function () { return scrubOf(wb.solve(st.th)); },
     scrubBase: function () { return scrubBaseOf(wbBase.solveWheelHeight(Z_SPEC + curRel())); },
     scrubSeries: function () { return series().s[SCRUB_KEY]; },
+    kingpinGround: kingpinGround,
+    kpOffset: function () { return kpOffsetOf(wb.solve(st.th)); },
+    trail: function () { return trailOf(wb.solve(st.th)); },
+    kpOffsetSeries: function () { return series().s[KP_OFFSET_KEY]; },
+    trailSeries: function () { return series().s[TRAIL_KEY]; },
     adj: ADJ ? {
       front: ADJ.front, rear: ADJ.rear,
       shifted: adjShifted,
