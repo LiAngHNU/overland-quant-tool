@@ -168,6 +168,15 @@ window.GEO_REAR = {
     -200.0,
     200.0
   ],
+  "original_travel_mm": {
+    "total": 217.0,
+    "upper": 106.6,
+    "lower": 110.4,
+    "range": [
+      -110.4,
+      106.6
+    ]
+  },
   "link_lengths_mm": {
     "link_ul": 307.02,
     "link_ll": 670.39,

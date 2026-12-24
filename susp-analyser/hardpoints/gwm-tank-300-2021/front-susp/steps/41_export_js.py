@@ -31,6 +31,27 @@ geo = {
     # best match the service spec under equal weights. Lift is measured from here.
     'align': kn['align'],
     'factory_travel_mm': round(float(kn['spec_pose']['travel_mm']), 2),
+    # Factory wheel travel from the scanned bump-stop stack and the 205 mm total stroke:
+    #  * Damper (悬架_减振器.stl + 下垫片 + 限位块 + 上垫片 + 支柱底座壳体 + 上安装座):
+    #    the body guide lip (t=-39.6) first meets the lower spring washer at 81.44 mm of
+    #    compression (L=431.90), then the bump elastomer crushes 7.98 mm until the lower-washer
+    #    boss (t=44.8) lands on the upper sleeve flange (t=52.75, clamped to the mount):
+    #    89.42 mm of rod travel, i.e. solid at L=513.34-89.42=423.92 mm eye-to-eye. The
+    #    Ø16->Ø12 rod step is not a stop. At that point the wheel is +178.97 mm above the
+    #    scan pose, rel +225.7 mm from the alignment-fit factory pose - beyond the 205 mm
+    #    total, so the damper's own bump stop never binds first.
+    #  * Frame-mounted lower-arm bump stop (悬架_下控制臂_限位块.stl): the arm contacts it at
+    #    theta=-8.34 deg (19.35 mm clearance in the scan pose), i.e. +55.24 mm of wheel travel
+    #    from the scan pose = +101.99 mm rel from the factory pose, at L=484.81 mm. That is
+    #    the binding compression limit; 205 mm total then leaves 103.01 mm of droop, which
+    #    ends 2.6 mm inside the wishbone loop closure (-105.61 mm). The split 102.0/103.0
+    #    (49.7/50.3) matches the rear 106.6/110.4 and puts the factory pose at the midpoint
+    #    of the physical range (+55.24 to -149.76 mm of travel from the scan).
+    'original_travel_mm': {'total': 205.0, 'upper': 102.0, 'lower': 103.0,
+                           'range': [-103.0, 102.0]},
+    'bump_stop': {'theta_deg': -8.34, 'travel_mm': 55.24, 'rel_mm': 101.99,
+                  'shock_length_mm': 484.81, 'clearance_mm': 19.35},
+    'damper_limits_mm': {'scanned': 513.34, 'first_contact': 431.90, 'solid': 423.92},
     'lift_range_mm': kn['lift_range_mm'],
     'lifts': kn['lifts'],
     'caster_gradient_deg_per_25mm': kn['caster_gradient_deg_per_25mm'],

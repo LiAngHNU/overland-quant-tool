@@ -35,6 +35,7 @@ PARTS_OUT = [
     ('link_ur',  15.0, 'upper right link'),
     ('link_lr',  15.0, 'lower right link'),
     ('panhard',  15.0, 'panhard rod, cross-car'),
+    ('bumpstop', 26.0, 'axle bump stop, frame-mounted'),
 ]
 DEV_LIMIT_MM = 4.5
 

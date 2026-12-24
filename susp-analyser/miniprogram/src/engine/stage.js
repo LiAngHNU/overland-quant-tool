@@ -84,6 +84,7 @@ function Stage(o) {
   this.ctx = o.ctx;
   this.FAC = G.factory_travel_mm;
   this.SPEC = G.align;
+  this.STOCK = (G.original_travel_mm && G.original_travel_mm.range) || [-103.0, 102.0];
   this.RAIL = TH.LAYOUT.rail;
   this.INSET = TH.LAYOUT.inset;
   this.REAR_RAIL = REAR_RAIL;
@@ -128,6 +129,7 @@ function Stage(o) {
   if (GR && o.SolidAxle) {
     this.axle = new o.SolidAxle(GR);
     this.RANGE = GR.travel_range_mm;
+    this.RSTOCK = (GR.original_travel_mm && GR.original_travel_mm.range) || [-110.4, 106.6];
     this.REF = GR.reference;
     this.RSPEC = GR.align || {};
   }
@@ -178,10 +180,13 @@ P._domain = function () {
   this.W0 = W0;
   var EW = [wb.solve(W0[0]).travel - this.FAC, wb.solve(W0[1]).travel - this.FAC];
   this.MECH_DROP = Math.min(EW[0], EW[1]);
-  var solid = wb.solveShockLength(this.M3D.DAMPER.solid_mm) || at;
-  this.BUMP_STOP = solid.travel - this.FAC;
+  /* The lower arm meets the frame-mounted bump stop at G.bump_stop.rel_mm; the damper's own
+     solid length (423.92 mm eye-to-eye = +225.7 mm) is well beyond the 205 mm total and only
+     acts as a backup. Fall back to it when the bump stop was not exported. */
+  this.BUMP_STOP = this.G.bump_stop ? this.G.bump_stop.rel_mm
+    : (wb.solveShockLength(this.M3D.DAMPER.solid_mm) || at).travel - this.FAC;
   this.REL_DROP = this.MECH_DROP + .1;
-  this.REL_BUMP = this.BUMP_STOP - .1;
+  this.REL_BUMP = Math.max(this.BUMP_STOP - .1, this.STOCK[1]);
 
   var d = this.poseAtRel(this.REL_DROP), b = this.poseAtRel(this.REL_BUMP);
   this.LO_TH = Math.min(d.theta, b.theta);
@@ -1063,6 +1068,14 @@ P.rail = function (pose, pills) {
     this.seg([g.x - 6, py], [g.x - 15, py], this.fade(P.accent, .55), 1.6);
     this.pill(pills[i]);
   }
+  /* factory travel limits: the upper line is the frame bump-stop contact, the 205 mm total
+     stroke puts the droop limit at the lower line */
+  for (i = 0; i < this.STOCK.length; i++) {
+    var lv = this.STOCK[i];
+    if (lv < this.REL_DROP || lv > this.REL_BUMP) continue;
+    var ly = this.relY(g, lv);
+    this.seg([g.x - 13, ly], [g.x + 13, ly], this.fade(P.bad, .95), 2.4);
+  }
   /* the two ends, since the numbers alone do not say why the thumb stops */
   this.seg([g.x - 7, g.top], [g.x + 7, g.top], this.fade(P.bad, .6), 2);
   this.seg([g.x - 7, g.bot], [g.x + 7, g.bot], this.fade(P.dim, .55), 2);
@@ -1123,6 +1136,13 @@ P.rearRail = function (side, t, title, col) {
   for (var py = 0; py < this.PRESETS.length; py++) {
     var yy = this.rrelY(g, this.PRESETS[py].rel);
     this.seg([g.x - sgn * 6, yy], [g.x - sgn * 15, yy], this.fade(col, .55), 1.6);
+  }
+  /* factory travel limits: the damper going solid above, the 217 mm total stroke for droop */
+  for (var li = 0; li < this.RSTOCK.length; li++) {
+    var lv = this.RSTOCK[li];
+    if (lv < this.RANGE[0] || lv > this.RANGE[1]) continue;
+    var ly = this.rrelY(g, lv);
+    this.seg([g.x - 13, ly], [g.x + 13, ly], this.fade(this.PAL.bad, .95), 2.4);
   }
   this.seg([g.x - 7, g.top], [g.x + 7, g.top], this.fade(this.PAL.bad, .6), 2);
   this.seg([g.x - 7, g.bot], [g.x + 7, g.bot], this.fade(this.PAL.dim, .55), 2);

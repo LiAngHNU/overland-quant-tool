@@ -23,6 +23,11 @@ var wbBase = wb;                    // factory-mount solver, kept for the faint 
 var axle = new window.SolidAxle(GR);
 var RANGE = GR.travel_range_mm, REF = GR.reference;
 var FAC = G.factory_travel_mm, SPEC = G.align, R_SPEC = GR.align || {};
+/* Factory wheel travel between the frame bump-stop contact and the droop limit set by the
+   205 mm total stroke: +102.0 / -103.0 mm front; rear metal-to-metal at 403.6 mm gives
+   +106.6 mm and -110.4 mm of droop from its 217 mm total. */
+var STOCK = (G.original_travel_mm && G.original_travel_mm.range) || [-103.0, 102.0];
+var RSTOCK = (GR.original_travel_mm && GR.original_travel_mm.range) || [-110.4, 106.6];
 /* Anti-dive / anti-squat are quoted against a nominal CG height and the scanned wheelbase; the
    CG height is an estimate, not a scanned hardpoint, so the help text states the assumption. */
 var CG_HEIGHT_MM = 800, RC_SPAN_MM = 400;
@@ -31,9 +36,11 @@ var WB_MM = (GR.reference && GR.reference.axle_centre && GR.reference.axle_centr
 /* The rail is a wheel-height scale, so its ends are the two limits that genuinely bind:
  *  - droop: the mechanism itself closes at about -106 mm (601 mm eye-to-eye) - the wishbone
  *    loop, not the damper;
- *  - bump: the damper goes solid at 435 mm eye-to-eye, which is +202 mm of wheel height.
+ *  - bump: the lower arm meets the frame-mounted bump stop at +102.0 mm of wheel height
+ *    (geometry.js bump_stop). The damper's own stack goes solid at 423.92 mm eye-to-eye, which
+ *    is +225.7 mm - well outside the 205 mm total stroke, so it is only a backup.
  * Every height in between solves, which is what stops the drag stalling mid-gesture.
- * See mesh3d.js DAMPER for how the 435 comes out of 悬架_减振器.stl. */
+ * See mesh3d.js DAMPER for how the 423.92 comes out of the scanned parts. */
 var Z_SPEC = G.spec_pose.wheel_centre[2];
 var AT_SPEC = wb.solveWheelHeight(Z_SPEC) || wb.solve(0);
 var AT_BASE = AT_SPEC;              // factory-mount pose at factory height, for the datum lines
@@ -41,8 +48,9 @@ function poseAtRel(r) { return wb.solveWheelHeight(Z_SPEC + r) || null; }
 
 var W0 = wb.angleWindow(), EW = [wb.solve(W0[0]).travel - FAC, wb.solve(W0[1]).travel - FAC];
 var MECH_DROP = Math.min(EW[0], EW[1]);               // the loop binds here
-var BUMP_STOP = (wb.solveShockLength(M3D.DAMPER.solid_mm) || AT_SPEC).travel - FAC;
-var REL_DROP = MECH_DROP + .1, REL_BUMP = BUMP_STOP - .1;
+var BUMP_STOP = G.bump_stop ? G.bump_stop.rel_mm
+  : (wb.solveShockLength(M3D.DAMPER.solid_mm) || AT_SPEC).travel - FAC;
+var REL_DROP = MECH_DROP + .1, REL_BUMP = Math.max(BUMP_STOP - .1, STOCK[1]);
 var AT_DROP = poseAtRel(REL_DROP), AT_BUMP = poseAtRel(REL_BUMP);
 var LO_TH = Math.min(AT_DROP.theta, AT_BUMP.theta), HI_TH = Math.max(AT_DROP.theta, AT_BUMP.theta);
 
@@ -788,6 +796,13 @@ function rail(pose) {
     var py = relY(g, PRESETS[i].rel);
     seg([g.x - 6, py], [g.x - 15, py], fade(PAL.accent, .55), 1.6);
   }
+  /* factory travel limits: the upper line is the frame bump-stop contact, the 205 mm total
+     stroke puts the droop limit at the lower line */
+  STOCK.forEach(function (v) {
+    if (v < REL_DROP || v > REL_BUMP) return;
+    var ly = relY(g, v);
+    seg([g.x - 13, ly], [g.x + 13, ly], fade(PAL.bad, .95), 2.4);
+  });
   /* the two ends, since the numbers alone do not say why the thumb stops */
   seg([g.x - 7, g.top], [g.x + 7, g.top], fade(PAL.bad, .6), 2);
   seg([g.x - 7, g.bot], [g.x + 7, g.bot], fade(PAL.dim, .55), 2);
@@ -892,6 +907,12 @@ function rearRail(side, t, title, col) {
     var yy = rrelY(g, PRESETS[py].rel);
     seg([g.x - sgn * 6, yy], [g.x - sgn * 15, yy], fade(col, .55), 1.6);
   }
+  /* factory travel limits: the damper going solid above, the 217 mm total stroke for droop */
+  RSTOCK.forEach(function (v) {
+    if (v < RANGE[0] || v > RANGE[1]) return;
+    var ly = rrelY(g, v);
+    seg([g.x - 13, ly], [g.x + 13, ly], fade(PAL.bad, .95), 2.4);
+  });
   seg([g.x - 7, g.top], [g.x + 7, g.top], fade(PAL.bad, .6), 2);
   seg([g.x - 7, g.bot], [g.x + 7, g.bot], fade(PAL.dim, .55), 2);
   ctx.beginPath(); ctx.arc(g.x, yc, THUMB_R, 0, 6.2832);
@@ -1290,6 +1311,11 @@ function chart(cell, pose) {
   var X = function (v) { return x0 + (v - tx) / ((tX - tx) || 1) * (x1 - x0); };
   var Y = function (v) { return y1 - (v - lo) / ((hi - lo) || 1) * (y1 - y0); };
 
+  var sLo = Math.max(tx, STOCK[0]), sHi = Math.min(tX, STOCK[1]);
+  if (sHi > sLo) {
+    p2.fillStyle = fade(PAL.dim, .12);
+    p2.fillRect(X(sLo), y0, X(sHi) - X(sLo), y1 - y0);
+  }
   if (!isMetric) {
     p2.fillStyle = fade(PAL.accent, .15);
     p2.fillRect(x0, Y(band[1]), x1 - x0, Y(band[0]) - Y(band[1]));
@@ -1505,6 +1531,15 @@ function rearChart(cell, pose) {
   var X = function (v) { return x0 + (v - xs[0]) / (xs[xs.length - 1] - xs[0]) * (x1 - x0); };
   var Y = function (v) { return y1 - (v - lo) / ((hi - lo) || 1) * (y1 - y0); };
 
+  /* Original travel range: pure-heave charts use the travel axis directly; roll charts sweep
+     tL = diff/2, tR = -diff/2, so both wheels stay inside the range up to |diff| = 2 * upper. */
+  var stockX = isHeave ? RSTOCK :
+    [Math.max(2 * RSTOCK[0], -2 * RSTOCK[1]), Math.min(2 * RSTOCK[1], -2 * RSTOCK[0])];
+  var sxLo = Math.max(xs[0], stockX[0]), sxHi = Math.min(xs[xs.length - 1], stockX[1]);
+  if (sxHi > sxLo) {
+    p2.fillStyle = fade(PAL.dim, .12);
+    p2.fillRect(X(sxLo), y0, X(sxHi) - X(sxLo), y1 - y0);
+  }
   if (!isHeave) {
     p2.fillStyle = fade(PAL.accent, .15);
     p2.fillRect(x0, Y(band[1]), x1 - x0, Y(band[0]) - Y(band[1]));
@@ -1637,8 +1672,9 @@ function rebuild() {
   W0 = wb.angleWindow();
   EW = [wb.solve(W0[0]).travel - FAC, wb.solve(W0[1]).travel - FAC];
   MECH_DROP = Math.min(EW[0], EW[1]);
-  BUMP_STOP = (wb.solveShockLength(M3D.DAMPER.solid_mm) || AT_SPEC).travel - FAC;
-  REL_DROP = MECH_DROP + .1; REL_BUMP = BUMP_STOP - .1;
+  BUMP_STOP = G.bump_stop ? G.bump_stop.rel_mm
+    : (wb.solveShockLength(M3D.DAMPER.solid_mm) || AT_SPEC).travel - FAC;
+  REL_DROP = MECH_DROP + .1; REL_BUMP = Math.max(BUMP_STOP - .1, STOCK[1]);
   AT_DROP = poseAtRel(REL_DROP); AT_BUMP = poseAtRel(REL_BUMP);
   LO_TH = Math.min(AT_DROP.theta, AT_BUMP.theta);
   HI_TH = Math.max(AT_DROP.theta, AT_BUMP.theta);
@@ -2058,7 +2094,7 @@ if (window.location.search.indexOf('dbg') >= 0) {
     tyreMid: tyreMid, contact: contact,
     railGeom: railGeom, relY: relY, yToRel: yToRel, thumbR: THUMB_R, railWidth: RAIL,
     rel: function () { return wb.solve(st.th).travel - FAC; },
-    domain: [REL_DROP, REL_BUMP], stroke: [MECH_DROP, BUMP_STOP], presets: PRESETS,
+    domain: [REL_DROP, REL_BUMP], stroke: [MECH_DROP, BUMP_STOP], presets: PRESETS, stock: STOCK,
     et: ET, views: VIEWS,
     scrub: function () { return scrubOf(wb.solve(st.th)); },
     scrubBase: function () { return scrubBaseOf(wbBase.solveWheelHeight(Z_SPEC + curRel())); },
@@ -2098,7 +2134,8 @@ if (window.location.search.indexOf('dbg') >= 0) {
     },
     susp: function () { return st.susp; }, setSusp: setSusp,
     rear: { solver: axle, G: GR, MESH: MR, views: REAR_VIEWS, range: RANGE, reference: REF,
-            align: R_SPEC, presets: PRESETS, railWidth: REAR_RAIL, railGeom: rearRailGeom, relY: rrelY,
+            align: R_SPEC, presets: PRESETS, stock: RSTOCK, railWidth: REAR_RAIL,
+            railGeom: rearRailGeom, relY: rrelY,
             yToRel: ryToRel, liftRows: rearLiftRows,
             t: function () { return { L: st.tL, R: st.tR }; },
             pose: function () { return axle.solve(st.tL, st.tR); },

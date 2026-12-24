@@ -164,6 +164,27 @@ window.GEO = {
     }
   },
   "factory_travel_mm": -46.75,
+  "original_travel_mm": {
+    "total": 205.0,
+    "upper": 102.0,
+    "lower": 103.0,
+    "range": [
+      -103.0,
+      102.0
+    ]
+  },
+  "bump_stop": {
+    "theta_deg": -8.34,
+    "travel_mm": 55.24,
+    "rel_mm": 101.99,
+    "shock_length_mm": 484.81,
+    "clearance_mm": 19.35
+  },
+  "damper_limits_mm": {
+    "scanned": 513.34,
+    "first_contact": 431.9,
+    "solid": 423.92
+  },
   "lift_range_mm": [
     -273.1,
     105.6

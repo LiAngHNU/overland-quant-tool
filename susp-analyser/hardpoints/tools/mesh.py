@@ -14,6 +14,7 @@ PARTS_FRONT = {
     'chassis':  '悬架_底盘_安装基准.stl',
     'uca':      '悬架_上控制臂.stl',
     'lca':      '悬架_下控制臂.stl',
+    'bumpstop': '悬架_下控制臂_限位块.stl',
     'shock':    '悬架_减振器.stl',
     'shockbrk': '悬架_减振器安装支座.stl',
     'strut':    '悬架_减振器总成.stl',

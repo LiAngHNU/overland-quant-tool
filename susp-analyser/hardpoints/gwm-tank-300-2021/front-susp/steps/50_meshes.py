@@ -34,6 +34,7 @@ PARTS_OUT = [
     ('knuckle',  11.0, 'carries both ball-joint sockets, i.e. the kingpin'),
     ('lca',      13.0, 'lower arm, both bushing eyes stay open'),
     ('uca',      11.0, 'upper arm'),
+    ('bumpstop', 16.0, 'lower-arm bump stop, frame-mounted'),
 ]
 DEV_LIMIT_MM = 3.4
 

@@ -35,6 +35,18 @@
     return new Uint8Array(Buffer.from(b64, 'base64'));
   }
 
+  /** Mirror a shell across the car's centre plane, swapping winding so faces still wind alike. */
+  function mirrorY(sh) {
+    var V = new Float32Array(sh.V.length), F = new Uint16Array(sh.F.length), i;
+    for (i = 0; i < V.length; i += 3) {
+      V[i] = sh.V[i]; V[i + 1] = -sh.V[i + 1]; V[i + 2] = sh.V[i + 2];
+    }
+    for (i = 0; i < F.length; i += 3) {
+      F[i] = sh.F[i]; F[i + 1] = sh.F[i + 2]; F[i + 2] = sh.F[i + 1];
+    }
+    return { V: V, F: F, N: faceNormals(V, F) };
+  }
+
   /** meshes.js payload: int16 vertices against an origin, then uint16 triplets. */
   function decode(p) {
     var b = bytesOf(p.blob), nv = p.nverts, nt = p.ntri;
@@ -188,26 +200,34 @@
    * the eye axis. Read from the LOWER eye, at the scanned 513.34 mm eye-to-eye:
    *
    *   0-33    lower eye and boss,            Ø~21 stud
-   *   93-395  outer body,                    Ø~48          (guide mouth at 395)
+   *   93-399  outer body,                    Ø~48          (guide lip at 399)
    *   233-273 spring-seat collar on the body, Ø~54
-   *   395-473 exposed rod,                   Ø~16
-   *   473-486 stem into the upper eye,       Ø~12
+   *   399-470 exposed rod,                   Ø~16
+   *   470-486 stem into the upper eye,       Ø~12
    *   486-513 upper eye,                     Ø~11 bore
    *
-   * The body is anchored on the lower mount, so compressing only ever buries more rod in the
-   * guide: the tube goes solid when the mouth at 395 reaches the Ø16->Ø12 shoulder 40 mm under
-   * the upper eye, i.e. at 395 + 40 = 435 mm eye-to-eye. That is 78 mm in from the scanned
-   * pose, and it is the bump limit the rail uses. Going the other way, nothing in the damper
-   * stops the rod pulling out - droop is limited by the wishbone loop, which binds at 601.6 mm.
+   * The body is anchored on the lower mount, so compressing buries more rod in the guide and
+   * lifts the guide lip toward the upper mount stack (悬架_减振器_支柱底座壳体.stl + 上安装座
+   * + 上垫片, with 下垫片, the 限位块 elastomer and its sleeve clamped under them). Measured
+   * along the rod axis, the body lip first meets the lower spring washer after 81.44 mm of
+   * compression (L = 431.90 mm), then the elastomer crushes another 7.98 mm until the
+   * lower-washer boss lands on the upper sleeve flange - metal-to-metal at 89.42 mm of rod
+   * travel, i.e. 513.34 - 89.42 = 423.92 mm eye-to-eye. The Ø16->Ø12 rod step is not a stop.
+   * On the wheel this solid point sits at +179 mm above the scan pose, beyond the 205 mm total
+   * stroke; the binding compression limit is the frame-mounted lower-arm bump stop, which the
+   * arm meets at +55.24 mm of wheel travel (+101.99 mm from factory height). The damper's own
+   * stop is therefore a backup, and its rail limit is the arm stop. Going the other way,
+   * nothing in the damper stops the rod pulling out - droop is limited by the wishbone loop,
+   * which binds at 601.6 mm.
    *
    * Two annular pans stand off the tube: the coil spring's seats. The spring itself is
    * deliberately absent - a helix that changes pitch *and* radius while staying occlusion
    * correct costs more triangles than the entire scanned assembly to show nothing the readouts
    * do not already give. The row count is fixed, so between frames only vertices move.
    */
-  var DAMPER = { bossR: 26, bossT: 32, neckR: 12, neckT: 93, bodyR: 25, bodyT: 395,
-    collarR: 29, rodR: 8, eyeR: 15, seatLow: 253, seatUp: 70, shoulder: 40,
-    seatLowR: 62, seatUpR: 54, seatT: 8, solid_mm: 435, scanned_mm: 513.34 };
+  var DAMPER = { bossR: 26, bossT: 32, neckR: 12, neckT: 93, bodyR: 25, bodyT: 399,
+    collarR: 29, rodR: 8, eyeR: 15, seatLow: 253, seatUp: 70, shoulder: 43.2,
+    seatLowR: 62, seatUpR: 54, seatT: 8, solid_mm: 423.92, scanned_mm: 513.34 };
 
   /** L is eye-to-eye; solid_mm is the shortest length the front damper physically reaches.
       The live axle's dampers can go shorter than that, so below it the whole profile scales
@@ -469,10 +489,10 @@
   var WORLD = { M: ID3, T: [0, 0, 0] };
 
   /**
-   * Eye-to-eye limits the drawn tube can honestly reach. 435 is bodyT + shoulder, where the guide
-   * mouth meets the Ø16->Ø12 step; 602 is past the rod's usefulness and just under where the
-   * wishbone loop closes (601.6 mm). The mechanism's reachable window is wider than this on the
-   * bump side (+273 mm of wheel travel), so a viewer that spans the loop has to clamp on 435.
+   * Eye-to-eye limits the drawn tube can honestly reach. 423.92 is the measured solid length
+   * (body lip on the upper bump-stop sleeve); 602 is just under where the wishbone loop closes
+   * (601.6 mm). The rail itself stops earlier on both sides (frame bump stop and loop bind), so
+   * this only clamps poses forced past them.
    */
   var STROKE = { min: DAMPER.solid_mm, max: 602 };
 
@@ -611,6 +631,7 @@
     f += pt.add(this.parts.knuckle, P.knuckle, view, this.metal, thr);
     f += pt.add(this.parts.lca, P.lca, view, this.metal, thr);
     f += pt.add(this.parts.uca, P.uca, view, this.metal, thr);
+    if (this.parts.bumpstop) f += pt.add(this.parts.bumpstop, WORLD, view, this.metal, thr);
     if (!hideWheels) {
       f += pt.add(this.tyre.tyre, P.wheel, view, this.rubber, thr);
       f += pt.add(this.tyre.spokes, P.wheel, view, this.metal, thr);
@@ -639,6 +660,7 @@
       L: tyreShell({ wheel_centre: GEO.wheel_L, spin_axis: GEO.spin_axis }, MESH.wheel),
       R: tyreShell({ wheel_centre: GEO.wheel_R, spin_axis: GEO.spin_axis }, MESH.wheel)
     };
+    this.bumpR = this.parts.bumpstop ? mirrorY(this.parts.bumpstop) : null;
     this.damperL = {}; this.damperR = {};
     this.segs = opt.segs || 22;
     this.painter = new Painter(opt.cap || 50000);
@@ -677,6 +699,10 @@
     f += pt.add(this.parts.link_ur, this.linkPose('ur', pose), view, this.metal, thr);
     f += pt.add(this.parts.link_lr, this.linkPose('lr', pose), view, this.metal, thr);
     f += pt.add(this.parts.panhard, this.linkPose('panhard', pose), view, this.metal, thr);
+    if (this.parts.bumpstop) {
+      f += pt.add(this.parts.bumpstop, WORLD, view, this.metal, thr);
+      f += pt.add(this.bumpR, WORLD, view, this.metal, thr);
+    }
     if (!hideWheels) {
       f += pt.add(this.wheels.L.tyre, A, view, this.rubber, thr);
       f += pt.add(this.wheels.L.spokes, A, view, this.metal, thr);

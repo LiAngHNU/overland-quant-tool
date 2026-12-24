@@ -44,6 +44,13 @@ geo = {
     'spin_axis': [round(float(v), 5) for v in s.s0],
     'tyre_radius_mm': hp['derived']['tyre_radius_mm'],
     'travel_range_mm': kn['travel_range_mm'],
+    # Factory wheel travel between the damper's metal-to-metal stops, measured from
+    # 悬架_减振器.stl (493.64 mm eye-to-eye): the upper spring-seat flange underside is at
+    # t=450.95 and the body's top shoulder at t=360.91, leaving 90.04 mm of rod travel, so
+    # L_min = 493.64 - 90.04 = 403.60 mm. The 217 mm total then leaves 110.4 mm of droop below
+    # factory height (full extension lines the rod tip up with the body top at L~589 mm).
+    'original_travel_mm': {'total': 217.0, 'upper': 106.6, 'lower': 110.4,
+                           'range': [-110.4, 106.6]},
     'link_lengths_mm': kn['link_lengths_mm'],
     'shock_closed_mm': kn['shock_closed_mm'],
     'vehicle': {'model': '坦克300', 'years': [{'id': '2021', 'name': '2021款 燃油'}]},

@@ -370,6 +370,12 @@ C.one = function (cell, key, pose, x, w, oy, oh) {
   c.fillStyle = P.txt;
   c.fillText(NAME[key] || '', 0, 17);
   this.helpBtn(c, key, w, x, oy);
+  var stock = st.STOCK || [-103.0, 102.0];
+  var sLo = Math.max(tx, stock[0]), sHi = Math.min(tX, stock[1]);
+  if (sHi > sLo) {
+    c.fillStyle = st.fade(P.dim, .12);
+    c.fillRect(X(sLo), y0, X(sHi) - X(sLo), y1 - y0);
+  }
   if (!isMetric) {
     c.fillStyle = st.fade(P.accent, .15);
     c.fillRect(x0, Y(band[1]), x1 - x0, Y(band[0]) - Y(band[1]));
@@ -539,6 +545,16 @@ C.rearOne = function (cell, key, pose, x, w) {
   var X = function (v) { return x0 + (v - xs[0]) / (xs[xs.length - 1] - xs[0]) * (x1 - x0); };
   var Y = function (v) { return y1 - (v - lo) / (hi - lo) * (y1 - y0); };
 
+  /* Original travel range: pure-heave charts use the travel axis; roll charts sweep
+     tL = diff/2, tR = -diff/2, so both wheels stay inside the range up to |diff| = 2 * upper. */
+  var rstock = st.RSTOCK || [-110.4, 106.6];
+  var stockX = isHeave ? rstock :
+    [Math.max(2 * rstock[0], -2 * rstock[1]), Math.min(2 * rstock[1], -2 * rstock[0])];
+  var sxLo = Math.max(xs[0], stockX[0]), sxHi = Math.min(xs[xs.length - 1], stockX[1]);
+  if (sxHi > sxLo) {
+    c.fillStyle = st.fade(P.dim, .12);
+    c.fillRect(X(sxLo), y0, X(sxHi) - X(sxLo), y1 - y0);
+  }
   if (!isHeave) {
     c.fillStyle = st.fade(P.accent, .15);
     c.fillRect(x0, Y(band[1]), x1 - x0, Y(band[0]) - Y(band[1]));
