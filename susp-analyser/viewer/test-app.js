@@ -264,6 +264,9 @@ console.log('      booted and painted in ' + A.ms + ' ms');
 ok(true, 'app.html boots without throwing');
 
 const GEO = A.sb.GEO, ACCENT = themeVars('gold')['--accent'];
+const BAD_RGBA = 'rgba(' + themeVars('gold')['--bad'].replace('#', '').match(/../g)
+  .map((x) => parseInt(x, 16)).join(',') + ',0.95)';
+const STOCK_FILL = /,0\.12\)$/;
 const ops = A.stage.rec.ops;
 const bad = A.stage.rec.bad.concat(A.soft.rec.bad,
   [].concat.apply([], A.plots.map((c) => c.rec.bad)));
@@ -314,13 +317,15 @@ ok(g.bot - g.top > SIZE.h * 0.8, 'the track runs ' + (g.bot - g.top).toFixed(0) 
   SIZE.h + ' px stage, not a band inside it');
 ok(pxmm / APP.cam().px > 2, 'the rail is ' + pxmm.toFixed(2) + ' px/mm against the model\'s ' +
   APP.cam().px.toFixed(2) + ', so the finger gets the whole card for the travel');
-ok(APP.domain[1] > 190 && APP.domain[0] < -100, 'the scale spans +' + APP.domain[1].toFixed(1) +
+ok(APP.domain[1] > 101.9 && APP.domain[1] < 102.1 && APP.domain[0] < -100,
+  'the scale spans +' + APP.domain[1].toFixed(1) +
   ' mm of bump to ' + APP.domain[0].toFixed(1) + ' mm of droop');
-ok(APP.stroke[1] > 190, 'the ceiling is the damper going solid at ' + APP.stroke[1].toFixed(1) +
-  ' mm, not the old guessed 82');
+ok(APP.stroke[1] > 101.9 && APP.stroke[1] < 102.1,
+  'the ceiling is the lower arm on the frame bump stop at ' + APP.stroke[1].toFixed(1) +
+  ' mm of wheel height (the damper itself goes solid at 423.9 mm eye-to-eye, +225.7 mm)');
 
 const grad = ops.filter((o) => o.type === 'text' && /^[+−]\d{2,3}$/.test(o.text));
-ok(grad.length >= 5, 'the rail is numbered every 50 mm: ' + grad.map((t) => t.text).join(' '));
+ok(grad.length >= 4, 'the rail is numbered every 50 mm: ' + grad.map((t) => t.text).join(' '));
 ok(!ops.some((o) => o.type === 'text' && /^−0/.test(o.text)), 'no label anywhere prints −0');
 if (thumb && grad.length) {
   const hi = grad.filter((t) => t.text === '+100')[0];
@@ -342,6 +347,17 @@ ok(!ops.some((o) => o.type === 'text' && /^(原厂|[\d.]+″)$/.test(o.text)),
   'the rail no longer draws them itself - they are DOM buttons now');
 const legs = ops.filter((o) => o.type === 'stroke' && o.dash && o.dash.join() === '1,3');
 ok(legs.length === 0, 'no leader ties the thumb to the wheel centre any more - the scales differ');
+
+/* factory travel limits: +102.0 mm to the frame bump-stop contact, -103.0 mm of droop from the 205 mm total */
+ok(Array.isArray(APP.stock) && Math.abs(APP.stock[0] + 103.0) < 1e-9 &&
+   Math.abs(APP.stock[1] - 102.0) < 1e-9 && Math.abs(APP.stock[1] - APP.stock[0] - 205) < 1e-9,
+  'front original travel is +102.0 / -103.0 mm (205 mm total)');
+ok(APP.stock.every((v) => {
+  const y = APP.relY(g, v);
+  return ops.some((o) => o.type === 'stroke' && o.style === BAD_RGBA && o.path.length === 2 &&
+    Math.abs(o.path[0].y - y) < .01 && Math.abs(o.path[1].y - y) < .01 &&
+    Math.min(o.path[0].x, o.path[1].x) <= g.x - 13 && Math.max(o.path[0].x, o.path[1].x) >= g.x + 13);
+}), 'the front rail marks both factory travel limits with red horizontal lines');
 
 /* ET +36 puts the rubber, and the footprint under it, inboard of the hub the scan measured */
 near(APP.et, 36, 0, 'the viewer carries the factory ET of +36');
@@ -391,8 +407,8 @@ C.presets.forEach(function (p, i) {
   const y = C.relY(cg, C.domain[1] + 30);            // shove the finger past the top of the scale
   B.stage.fire('pointerdown', { pointerId: 1, clientX: cg.x, clientY: y });
   B.stage.fire('pointermove', { pointerId: 1, clientX: cg.x, clientY: y - 20 });
-  ok(Math.abs(C.rel() - C.domain[1]) < .6 && C.rel() <= C.stroke[1],
-    'the rail stops at the damper solid point, ' + C.rel().toFixed(1) + ' mm of ' +
+  ok(Math.abs(C.rel() - C.domain[1]) < .6 && C.rel() - C.stroke[1] < .05,
+    'the rail stops at the frame bump stop, ' + C.rel().toFixed(1) + ' mm of ' +
     C.stroke[1].toFixed(1));
 })();
 ok(!B.byId('hint') && !B.byId('read') && !B.byId('len') && !B.byId('scrub') &&
@@ -513,11 +529,15 @@ A.plots.forEach(function (c, i) {
   const isRatio = key === 'motion_ratio', isRoll = key === 'roll_center_mm';
   const isGeo = key === 'kp_offset_mm' || key === 'trail_mm';
   const isMetric = isScrub || isGeo || isRatio || isRoll;
+  const fills = o.filter((x) => x.type === 'fillRect');
+  const stockFill = fills.filter((x) => STOCK_FILL.test(x.style));
+  ok(stockFill.length === 1 && stockFill[0].h > 0 && stockFill[0].w > 40,
+    key + ': original travel range is shaded grey (' + (stockFill[0] && stockFill[0].w.toFixed(1)) + ' px)');
   if (!isMetric) {
-    const band = o.filter((x) => x.type === 'fillRect')[0];
+    const band = fills.filter((x) => !STOCK_FILL.test(x.style))[0];
     ok(!!band && band.h > 0, key + ': tolerance band is a ' + (band && band.h.toFixed(1)) + ' px fillRect');
   } else {
-    ok(!o.some((x) => x.type === 'fillRect'), key + ': there is no tolerance band on the metric curve');
+    ok(fills.length === 1, key + ': there is no tolerance band on the metric curve');
     const ref = o.filter((x) => x.type === 'stroke' && x.dash && x.dash.join() === '4,4' &&
       x.path.length === 2);
     ok(ref.length >= 1, key + ': the datum line is drawn dashed');
@@ -662,8 +682,8 @@ A.plots.forEach(function (c, i) {
   const kpS = U.kpOffsetSeries(), trS = U.trailSeries();
   ok(kpS.length === 121 && trS.length === 121,
     'both kingpin series cover the full 121-point travel sweep');
-  ok(Math.min.apply(null, kpS) < -16.5 && Math.max.apply(null, kpS) < -15.9 &&
-     Math.min.apply(null, trS) < 0 && Math.max.apply(null, trS) > 60,
+  ok(Math.min.apply(null, kpS) < -16.2 && Math.max.apply(null, kpS) < -15.9 &&
+     Math.min.apply(null, trS) < 0 && Math.max.apply(null, trS) > 50,
     'kingpin offset sweeps ' + Math.min.apply(null, kpS).toFixed(1) + '..' +
     Math.max.apply(null, kpS).toFixed(1) + ' mm and trail ' +
     Math.min.apply(null, trS).toFixed(1) + '..+' + Math.max.apply(null, trS).toFixed(1) + ' mm');
@@ -1046,6 +1066,17 @@ ok(stray.length === 0, 'no canvas label falls outside the stage' +
   ok(gL.x === 40 && gR.x === SIZE.w - 40, 'two rails hug the outer columns at x=' + gL.x + ' / ' + gR.x);
   ok(T.rear.range[0] === -200 && T.rear.range[1] === 200,
     'the rear rails cover −200 .. +200 mm: ' + T.rear.range.join(' .. '));
+  ok(Array.isArray(T.rear.stock) && Math.abs(T.rear.stock[0] + 110.4) < 1e-9 &&
+     Math.abs(T.rear.stock[1] - 106.6) < 1e-9 &&
+     Math.abs(T.rear.stock[1] - T.rear.stock[0] - 217) < 1e-9,
+    'rear original travel is +106.6 / -110.4 mm (217 mm total)');
+  ok(T.rear.stock.every((v) => [gL, gR].every((gg) => {
+    const y = T.rear.relY(gg, v);
+    return rops().some((o) => o.type === 'stroke' && o.style === BAD_RGBA && o.path.length === 2 &&
+      Math.abs(o.path[0].y - y) < .01 && Math.abs(o.path[1].y - y) < .01 &&
+      Math.min(o.path[0].x, o.path[1].x) <= gg.x - 13 &&
+      Math.max(o.path[0].x, o.path[1].x) >= gg.x + 13);
+  })), 'both rear rails mark the factory travel limits with red horizontal lines');
   ok(gL.bot - gL.top > SIZE.h * .8, 'each track spans the stage height (' +
     (gL.bot - gL.top).toFixed(0) + ' px)');
   ok(Math.abs((gL.bot - gL.top) / (T.rear.range[1] - T.rear.range[0]) - gL.pmm) < 1e-9,
@@ -1108,8 +1139,12 @@ ok(stray.length === 0, 'no canvas label falls outside the stage' +
   ok(co.some((o) => o.type === 'text' && /mm$/.test(o.text)) &&
      co.filter((o) => o.type === 'text' && /°$/.test(o.text)).length >= 3,
     'both axes carry units and the angle ticks are labelled');
-  const bandR0 = co.filter((x) => x.type === 'fillRect')[0];
+  const coFills = co.filter((x) => x.type === 'fillRect');
+  const bandR0 = coFills.filter((x) => !STOCK_FILL.test(x.style))[0];
   ok(!!bandR0 && bandR0.h > 0, 'rear camber chart shades the 0°±30′ tolerance band');
+  const stockR0 = coFills.filter((x) => STOCK_FILL.test(x.style))[0];
+  ok(!!stockR0 && stockR0.h > 0 && stockR0.w > 20 && stockR0.w >= bandR0.w - .01,
+    'rear camber chart also shades the original travel range in grey (covers the whole ±200 roll sweep)');
   ok(co.some((x) => x.type === 'stroke' && x.dash && x.dash.join() === '4,4' &&
     x.path.length === 2 && x.path[0].y === x.path[1].y),
     'rear camber chart draws the zero target line dashed');
@@ -1124,7 +1159,10 @@ ok(stray.length === 0, 'no canvas label falls outside the stage' +
   const latLine = cl.filter((o) => o.type === 'stroke' && o.path.length > 60);
   ok(latLine.length === 1 && latLine[0].style === ACC,
     '后视 lateral chart draws one accent displacement curve');
-  ok(!cl.some((x) => x.type === 'fillRect'), 'lateral displacement has no tolerance band');
+  ok(!cl.some((x) => x.type === 'fillRect' && !STOCK_FILL.test(x.style)),
+    'lateral displacement has no tolerance band');
+  ok(cl.some((x) => x.type === 'fillRect' && STOCK_FILL.test(x.style) && x.w > 40 && x.h > 0),
+    'lateral displacement shades the original travel range in grey');
   ok(cl.some((x) => x.type === 'stroke' && x.dash && x.dash.join() === '4,4' &&
     x.path.length === 2 && x.path[0].y === x.path[1].y),
     'lateral chart draws the factory zero line dashed');
@@ -1203,8 +1241,11 @@ ok(stray.length === 0, 'no canvas label falls outside the stage' +
      R.plots[0].parent.querySelector('.spec').innerHTML.indexOf(fmtDisp(heavePose.d[0])) >= 0,
     'longitudinal chart ignores twist: x axis is overall compression and marker reads pure heave');
   const lonLine = po.filter((o) => o.type === 'stroke' && o.path.length > 60);
-  ok(lonLine.length === 1 && lonLine[0].style === ACC && !po.some((x) => x.type === 'fillRect'),
+  ok(lonLine.length === 1 && lonLine[0].style === ACC &&
+     !po.some((x) => x.type === 'fillRect' && !STOCK_FILL.test(x.style)),
     'the longitudinal curve is a single accent line with no tolerance band');
+  ok(po.some((x) => x.type === 'fillRect' && STOCK_FILL.test(x.style) && x.w > 40 && x.h > 0),
+    'longitudinal displacement shades the original travel range in grey');
   const sideOps = R.stage.rec.ops.slice(nSide);
   const lonLbl = sideOps.filter((o) => o.type === 'text' && /^后桥纵向位移 /.test(o.text)).pop();
   ok(!!lonLbl && /^后桥纵向位移 [+−]\d+\.\d mm（(后移|前移|原位)）$/.test(lonLbl.text),
@@ -1225,8 +1266,10 @@ ok(stray.length === 0, 'no canvas label falls outside the stage' +
   const to = R.plots[0].rec.ops;
   ok(to.filter((o) => o.type === 'stroke' && o.path.length > 60 && o.style === ACC).length === 1,
     'the propulsion curve is a single accent polyline');
-  const bandTop = to.filter((x) => x.type === 'fillRect')[0];
+  const bandTop = to.filter((x) => x.type === 'fillRect' && !STOCK_FILL.test(x.style))[0];
   ok(!!bandTop && bandTop.h > 0, 'front-view propulsion chart shades the 0′±15′ tolerance band');
+  ok(to.some((x) => x.type === 'fillRect' && STOCK_FILL.test(x.style) && x.w > 40 && x.h > 0),
+    'front-view propulsion chart shades the original travel range in grey');
   ok(to.some((x) => x.type === 'stroke' && x.dash && x.dash.join() === '4,4' &&
     x.path.length === 2 && x.path[0].y === x.path[1].y),
     'front-view propulsion chart draws the zero target line dashed');

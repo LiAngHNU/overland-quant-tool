@@ -130,7 +130,7 @@ const tyre = M3D.tyreShell(G, MESH.wheel);
   let mono2 = true;
   for (let i = 1; i < short.length; i++) if (short[i][0] < short[i - 1][0]) mono2 = false;
   ok(mono2 && short.length === sec.length, 'the tube still closes at the bump-stop length');
-  /* the rear live axle can pull its dampers well below 435 mm: the profile scales instead of folding */
+  /* the rear live axle can pull its dampers well below 423.9 mm: the profile scales instead of folding */
   const rearL = 310;
   const fit = M3D.damperSection(rearL);
   let mono3 = true, maxR = 0;

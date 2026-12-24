@@ -274,8 +274,12 @@ ok(page.data.theme === 'gold', '切回黑金');
    容差带 fillRect 的宽度 = 子图宽 - 48（x0=38 到 x1=w-10）：单图 364-48=316，双图各 (364-10)/2-48=129。
    前视六图按 2×3 排（上排两角度，其余无容差带）；侧视两图并排加底部整行 Anti-Dive。 */
 const CHm = require(p.join(DIST, 'engine', 'charts.js'));
+const STOCK_FILL = /,0\.12\)$/;
 function plotNames(ops) { return ops.filter((o) => o.type === 'text' && o.y === 17).map((o) => o.text); }
-function plotBands(ops) { return ops.filter((o) => o.type === 'rect').map((o) => o.w); }
+function stockRects(ops) { return ops.filter((o) => o.type === 'rect' && STOCK_FILL.test(o.style)); }
+function plotBands(ops) {
+  return ops.filter((o) => o.type === 'rect' && !STOCK_FILL.test(o.style)).map((o) => o.w);
+}
 ['side', 'top', 'front'].forEach((v) => {
   const from = nodes['#plot'].ctx.rec.ops.length;
   page.pickView(v);
@@ -287,6 +291,9 @@ function plotBands(ops) { return ops.filter((o) => o.type === 'rect').map((o) =>
   const qbtns = ops.filter((o) => o.type === 'text' && o.text === '?');
   ok(qbtns.length === want && page._charts._btns.length === want,
     v + ' 每张曲线图都画了一个 ? 按钮: ' + qbtns.length + ' / 命中区 ' + page._charts._btns.length);
+  const sr = stockRects(ops);
+  ok(sr.length === want && sr.every((o) => o.h > 0 && o.w > 20),
+    v + ' 每张曲线图都填充原厂行程范围（浅灰）: ' + sr.map((o) => Math.round(o.w)).join('/'));
   if (v === 'front') {
     ok(names.join(',') === '主销内倾,前轮外倾,横向位移,主销偏距,压缩比,侧倾中心' &&
        bw.length === 2 && bw.every((w) => Math.abs(w - 129) < 1),
@@ -397,8 +404,8 @@ ok(Array.isArray(S.s.scrub_mm) && S.s.scrub_mm.length === 121 &&
   Math.min.apply(null, S.s.scrub_mm).toFixed(1) + ' .. ' + Math.max.apply(null, S.s.scrub_mm).toFixed(1) + ' mm');
 ok(Array.isArray(S.s.kp_offset_mm) && S.s.kp_offset_mm.length === 121 &&
    Array.isArray(S.s.trail_mm) && S.s.trail_mm.length === 121 &&
-   Math.min.apply(null, S.s.kp_offset_mm) < -16.5 && Math.max.apply(null, S.s.kp_offset_mm) < -15.9 &&
-   Math.min.apply(null, S.s.trail_mm) < 0 && Math.max.apply(null, S.s.trail_mm) > 60,
+   Math.min.apply(null, S.s.kp_offset_mm) < -16.2 && Math.max.apply(null, S.s.kp_offset_mm) < -15.9 &&
+   Math.min.apply(null, S.s.trail_mm) < 0 && Math.max.apply(null, S.s.trail_mm) > 50,
   '主销偏距 / 主销拖距序列各 121 点: ' +
   Math.min.apply(null, S.s.kp_offset_mm).toFixed(1) + '..' +
   Math.max.apply(null, S.s.kp_offset_mm).toFixed(1) + ' mm / ' +
@@ -535,6 +542,19 @@ const dot3 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const THEME = require(p.join(DIST, 'engine', 'theme.js'));
 const PAL = THEME.palette('gold');
 const THR = 13;
+const fstock = stage.STOCK;
+ok(Array.isArray(fstock) && Math.abs(fstock[0] + 103.0) < 1e-9 &&
+   Math.abs(fstock[1] - 102.0) < 1e-9 &&
+   Math.abs(fstock[1] - fstock[0] - 205) < 1e-9,
+  '前悬架原厂行程 +102.0 / −103.0 mm（总 205 mm）');
+const fbad = THEME.fade(PAL.bad, .95), fg = stage.railGeom();
+ok(fstock.every((v) => {
+  const y = stage.relY(fg, v);
+  return nodes['#stage'].ctx.rec.ops.some((o) => o.type === 'stroke' && o.style === fbad &&
+    o.path.length === 2 && Math.abs(o.path[0].y - y) < .01 && Math.abs(o.path[1].y - y) < .01 &&
+    Math.min(o.path[0].x, o.path[1].x) <= fg.x - 13 &&
+    Math.max(o.path[0].x, o.path[1].x) >= fg.x + 13);
+}), '前滑轨用红线标出原厂上下行程极限');
 function badAll(pg) {
   return nodes['#stage'].ctx.rec.bad
     .concat(pg.stage && pg.stage.soft ? pg.stage.soft.ctx.rec.bad : [])
@@ -659,6 +679,18 @@ near(rp0.shockL, rref.shock_L_mm, .01, '左减震眼距读作扫描值');
 const gL = rs.rearRailGeom('L'), gR = rs.rearRailGeom('R');
 ok(gL.x === 40 && gR.x === rs.W - 40, '两条滑轨贴着左右外侧列 x=' + gL.x + '/' + gR.x);
 ok(rs.RANGE[0] === -200 && rs.RANGE[1] === 200, '后悬架行程范围 −200..+200mm');
+ok(Array.isArray(rs.RSTOCK) && Math.abs(rs.RSTOCK[0] + 110.4) < 1e-9 &&
+   Math.abs(rs.RSTOCK[1] - 106.6) < 1e-9 &&
+   Math.abs(rs.RSTOCK[1] - rs.RSTOCK[0] - 217) < 1e-9,
+  '后悬架原厂行程 +106.6 / −110.4 mm（总 217 mm）');
+const rbad = THEME.fade(rpal.bad, .95);
+ok(rs.RSTOCK.every((v) => [gL, gR].every((gg) => {
+  const y = rs.rrelY(gg, v);
+  return rops.some((o) => o.type === 'stroke' && o.style === rbad && o.path.length === 2 &&
+    Math.abs(o.path[0].y - y) < .01 && Math.abs(o.path[1].y - y) < .01 &&
+    Math.min(o.path[0].x, o.path[1].x) <= gg.x - 13 &&
+    Math.max(o.path[0].x, o.path[1].x) >= gg.x + 13);
+})), '两条后滑轨用红线标出原厂上下行程极限');
 ok(gL.bot - gL.top > rs.H * .8, '每条轨道占满舞台高度 ' + (gL.bot - gL.top).toFixed(0) + 'px');
 ok(Math.abs((gL.bot - gL.top) / 400 - gL.pmm) < 1e-9 &&
    Math.abs(rs.rrelY(gL, -200) - gL.bot) < 1e-9 && Math.abs(rs.rrelY(gL, 200) - gL.top) < 1e-9,
@@ -722,9 +754,12 @@ ok(hasText(rplot, /^左 [-+−]?\d+\.\d\d°$/) && hasText(rplot, /^右 [-+−]?\
   '曲线下方印左右外倾、0°±30′ 标准、轮高差与偏差');
 ok(rplot.some((o) => o.type === 'text' && /^偏差 /.test(o.text) &&
    o.style === rpal.good), '后轮外倾偏差在容差内用绿色');
-const rband0 = rplot.filter((o) => o.type === 'rect');
+const rband0 = rplot.filter((o) => o.type === 'rect' && !STOCK_FILL.test(o.style));
 ok(rband0.length === 1 && rband0[0].w > 100 && rband0[0].h > 0,
   '仅后轮外倾图画 0°±30′ 容差带，横向位移图无容差带: ' + rband0.map((o) => Math.round(o.w)).join('/'));
+const rstock0 = stockRects(rplot).map((o) => o.w).sort((a, b) => a - b);
+ok(rstock0.length === 2 && Math.abs(rstock0[0] - 70.0) < 2 && Math.abs(rstock0[1] - 129.0) < 2,
+  '后视两图都填充原厂行程范围：轮高差覆盖整个 ±200mm（' + rstock0.map(Math.round).join('/') + 'px）与整体行程 217mm');
 const rZero = rplot.filter((o) => o.type === 'stroke' && o.dash && o.dash.join() === '4,4' &&
   o.path.length === 2 && o.path[0].y === o.path[1].y);
 ok(rZero.length === 2, '外倾 0° 与横向位移零线各画一条目标虚线');
@@ -803,9 +838,12 @@ ok(R.data.view === 'side' && rs.view === 'side' && dot3(rs.cam.fwd, [0, 1, 0]) >
   '点「侧视」换到内侧面');
 ok(R._charts.keys().join('/') === 'longitudinal/anti_squat_pct', '侧视曲线为后桥纵向位移与 Anti-Squat');
 const spl = side.pops.filter((o) => o.type === 'stroke' && o.path.length > 60);
+const sideRects = side.pops.filter((o) => o.type === 'rect');
+const sideStock = sideRects.filter((o) => STOCK_FILL.test(o.style));
 ok(spl.length === 2 && spl.every((o) => o.style === rpal.accent) &&
-   side.pops.filter((o) => o.type === 'rect').length === 0,
-  '纵向位移与 Anti-Squat 都是主色折线且不画容差带');
+   sideRects.length === 2 && sideStock.length === 2 &&
+   sideStock.every((o) => o.w > 20 && o.h > 0),
+  '纵向位移与 Anti-Squat 都是主色折线，仅填充原厂行程范围（无容差带）');
 ok(side.pops.some((o) => o.type === 'text' && o.y === 17 && o.text === '后桥纵向位移') &&
    side.pops.some((o) => o.type === 'text' && o.y === 17 && o.text === 'Anti-Squat') &&
    hasText(side.pops, '后移为正 · 零线=原厂') &&
@@ -836,9 +874,12 @@ ok(hasText(top.pops, /mm$/) && hasText(top.pops, /^标准 0′ ± 15′$/) &&
   '横轴仍以轮高差为单位，下方印 0′±15′ 标准与偏差');
 ok(top.pops.some((o) => o.type === 'text' && /^偏差 /.test(o.text) &&
    o.style === rpal.good), '推进角偏差在容差内用绿色');
-const rbandTop = top.pops.filter((o) => o.type === 'rect');
+const rbandTop = top.pops.filter((o) => o.type === 'rect' && !STOCK_FILL.test(o.style));
 ok(rbandTop.length === 1 && rbandTop[0].w > 300 && rbandTop[0].h > 0,
   '推进角图画 0′±15′ 容差带: ' + rbandTop.map((o) => Math.round(o.w)).join('/'));
+const rstockTop = stockRects(top.pops);
+ok(rstockTop.length === 1 && rstockTop[0].w > 300 && rstockTop[0].h > 0,
+  '推进角图同一原厂行程范围灰色填充（轮高差覆盖整个 ±200mm）: ' + rstockTop.map((o) => Math.round(o.w)).join('/') + 'px');
 ok(top.pops.some((o) => o.type === 'stroke' && o.dash && o.dash.join() === '4,4' &&
    o.path.length === 2 && o.path[0].y === o.path[1].y),
   '推进角图标出 0′ 目标虚线');
