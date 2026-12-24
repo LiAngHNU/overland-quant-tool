@@ -1,12 +1,11 @@
 /* The curve card, ported from viewer/app.js's chart() / rearChart().
  *
- * The web page wrote the caption row (<b>current</b> <i>standard</i> / 偏差, and the rear readouts)
- * into DOM nodes under each canvas. That row moves with the drag, so it is drawn here instead and
- * the canvas is 32 px taller to hold it - which keeps the whole curve card out of setData. The
- * 16 px above the plot is the curve's own name, which the page had in a DOM node *above* the
- * canvas: inside a mini program card that node gets painted over by the canvas' native layer, so
- * it moved in here too. Rear charts share this one full-width canvas and switch their series and
- * captions on the active axle.
+ * Every cell is a self-contained window: title, ? button, axes, tick labels, captions and the
+ * help panel all live inside the same full-width canvas, so the card stays out of setData and a
+ * help panel can open in one cell without turning into a modal over its neighbours.
+ *
+ * Cells keep a fixed 2:1 width/height ratio and stack in a single full-width column.
+ * Opening a help panel lets that cell grow to fit its text while the cells below shift down.
  */
 var signed = function (v, d) { return (v >= 0 ? '+' : '−') + Math.abs(v).toFixed(d); };
 
@@ -17,9 +16,9 @@ var MOTION_KEY = 'motion_ratio', ROLL_KEY = 'roll_center_mm';
 var ANTI_DIVE_KEY = 'anti_dive_pct', ANTI_SQUAT_KEY = 'anti_squat_pct';
 var VIEW_CURVES = { front: ['sai_deg', 'camber_deg', SCRUB_KEY, KP_OFFSET_KEY, MOTION_KEY, ROLL_KEY],
                     side: ['caster_deg', TRAIL_KEY, ANTI_DIVE_KEY],
-                    top: ['toe_deg'], iso: ['sai_deg', 'camber_deg'] };
+                    top: ['toe_deg'], iso: [] };
 var REAR_VIEW_CURVES = { top: ['thrust'], side: ['longitudinal', ANTI_SQUAT_KEY],
-                         front: ['camber', 'lateral'], iso: ['camber'] };
+                         front: ['camber', 'lateral'], iso: [] };
 var R_TITLE = { camber: '左右车轮外倾角', lateral: '后桥横向位移',
                 longitudinal: '后桥纵向位移', thrust: '后桥推进角',
                 anti_squat_pct: 'Anti-Squat' };
@@ -120,15 +119,100 @@ function pctText(v) { return (Math.abs(v) < .05 ? '0.0' : signed(v, 1)) + '%'; }
 function pctTick(v) { return (Math.abs(v) < .05 ? '0' : signed(v, 0)) + '%'; }
 function mmTick(v) { return (Math.abs(v) < .05 ? '0.0' : signed(v, 1)) + 'mm'; }
 function dispText(v) { return (Math.abs(v) < .05 ? '0.0' : signed(v, 1)) + ' mm'; }
+
+/* Y range: always enclose every finite sample, then pad by 3.5% per side so the curve uses
+   almost the whole plot height. Reference/band/zero lines never stretch the range. */
+var FIT_PAD = .035;
+function fitYRange(lo, hi) {
+  if (!isFinite(lo) || !isFinite(hi)) return null;
+  if (!(hi > lo)) {
+    var half = Math.max(Math.abs(lo) * .02, .05);
+    lo -= half; hi += half;
+  }
+  var pad = (hi - lo) * FIT_PAD;
+  return [lo - pad, hi + pad];
+}
+function yTicks(lo, hi, ref, fmt) {
+  var span = hi - lo, out = [], seen = {};
+  function add(v, force) {
+    if (!force && !(isFinite(v) && v >= lo + span * .08 && v <= hi - span * .08)) return;
+    var s = fmt(v);
+    if (seen[s]) return;
+    seen[s] = 1;
+    out.push({ v: v, s: s, ref: v === ref });
+  }
+  add(hi, true); add(lo, true); add(ref, false);
+  out.sort(function (a, b) { return b.v - a.v; });
+  return out;
+}
 function rearLateralWord(v) { return Math.abs(v) < .05 ? '原位' : v > 0 ? '右移' : '左移'; }
 function rearLongWord(v) { return Math.abs(v) < .05 ? '原位' : v > 0 ? '后移' : '前移'; }
+
+function rrect(c, x, y, w, h, r) {
+  r = Math.min(r, w / 2, h / 2);
+  c.beginPath();
+  c.moveTo(x + r, y);
+  c.lineTo(x + w - r, y); c.arcTo(x + w, y, x + w, y + r, r);
+  c.lineTo(x + w, y + h - r); c.arcTo(x + w, y + h, x + w - r, y + h, r);
+  c.lineTo(x + r, y + h); c.arcTo(x, y + h, x, y + h - r, r);
+  c.lineTo(x, y + r); c.arcTo(x, y, x + r, y, r);
+  c.closePath();
+}
+
+function wrapFirst(c, text, firstW, maxW) {
+  var lines = [], cur = '', i, ch, lim = firstW;
+  for (i = 0; i < text.length; i++) {
+    ch = text.charAt(i);
+    if (cur && c.measureText(cur + ch).width > lim) { lines.push(cur); cur = ch; lim = maxW; }
+    else cur += ch;
+  }
+  if (cur) lines.push(cur);
+  return lines;
+}
+
+var PAD = 12, TITLE_Y = 17, HELP_TOP = 26, RATIO = 2, GAP = 6;
+var BTN_R = 7.5, BTN_CY = 12, HELP_X = 6, HELP_PAD = 10, LINE_H = 14, CHIP_H = 14, CHIP_GAP = 5;
+
+function keysFor(susp, view) {
+  var map = susp === 'rear' ? REAR_VIEW_CURVES : VIEW_CURVES;
+  return (map[view] || []).slice();
+}
+
+/** Height of the closed (chart-only) cells for n curves across width W. */
+function baseHeight(n, W) {
+  if (!n || !W) return 0;
+  return n * (W / RATIO) + (n - 1) * GAP;
+}
+
+function helpMetrics(c, key, w) {
+  var h = HELP[key];
+  var panelW = w - 12, pad = HELP_PAD, textX = HELP_X + pad, avail = panelW - pad * 2;
+  var secs = [['介绍', h.intro], ['过大会怎样', h.high], ['过小会怎样', h.low]];
+  var blocks = [], content = 0, i;
+  for (i = 0; i < secs.length; i++) {
+    c.font = 'bold 9.5px sans-serif';
+    var chipW = Math.ceil(c.measureText(secs[i][0]).width) + 10;
+    c.font = '10.5px sans-serif';
+    var lines = wrapFirst(c, secs[i][1], Math.max(20, avail - chipW - CHIP_GAP), avail);
+    blocks.push({ label: secs[i][0], chipW: chipW, lines: lines });
+    content += lines.length * LINE_H;
+    if (i) content += CHIP_GAP;
+  }
+  return { x: HELP_X, y: HELP_TOP, pad: pad, panelW: panelW, textX: textX,
+           blocks: blocks, h: pad + content + pad };
+}
+
+function helpHeight(key, w, ctx) {
+  if (!HELP[key] || !ctx) return 0;
+  return HELP_TOP + helpMetrics(ctx, key, w).h + 8;
+}
 
 function Charts(st) {
   this.st = st;
   this.RSER = null;
-  this.helpKey = null;
+  this.open = {};
   this._btns = [];
-  this._modal = null;
+  this._layout = null;
 }
 
 var C = Charts.prototype;
@@ -159,11 +243,33 @@ C.rearSeries = function () {
   return (this.RSER = { d: d, t: t, s: s });
 };
 
-C.keys = function () {
-  var st = this.st;
-  if (st.susp === 'rear') return REAR_VIEW_CURVES[st.view] || ['camber'];
-  return VIEW_CURVES[st.view] || ['sai_deg'];
+C.keys = function () { return keysFor(this.st.susp, this.st.view); };
+
+C.isOpen = function (key) { return !!this.open[key]; };
+C.clearHelp = function () { this.open = {}; };
+C.clear = function () { this.open = {}; this._btns = []; this._layout = null; };
+C.toggleHelp = function (key) {
+  if (!key) { this.open = {}; return null; }
+  if (this.open[key]) delete this.open[key];
+  else this.open[key] = true;
+  return this.open[key] ? key : null;
 };
+
+/** Cells for the current keys, stacked vertically at full width. */
+C.layout = function (W, ctx) {
+  var keys = this.keys(), n = keys.length, cells = [], y = 0, i;
+  if (!W || !n) return { cells: cells, height: 0 };
+  var wide = W / RATIO;
+  for (i = 0; i < n; i++) {
+    var key = keys[i], open = this.isOpen(key);
+    var h = (open && HELP[key] && ctx) ? Math.max(wide, helpHeight(key, W, ctx)) : wide;
+    cells.push({ key: key, x: 0, y: y, w: W, h: h, open: open });
+    y += h + GAP;
+  }
+  return { cells: cells, height: Math.max(0, y - GAP) };
+};
+
+C.height = function (W, ctx) { return Math.ceil(this.layout(W, ctx).height); };
 
 function specText(a) {
   if (a.as_minutes) {
@@ -181,139 +287,79 @@ function alignDelta(a, v) {
 }
 function alignOk(a, v) { return Math.abs(v - a.target_deg) <= a.tol_deg + 1e-9; }
 
-/**
- * cell = { ctx, w, h } - the page owns the backing-store size and the dpr transform, so the plot
- * stays in CSS pixels here. Every curve of the current view is drawn into this one canvas: a
- * single-curve view spans the full card width, a two-curve view splits it with the web page's
- * 10px gutter. Two DOM canvases would be resized by the view switch, and the simulator's native
- * canvas layer does not follow a reflow - one fixed full-width canvas avoids it.
- */
-var GAP = 10, RC_SPAN_MM = 400;
-
 C.draw = function (cell, pose) {
   var keys = this.keys(), n = keys.length, c = cell && cell.ctx;
-  if (!c || !cell.w || !cell.h || !pose || !n) return;
+  if (!c || !cell.w || !cell.h) return;
   this._btns = [];
-  this._modal = null;
-  if (this.helpKey && keys.indexOf(this.helpKey) < 0) this.helpKey = null;
   c.clearRect(0, 0, cell.w, cell.h);
-  /* 前视六图按 2×3 排布（每行两张）；三图时前两张并排，第三张整宽占第二行。 */
-  if (this.st.susp !== 'rear' && (n === 3 || n === 4 || n === 6)) {
-    var side = (cell.w - GAP) / 2, i;
-    if (n === 6) {
-      var rowH6 = (cell.h - GAP * 2) / 3;
-      for (i = 0; i < 6; i++) {
-        this.one(cell, keys[i], pose, (i % 2) ? side + GAP : 0, side,
-          Math.floor(i / 2) * (rowH6 + GAP), rowH6);
-      }
-    } else {
-      var rowH = (cell.h - GAP) / 2;
-      if (n === 4) {
-        this.one(cell, keys[0], pose, 0, side, 0, rowH);
-        this.one(cell, keys[1], pose, side + GAP, side, 0, rowH);
-        this.one(cell, keys[2], pose, 0, side, rowH + GAP, rowH);
-        this.one(cell, keys[3], pose, side + GAP, side, rowH + GAP, rowH);
-      } else {
-        this.one(cell, keys[0], pose, 0, side, 0, rowH);
-        this.one(cell, keys[1], pose, side + GAP, side, 0, rowH);
-        this.one(cell, keys[2], pose, 0, cell.w, rowH + GAP, rowH);
-      }
-    }
-    this.helpOverlay(cell);
-    return;
+  if (!pose || !n) { this._layout = null; return; }
+  var k;
+  for (k in this.open) if (this.open.hasOwnProperty(k) && keys.indexOf(k) < 0) delete this.open[k];
+  var lay = this.layout(cell.w, c);
+  this._layout = lay;
+  var rear = this.st.susp === 'rear', i;
+  for (i = 0; i < lay.cells.length; i++) {
+    var cl = lay.cells[i];
+    c.save();
+    c.translate(cl.x, cl.y);
+    c.beginPath(); c.rect(0, 0, cl.w, cl.h); c.clip();
+    this.frame(c, cl.w, cl.h, cl.open);
+    this.header(c, cl.key, cl.w, cl.open, cl.x, cl.y);
+    if (cl.open) this.helpPanel(c, cl.key, cl.w);
+    else if (rear) this.rearOne(c, cl.key, pose, cl.w, cl.h);
+    else this.one(c, cl.key, pose, cl.w, cl.h);
+    c.restore();
   }
-  var sub = n > 1 ? (cell.w - GAP * (n - 1)) / n : cell.w;
-  for (var i = 0; i < n; i++) {
-    if (this.st.susp === 'rear') this.rearOne(cell, keys[i], pose, i * (sub + GAP), sub);
-    else this.one(cell, keys[i], pose, i * (sub + GAP), sub);
-  }
-  this.helpOverlay(cell);
 };
 
-function wrapLines(c, text, maxW) {
-  var lines = [], cur = '', i, ch;
-  for (i = 0; i < text.length; i++) {
-    ch = text.charAt(i);
-    if (cur && c.measureText(cur + ch).width > maxW) { lines.push(cur); cur = ch; }
-    else cur += ch;
-  }
-  if (cur) lines.push(cur);
-  return lines;
-}
+C.frame = function (c, w, h, open) {
+  var st = this.st, P = st.PAL;
+  rrect(c, .5, .5, w - 1, h - 1, 9);
+  c.fillStyle = st.fade(P.card2, .55); c.fill();
+  c.strokeStyle = st.fade(P.dim, open ? .5 : .28); c.lineWidth = 1; c.stroke();
+};
 
-C.helpBtn = function (c, key, w, gx, gy) {
-  var st = this.st, P = st.PAL, active = this.helpKey === key, cx = w - 11, cy = 12, r = 7;
-  c.beginPath(); c.arc(cx, cy, r, 0, 6.2832);
-  c.fillStyle = active ? P.accent : P.card2; c.fill();
-  c.strokeStyle = active ? P.accent : st.fade(P.dim, .45); c.lineWidth = 1; c.stroke();
+C.header = function (c, key, w, open, gx, gy) {
+  var st = this.st, P = st.PAL;
+  var title = R_TITLE[key] || NAME[key] || key;
+  c.font = 'bold 12px sans-serif'; c.textAlign = 'left'; c.textBaseline = 'alphabetic';
+  c.fillStyle = P.txt;
+  c.fillText(title, PAD, TITLE_Y);
+  var cx = w - PAD - BTN_R, cy = BTN_CY;
+  c.beginPath(); c.arc(cx, cy, BTN_R, 0, 6.2832);
+  c.fillStyle = open ? P.accent : st.fade(P.dim, .12); c.fill();
+  c.strokeStyle = open ? P.accent : st.fade(P.dim, .45); c.lineWidth = 1; c.stroke();
   c.font = 'bold 10px sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
-  c.fillStyle = active ? P.card : P.dim; c.fillText('?', cx, cy + .5);
+  c.fillStyle = open ? P.card : P.dim;
+  c.fillText('?', cx, cy + .5);
   c.textAlign = 'left'; c.textBaseline = 'alphabetic';
-  this._btns.push({ key: key, x: gx + cx, y: gy + cy, r: r + 3 });
+  this._btns.push({ key: key, x: gx + cx, y: gy + cy, r: BTN_R + 4 });
 };
 
-C.helpOverlay = function (cell) {
-  if (!this.helpKey) return;
-  var h = HELP[this.helpKey];
-  if (!h) { this.helpKey = null; return; }
-  var c = cell.ctx, w = cell.w, H = cell.h, st = this.st, P = st.PAL;
-  var title = NAME[this.helpKey] || R_TITLE[this.helpKey] || this.helpKey;
-  var pad = 12, px = 8, pw = w - 16, maxW = pw - pad * 2;
-  var secs = [['介绍', h.intro], ['过大会怎样', h.high], ['过小会怎样', h.low]];
-  var blocks = [], yNeed = 0, i, j, lines;
-  c.font = '10.5px sans-serif';
-  for (i = 0; i < secs.length; i++) {
-    lines = wrapLines(c, secs[i][1], maxW);
-    blocks.push({ label: secs[i][0], lines: lines });
-    yNeed += 14 + lines.length * 14 + 5;
-  }
-  var ph = Math.min(H - 16, pad * 2 + 20 + yNeed);
-  var py = Math.max(8, (H - ph) / 2);
-  c.fillStyle = 'rgba(0,0,0,0.45)'; c.fillRect(0, 0, w, H);
-  c.fillStyle = P.card; c.fillRect(px, py, pw, ph);
-  c.strokeStyle = st.fade(P.dim, .45); c.lineWidth = 1; c.strokeRect(px, py, pw, ph);
-
-  c.font = 'bold 12.5px sans-serif'; c.textAlign = 'left'; c.textBaseline = 'alphabetic';
-  c.fillStyle = P.txt; c.fillText(title, px + pad, py + pad + 13);
-  var ccx = px + pw - 15, ccy = py + 15;
-  c.beginPath(); c.arc(ccx, ccy, 9, 0, 6.2832);
+C.helpPanel = function (c, key, w) {
+  var st = this.st, P = st.PAL, m = helpMetrics(c, key, w);
+  var cy = m.y + m.pad, i, j;
+  rrect(c, m.x, m.y, m.panelW, m.h, 8);
   c.fillStyle = P.card2; c.fill();
-  c.strokeStyle = st.fade(P.dim, .45); c.lineWidth = 1; c.stroke();
-  c.font = 'bold 12px sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
-  c.fillStyle = P.dim; c.fillText('×', ccx, ccy + .5);
-  this._modal = { x: px, y: py, w: pw, h: ph, close: { x: ccx, y: ccy, r: 12 } };
-
-  var y = py + pad + 22;
-  c.textAlign = 'left'; c.textBaseline = 'alphabetic';
-  for (i = 0; i < blocks.length; i++) {
-    c.font = 'bold 10px sans-serif'; c.fillStyle = P.accent;
-    c.fillText(blocks[i].label, px + pad, y + 10);
-    y += 14;
-    c.font = '10.5px sans-serif'; c.fillStyle = P.txt;
-    for (j = 0; j < blocks[i].lines.length; j++) {
-      c.fillText(blocks[i].lines[j], px + pad, y + 10);
-      y += 14;
+  c.strokeStyle = st.fade(P.dim, .35); c.lineWidth = 1; c.stroke();
+  for (i = 0; i < m.blocks.length; i++) {
+    var b = m.blocks[i];
+    rrect(c, m.textX, cy, b.chipW, CHIP_H, 4);
+    c.fillStyle = st.fade(P.accent, .16); c.fill();
+    c.font = 'bold 9.5px sans-serif'; c.textAlign = 'left'; c.textBaseline = 'middle';
+    c.fillStyle = P.accent;
+    c.fillText(b.label, m.textX + 5, cy + CHIP_H / 2 + .5);
+    c.font = '10.5px sans-serif'; c.textBaseline = 'alphabetic'; c.fillStyle = P.txt;
+    for (j = 0; j < b.lines.length; j++) {
+      c.fillText(b.lines[j], j === 0 ? m.textX + b.chipW + CHIP_GAP : m.textX,
+        cy + 11 + j * LINE_H);
     }
-    y += 5;
+    cy += b.lines.length * LINE_H + CHIP_GAP;
   }
-};
-
-C.toggleHelp = function (key) {
-  if (key && this.helpKey === key) this.helpKey = null;
-  else this.helpKey = key || null;
-  return this.helpKey;
 };
 
 C.hit = function (x, y) {
-  var i, b, m, dx, dy;
-  if (this.helpKey) {
-    m = this._modal;
-    if (!m) return { type: 'close' };
-    dx = x - m.close.x; dy = y - m.close.y;
-    if (Math.sqrt(dx * dx + dy * dy) <= m.close.r) return { type: 'close' };
-    if (x < m.x || x > m.x + m.w || y < m.y || y > m.y + m.h) return { type: 'close' };
-    return { type: 'inside' };
-  }
+  var b, dx, dy, i;
   for (i = 0; i < this._btns.length; i++) {
     b = this._btns[i]; dx = x - b.x; dy = y - b.y;
     if (Math.sqrt(dx * dx + dy * dy) <= b.r) return { type: 'help', key: b.key };
@@ -321,55 +367,49 @@ C.hit = function (x, y) {
   return null;
 };
 
-C.one = function (cell, key, pose, x, w, oy, oh) {
-  var st = this.st, c = cell.ctx, h = oh || cell.h, P = st.PAL;
-  oy = oy || 0;
+C.one = function (c, key, pose, w, h) {
+  var st = this.st, P = st.PAL;
   var S = this.series(), isScrub = key === SCRUB_KEY, isKpOff = key === KP_OFFSET_KEY,
       isTrail = key === TRAIL_KEY, isRatio = key === MOTION_KEY, isRoll = key === ROLL_KEY,
       isPct = key === ANTI_DIVE_KEY, isGeo = isKpOff || isTrail,
       isMetric = isScrub || isGeo || isRatio || isRoll || isPct;
   var a = st.SPEC[key], yv = S.s[key];
   if (!S.t.length || (!isMetric && !a) || !yv) return;
-  var x0 = isRoll ? 56 : isGeo ? 48 : isPct ? 42 : 38, x1 = w - 10, y0 = 28, y1 = h - 52;
+  var x1 = w - PAD, y0 = 32, y1 = h - 50;
   var tx = Math.min.apply(null, S.t), tX = Math.max.apply(null, S.t);
   var band = isMetric ? null : [a.target_deg - a.tol_deg, a.target_deg + a.tol_deg];
   var ref = isScrub ? 0 : isKpOff ? st.kpOffset(st.AT_SPEC) : isTrail ? st.trail(st.AT_SPEC) :
             isRatio ? st.motionRatio(st.AT_SPEC) : isRoll ? st.rollCenter(st.AT_SPEC) :
             isPct ? 0 : a.target_deg;
-  var lo = Math.min.apply(null, yv), hi = Math.max.apply(null, yv);
-  var base = st.baseSeries ? st.baseSeries() : null, bi, bv;
-  if (base) {
+  var lo = 1e9, hi = -1e9, bi, bv, i;
+  for (i = 0; i < yv.length; i++) {
+    var val = yv[i];
+    if (val === null || val === undefined || !isFinite(val)) continue;
+    if (val < lo) lo = val; if (val > hi) hi = val;
+  }
+  var base = st.baseSeries ? st.baseSeries() : null;
+  if (base && base.s[key]) {
     for (bi = 0; bi < base.t.length; bi++) {
       bv = base.s[key][bi];
       if (bv === null || bv === undefined || !isFinite(bv)) continue;
       if (bv < lo) lo = bv; if (bv > hi) hi = bv;
     }
   }
-  if (isRoll) {
-    lo = Math.max(lo, ref - RC_SPAN_MM);
-    hi = Math.min(hi, ref + RC_SPAN_MM);
-  }
-  if (isMetric) {
-    lo = Math.min(lo, ref); hi = Math.max(hi, ref);
-    var span1 = hi - lo, pad1 = Math.max(span1 * .12, isRatio ? .02 : .5);
-    lo -= pad1; hi += pad1;
-  } else {
-    lo = Math.min(lo, band[0]) - Math.max((hi - lo) * .12, .05);
-    hi = Math.max(hi, band[1]) + Math.max((hi - lo) * .12, .05);
-  }
-  if (!(hi > lo) || !(tX > tx)) return;
+  var fit = fitYRange(lo, hi);
+  if (!fit || !(tX > tx)) return;
+  lo = fit[0]; hi = fit[1];
+  var fmtY = function (v) {
+    return isScrub ? scrubTick(v) : isGeo || isRoll ? mmTick(v) :
+      isRatio ? v.toFixed(2) : isPct ? pctTick(v) : v.toFixed(2) + '°';
+  };
+  var ticks = yTicks(lo, hi, ref, fmtY), yW = 0, yi;
+  c.font = '9.5px sans-serif';
+  for (yi = 0; yi < ticks.length; yi++) yW = Math.max(yW, c.measureText(ticks[yi].s).width);
+  var x0 = PAD + Math.ceil(yW) + 5;
+  if (x1 <= x0 + 24) return;
   var X = function (v) { return x0 + (v - tx) / (tX - tx) * (x1 - x0); };
   var Y = function (v) { return y1 - (v - lo) / (hi - lo) * (y1 - y0); };
 
-  c.save();
-  c.translate(x, oy);
-  c.beginPath(); c.rect(0, 0, w, h); c.clip();
-  /* 曲线名顶在画布第一行。app.html 把它写在 canvas 之前的 DOM 里，小程序这样写就会被原生层盖掉，
-     所以 y0 比网页版低了 16px —— 那 16px 连同 CHART_H 一起从卡片外搬了进来。 */
-  c.font = 'bold 11px sans-serif'; c.textAlign = 'left'; c.textBaseline = 'alphabetic';
-  c.fillStyle = P.txt;
-  c.fillText(NAME[key] || '', 0, 17);
-  this.helpBtn(c, key, w, x, oy);
   var stock = st.STOCK || [-103.0, 102.0];
   var sLo = Math.max(tx, stock[0]), sHi = Math.min(tX, stock[1]);
   if (sHi > sLo) {
@@ -377,27 +417,41 @@ C.one = function (cell, key, pose, x, w, oy, oh) {
     c.fillRect(X(sLo), y0, X(sHi) - X(sLo), y1 - y0);
   }
   if (!isMetric) {
-    c.fillStyle = st.fade(P.accent, .15);
-    c.fillRect(x0, Y(band[1]), x1 - x0, Y(band[0]) - Y(band[1]));
+    var byTop = Math.max(y0, Math.min(y1, Y(band[1])));
+    var byBot = Math.max(y0, Math.min(y1, Y(band[0])));
+    if (byBot > byTop + .01) {
+      c.fillStyle = st.fade(P.accent, .15);
+      c.fillRect(x0, byTop, x1 - x0, byBot - byTop);
+    }
   }
-  c.setLineDash([4, 4]); c.strokeStyle = st.fade(P.accent, isMetric ? .7 : .85); c.lineWidth = 1;
-  c.beginPath(); c.moveTo(x0, Y(ref)); c.lineTo(x1, Y(ref)); c.stroke();
-  c.setLineDash([]);
+  if (ref >= lo && ref <= hi) {
+    c.setLineDash([4, 4]); c.strokeStyle = st.fade(P.accent, isMetric ? .7 : .85); c.lineWidth = 1;
+    c.beginPath(); c.moveTo(x0, Y(ref)); c.lineTo(x1, Y(ref)); c.stroke();
+    c.setLineDash([]);
+  }
 
+  /* axes: left and bottom edge with short ticks, then labels right-aligned outside the plot */
+  c.strokeStyle = st.fade(P.dim, .35); c.lineWidth = 1;
+  c.beginPath(); c.moveTo(x0, y0); c.lineTo(x0, y1); c.lineTo(x1, y1); c.stroke();
+  for (yi = 0; yi < ticks.length; yi++) {
+    var yy = Y(ticks[yi].v);
+    c.beginPath(); c.moveTo(x0 - 3, yy); c.lineTo(x0, yy); c.stroke();
+  }
   c.font = '9.5px sans-serif'; c.textAlign = 'right'; c.textBaseline = 'middle';
-  [hi, ref, lo].forEach(function (v) {
-    c.fillStyle = v === ref ? P.accent : st.fade(P.dim, .9);
-    c.fillText(isScrub ? scrubTick(v) : isGeo || isRoll ? mmTick(v) :
-      isRatio ? v.toFixed(2) : isPct ? pctTick(v) : v.toFixed(2) + '°', x0 - 5, Y(v));
-  });
+  for (yi = 0; yi < ticks.length; yi++) {
+    c.fillStyle = ticks[yi].ref ? P.accent : st.fade(P.dim, .9);
+    c.fillText(ticks[yi].s, x0 - 6, Y(ticks[yi].v));
+  }
   c.textBaseline = 'alphabetic';
 
   c.font = '9.5px sans-serif';
   [[tx, 'left'], [0, 'center'], [tX, 'right']].forEach(function (v) {
+    var xx = X(v[0]);
+    c.beginPath(); c.moveTo(xx, y1); c.lineTo(xx, y1 + 4); c.stroke();
     c.textAlign = v[1];
     c.fillStyle = st.fade(P.dim, .9);
     c.fillText((v[0] > 0 ? '+' : '') + v[0].toFixed(0) + (v[1] === 'right' ? ' mm' : ''),
-      X(v[0]), h - 38);
+      xx, y1 + 12);
   });
   c.textAlign = 'center';
   c.fillStyle = st.fade(P.dim, .6);
@@ -490,21 +544,12 @@ C.one = function (cell, key, pose, x, w, oy, oh) {
     c.textAlign = 'left'; c.font = '9.5px sans-serif'; c.fillStyle = st.fade(P.dim, .9);
     c.fillText('标准 ' + specText(a), x0, h - 8);
   }
-  c.restore();
 };
 
 /* ------------------------------------------------------------------ rear */
 
-C.rearOne = function (cell, key, pose, x, w) {
-  var st = this.st, c = cell.ctx, h = cell.h, P = st.PAL;
-  c.save();
-  c.translate(x, 0);
-  c.beginPath(); c.rect(0, 0, w, h); c.clip();
-  c.font = 'bold 11px sans-serif'; c.textAlign = 'left'; c.textBaseline = 'alphabetic';
-  c.fillStyle = P.txt;
-  c.fillText(R_TITLE[key] || '', 0, 17);
-  this.helpBtn(c, key, w, x, 0);
-
+C.rearOne = function (c, key, pose, w, h) {
+  var st = this.st, P = st.PAL;
   var S = this.rearSeries(), series, cols, i, j;
   var isDisp = key === 'lateral' || key === 'longitudinal';
   var isAs = key === ANTI_SQUAT_KEY, isHeave = isDisp || isAs;
@@ -522,7 +567,7 @@ C.rearOne = function (cell, key, pose, x, w) {
   } else {
     series = [S.s.thrust]; cols = [P.accent];
   }
-  var x0 = isAs ? 42 : 38, x1 = w - 10, y0 = 28, y1 = h - 52;
+  var x1 = w - PAD, y0 = 32, capH = key === 'camber' ? 60 : 50, y1 = h - capH;
   var a = isHeave ? null : (st.RSPEC || {})[key === 'camber' ? 'camber_deg' : 'thrust_deg'];
   var band = isHeave ? null : [a.target_deg - a.tol_deg, a.target_deg + a.tol_deg];
   var ref = isHeave ? 0 : a.target_deg;
@@ -532,16 +577,17 @@ C.rearOne = function (cell, key, pose, x, w) {
     if (!isFinite(v)) continue;
     if (v < lo) lo = v; if (v > hi) hi = v;
   }
-  if (isHeave) {
-    lo = Math.min(lo, 0); hi = Math.max(hi, 0);
-    var padD = Math.max((hi - lo) * .12, .5);
-    lo -= padD; hi += padD;
-  } else {
-    lo = Math.min(lo, band[0]); hi = Math.max(hi, band[1]);
-    var pad = Math.max((hi - lo) * .12, .05);
-    lo -= pad; hi += pad;
-  }
-  if (!(hi > lo)) { c.restore(); return; }
+  var fit = fitYRange(lo, hi);
+  if (!fit) return;
+  lo = fit[0]; hi = fit[1];
+  var fmtY = function (v) {
+    return isDisp ? mmTick(v) : isAs ? pctTick(v) : v.toFixed(2) + '°';
+  };
+  var ticks = yTicks(lo, hi, ref, fmtY), yW = 0, yi;
+  c.font = '9.5px sans-serif';
+  for (yi = 0; yi < ticks.length; yi++) yW = Math.max(yW, c.measureText(ticks[yi].s).width);
+  var x0 = PAD + Math.ceil(yW) + 5;
+  if (x1 <= x0 + 24) return;
   var X = function (v) { return x0 + (v - xs[0]) / (xs[xs.length - 1] - xs[0]) * (x1 - x0); };
   var Y = function (v) { return y1 - (v - lo) / (hi - lo) * (y1 - y0); };
 
@@ -556,24 +602,39 @@ C.rearOne = function (cell, key, pose, x, w) {
     c.fillRect(X(sxLo), y0, X(sxHi) - X(sxLo), y1 - y0);
   }
   if (!isHeave) {
-    c.fillStyle = st.fade(P.accent, .15);
-    c.fillRect(x0, Y(band[1]), x1 - x0, Y(band[0]) - Y(band[1]));
+    var byTop = Math.max(y0, Math.min(y1, Y(band[1])));
+    var byBot = Math.max(y0, Math.min(y1, Y(band[0])));
+    if (byBot > byTop + .01) {
+      c.fillStyle = st.fade(P.accent, .15);
+      c.fillRect(x0, byTop, x1 - x0, byBot - byTop);
+    }
   }
-  c.setLineDash([4, 4]); c.strokeStyle = st.fade(P.accent, .85); c.lineWidth = 1;
-  c.beginPath(); c.moveTo(x0, Y(ref)); c.lineTo(x1, Y(ref)); c.stroke();
-  c.setLineDash([]);
+  if (ref >= lo && ref <= hi) {
+    c.setLineDash([4, 4]); c.strokeStyle = st.fade(P.accent, .85); c.lineWidth = 1;
+    c.beginPath(); c.moveTo(x0, Y(ref)); c.lineTo(x1, Y(ref)); c.stroke();
+    c.setLineDash([]);
+  }
 
+  c.strokeStyle = st.fade(P.dim, .35); c.lineWidth = 1;
+  c.beginPath(); c.moveTo(x0, y0); c.lineTo(x0, y1); c.lineTo(x1, y1); c.stroke();
+  for (yi = 0; yi < ticks.length; yi++) {
+    var yy = Y(ticks[yi].v);
+    c.beginPath(); c.moveTo(x0 - 3, yy); c.lineTo(x0, yy); c.stroke();
+  }
   c.font = '9.5px sans-serif'; c.textAlign = 'right'; c.textBaseline = 'middle';
-  [hi, ref, lo].forEach(function (v) {
-    c.fillStyle = v === ref ? P.accent : st.fade(P.dim, .9);
-    c.fillText(isDisp ? mmTick(v) : isAs ? pctTick(v) : v.toFixed(2) + '°', x0 - 5, Y(v));
-  });
+  for (yi = 0; yi < ticks.length; yi++) {
+    c.fillStyle = ticks[yi].ref ? P.accent : st.fade(P.dim, .9);
+    c.fillText(ticks[yi].s, x0 - 6, Y(ticks[yi].v));
+  }
   c.textBaseline = 'alphabetic';
+
   [[xs[0], 'left'], [0, 'center'], [xs[xs.length - 1], 'right']].forEach(function (v) {
+    var xx = X(v[0]);
+    c.beginPath(); c.moveTo(xx, y1); c.lineTo(xx, y1 + 4); c.stroke();
     c.textAlign = v[1];
     c.fillStyle = st.fade(P.dim, .9);
     c.fillText((v[0] > 0 ? '+' : '') + v[0].toFixed(0) + (v[1] === 'right' ? ' mm' : ''),
-      X(v[0]), h - 38);
+      xx, y1 + 12);
   });
   c.textAlign = 'center';
   c.fillStyle = st.fade(P.dim, .6);
@@ -610,14 +671,14 @@ C.rearOne = function (cell, key, pose, x, w) {
   c.textBaseline = 'alphabetic'; c.font = 'bold 10.5px sans-serif';
   if (key === 'camber') {
     c.textAlign = 'left'; c.fillStyle = P.txt;
-    c.fillText('左 ' + pose.camberL.toFixed(2) + '°', x0, h - 21);
-    c.textAlign = 'right'; c.fillText('右 ' + pose.camberR.toFixed(2) + '°', x1, h - 21);
+    c.fillText('左 ' + pose.camberL.toFixed(2) + '°', x0, h - 34);
+    c.textAlign = 'right'; c.fillText('右 ' + pose.camberR.toFixed(2) + '°', x1, h - 34);
     c.textAlign = 'left'; c.font = '9.5px sans-serif'; c.fillStyle = st.fade(P.dim, .9);
-    c.fillText('标准 ' + specText(a) + ' · 轮高差 ' + signed(diff, 1) + ' mm', x0, h - 8);
-    c.textAlign = 'right';
+    c.fillText('标准 ' + specText(a) + ' · 轮高差 ' + signed(diff, 1) + ' mm', x0, h - 22);
+    c.textAlign = 'right'; c.font = 'bold 10.5px sans-serif';
     c.fillStyle = alignOk(a, pose.camberL) && alignOk(a, pose.camberR) ? P.good : P.bad;
     c.fillText('偏差 ' + alignDelta(a, pose.camberL) + ' / ' + alignDelta(a, pose.camberR),
-      x1, h - 8);
+      x1, h - 10);
   } else if (isDisp) {
     var dv = key === 'lateral' ? heavePose.d[1] : heavePose.d[0];
     var dw = key === 'lateral' ? rearLateralWord(dv) : rearLongWord(dv);
@@ -643,7 +704,7 @@ C.rearOne = function (cell, key, pose, x, w) {
     c.textAlign = 'left'; c.fillStyle = st.fade(P.dim, .9);
     c.fillText('标准 ' + specText(a), x0, h - 8);
   }
-  c.restore();
 };
 
-module.exports = { Charts: Charts, CURVES: CURVES, VIEW_CURVES: VIEW_CURVES, NAME: NAME, HELP: HELP };
+module.exports = { Charts: Charts, CURVES: CURVES, VIEW_CURVES: VIEW_CURVES, NAME: NAME, HELP: HELP,
+                   keysFor: keysFor, baseHeight: baseHeight };

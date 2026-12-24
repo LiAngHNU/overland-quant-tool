@@ -1,5 +1,5 @@
 {
-  "description": "悬架升高改装计算器 - 微信小程序（由 miniprogram/build.py 从 ../viewer 生成）",
+  "description": "悬架改装计算器 - 微信小程序（由 miniprogram/build.py 从 ../viewer 生成）",
   "projectname": "susp-lift-calculator",
   "appid": "touristappid",
   "compileType": "miniprogram",

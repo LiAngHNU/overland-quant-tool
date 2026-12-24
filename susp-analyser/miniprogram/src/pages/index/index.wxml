@@ -1,6 +1,6 @@
 <view class="app t-{{theme}}">
   <view class="hd">
-    <text class="h1">悬架升高改装计算器</text>
+    <text class="h1">悬架改装计算器</text>
   </view>
 
   <view class="card err" wx:if="{{err}}">{{err}}</view>
@@ -111,13 +111,21 @@
       </view>
     </view>
 
-    <view class="sec">悬架几何图表</view>
-    <view class="card curve">
-      <!-- 曲线名画在画布顶端（engine/charts.js），理由同上；单曲线拉满整行、双曲线并排、
-           前视四图 2×2 都在这块固定宽度的画布里排。不按视角切换 DOM 画布：原生层既藏不住，
-           撑宽了也不跟着重排。 -->
-      <canvas type="2d" id="plot" class="plot" style="height:{{chartH}}px" bindtouchstart="onPlotTouch"></canvas>
-      <view class="soon">更多车型待开发</view>
-    </view>
+    <!-- 三维视角没有对应曲线，整块不渲染；切回其他视角时新画布按最终高度出生。
+         <canvas type="2d"> 的原生层只在创建时按首帧布局落位，不跟 DOM 高度/位置变化：
+         视角、前后悬架、定位面板折叠和说明开合都会改变曲线卡的高度或位置，所以这里用
+         wx:if 的 A/B 两张同构卡片互换（plotAlt）强制重建原生层，不能原地改同一张画布。
+         两张卡片各自仍是 canvas 在卡片内第一个元素（build.py 的 layering 审计会挡住回归）。 -->
+    <block wx:if="{{view !== 'iso'}}">
+      <view class="sec">悬架几何图表</view>
+      <view class="card curve" wx:if="{{!plotAlt}}">
+        <canvas type="2d" id="plotA" class="plot" style="height:{{chartH}}px" bindtouchstart="onPlotTouch"></canvas>
+        <view class="soon">更多车型待开发</view>
+      </view>
+      <view class="card curve" wx:else>
+        <canvas type="2d" id="plotB" class="plot" style="height:{{chartH}}px" bindtouchstart="onPlotTouch"></canvas>
+        <view class="soon">更多车型待开发</view>
+      </view>
+    </block>
   </block>
 </view>

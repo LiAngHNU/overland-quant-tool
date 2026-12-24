@@ -1466,7 +1466,7 @@ P.glideTo = function (rel, onFrame) {
     var k = Math.min(1, (n - t0) / 260), e = 1 - Math.pow(1 - k, 3);
     self.th = from + (to - from) * e;
     self.draw();
-    if (onFrame) onFrame();
+    if (onFrame) onFrame(k);
     if (k < 1) self.glideId = self.o.raf(step);
   })(t0);
 };
@@ -1480,7 +1480,7 @@ P.glideRear = function (tL, tR, onFrame) {
     var k = Math.min(1, (n - t0) / 260), e = 1 - Math.pow(1 - k, 3);
     self.tL = a0 + (tL - a0) * e; self.tR = b0 + (tR - b0) * e;
     self.draw();
-    if (onFrame) onFrame();
+    if (onFrame) onFrame(k);
     if (k < 1) self.glideId = self.o.raf(step);
   })(t0);
 };
@@ -1618,10 +1618,16 @@ P.moveDrag = function (x, y) {
 /** Releasing paints at full precision again. The up-event carries its own coordinates, and a
     quick flick can end with more of them than there were move events, so honour the last point. */
 P.endDrag = function (x, y) {
-  if (x !== undefined && y !== undefined) this.moveDrag(x, y);
-  this._drag = null;
+  if (!this._drag) {
+    this.dragging = false;
+    this.draw();
+    return;
+  }
+  /* Switching off dragging first makes the release draw at full precision in one pass. */
   this.dragging = false;
-  this.draw();
+  if (x !== undefined && y !== undefined) this.moveDrag(x, y);
+  else this.draw();
+  this._drag = null;
 };
 
 /** Shift+wheel on the web page zooms; here a two-finger pinch maps to the same thing. */
