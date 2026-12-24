@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>四轮定位模拟 · 上下对比 live</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; width: 540px; height: 1080px; overflow: hidden; background: #0b0b0e; }
+  body { font-family: "Microsoft YaHei", "PingFang SC", system-ui, sans-serif; }
+  #frame { position: relative; width: 540px; height: 1080px; }
+  .panel { position: relative; width: 540px; height: 540px; overflow: hidden; background: #0b0b0e; }
+  .panel + .panel { border-top: 1px solid #2c2c38; }
+  .panel::after {
+    content: ""; position: absolute; left: 0; right: 0; top: 0; height: 46px; pointer-events: none;
+    background: linear-gradient(180deg, rgba(0,0,0,.20), rgba(0,0,0,0));
+  }
+  .label {
+    position: absolute; top: 0; left: 0; right: 0; height: 46px; z-index: 3;
+    display: flex; align-items: center; justify-content: center;
+    background: #14141c; border-bottom: 1px solid #2c2c38; color: #ece7db;
+    font-size: 18px; font-weight: 700; letter-spacing: .5px;
+  }
+  .label::before {
+    content: ""; width: 9px; height: 9px; border-radius: 50%; background: #d9a441;
+    margin-right: 10px; box-shadow: 0 0 0 4px rgba(217,164,65,.15);
+  }
+  iframe { position: absolute; left: 0; top: 46px; width: 540px; height: 494px; border: 0; background: #0b0b0e; }
+  .result {
+    position: absolute; left: 50%; top: 226px; z-index: 6; width: 108px; height: 108px;
+    border-radius: 50%; display: flex; align-items: center; justify-content: center;
+    background: rgba(10,10,14,.80); border: 5px solid #6fd08c; color: #6fd08c;
+    box-shadow: 0 12px 34px rgba(0,0,0,.55); pointer-events: none; opacity: 0;
+    transform: translate(-50%, -50%) scale(.78);
+  }
+  .result.bad { border-color: #e8705f; color: #e8705f; }
+  .result svg { width: 62px; height: 62px; display: block; }
+  .result .mark-bad { display: none; }
+  .result.bad .mark-ok { display: none; }
+  .result.bad .mark-bad { display: block; }
+</style>
+</head>
+<body>
+<div id="frame">
+  <section class="panel" id="top">
+    <div class="label"><span id="topLabel"></span></div>
+    <iframe id="topFrame" scrolling="no"></iframe>
+    <div class="result" id="topResult">
+      <svg viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="8"
+           stroke-linecap="round" stroke-linejoin="round">
+        <path class="mark-ok" d="M13 33.5 L26 46.5 L51 18"/>
+        <path class="mark-bad" d="M17 17 L47 47 M47 17 L17 47"/>
+      </svg>
+    </div>
+  </section>
+  <section class="panel" id="bottom">
+    <div class="label"><span id="bottomLabel"></span></div>
+    <iframe id="bottomFrame" scrolling="no"></iframe>
+    <div class="result" id="bottomResult">
+      <svg viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="8"
+           stroke-linecap="round" stroke-linejoin="round">
+        <path class="mark-ok" d="M13 33.5 L26 46.5 L51 18"/>
+        <path class="mark-bad" d="M17 17 L47 47 M47 17 L17 47"/>
+      </svg>
+    </div>
+  </section>
+</div>
+<script>
+(function () {
+  var q = new URLSearchParams(location.search);
+  var view = q.get('view') || 'side';
+  var mode = q.get('mode') || 'stock';
+  var top = q.get('top') || '1.5';
+  var bottom = q.get('bottom') || '2.0';
+  var kind = mode === 'upper' ? '可调控制臂' : '原厂控制臂';
+  document.getElementById('topLabel').textContent = top + '寸（' + kind + '）';
+  document.getElementById('bottomLabel').textContent = bottom + '寸（' + kind + '）';
+  function src(lift) {
+    return '/viewer/app.html?dbg=1&theme=gold&v=' + encodeURIComponent(view) +
+      '&lift=' + encodeURIComponent(lift) + (mode === 'upper' ? '&uca=1' : '');
+  }
+  document.getElementById('topFrame').src = src(top);
+  document.getElementById('bottomFrame').src = src(bottom);
+})();
+</script>
+</body>
+</html>
