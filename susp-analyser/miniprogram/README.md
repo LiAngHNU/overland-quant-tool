@@ -1,10 +1,9 @@
 # 悬架改装计算器 · 微信小程序
 
-网页版（`../viewer/`）的原生小程序移植。几何与运动学一行没重写：`kinematics.js`、`mesh3d.js`、
-`geometry.js`、`meshes.js`、`geometry_rear.js`、`kinematics_rear.js`、`meshes_rear.js` 由
-`build.py` 从 `../viewer/` 原样取来，只做导出形式的改写；
-`app.js` 那 674 行浏览器壳才是这里重写的部分，落在 `src/engine/stage.js` + `charts.js` +
-`src/pages/index/`。
+网页版（`../viewer/`）的原生小程序移植。几何、运动学与图表引擎一行没重写：`kinematics.js`、`mesh3d.js`、
+`geometry.js`、`meshes.js`、`geometry_rear.js`、`kinematics_rear.js`、`meshes_rear.js`、`charts.js` 由
+`build.py` 从 `../viewer/` 取来 —— `charts.js` 本身是 CommonJS + 浏览器双导出，原样复用；其余只做导出形式的改写。
+这里手写的部分落在 `src/engine/{env,base64,theme,stage}.js` 与 `src/pages/index/`。
 
 **`../viewer/` 是唯一真源。** 改硬点、改求解器、改配色都改那边，然后重跑 `build.py`；
 `dist/` 是产物，不进 git。
@@ -38,9 +37,8 @@
 | `src/engine/base64.js` | 手写 | 网格 blob 解码，既无 `atob` 也无 `Buffer`，且保证 `byteOffset === 0` |
 | `src/engine/theme.js` | 手写 | `getComputedStyle` 的替身：两套配色 + 叠加层样式的常量表 |
 | `src/engine/stage.js` | 手写 | 舞台绘制核心（相机、轨道、量角器、读数、触摸手势），原 `app.js` 的绘图部分；前后悬架、四视角（含三维地面网格）都在这里 |
-| `src/engine/charts.js` | 手写 | 底部「悬架几何图表」卡片：同一块整宽画布把固定 2:1 宽高比的图窗逐张纵向紧凑排开，标题、坐标轴、刻度、读数说明与右上角 `?` 按钮都在各图窗内绘制；说明面板内嵌在对应图窗中，可多开，高度联动画布 |
 | `src/pages/index/` | 手写 | 唯一碰 `wx.*` 的文件 + wxml/wxss；DOM 壳全部换成 canvas 内绘制；舞台卡底部默认折叠的「模拟四轮定位」块是唯一的 DOM 交互区 |
-| `dist/engine/geometry\|kinematics\|geometry_rear\|kinematics_rear\|meshes\|meshes_rear\|mesh3d.js` | 生成 | 从 `../viewer/` 拷贝并改写导出 |
+| `dist/engine/geometry\|kinematics\|geometry_rear\|kinematics_rear\|meshes\|meshes_rear\|mesh3d\|charts.js` | 生成 | 从 `../viewer/` 拷贝；`charts.js` 原样复用，其余改写导出形式。底部「悬架几何图表」卡片：同一块整宽画布把固定 2:1 宽高比的图窗逐张纵向紧凑排开，标题、坐标轴、刻度、读数说明与右上角 `?` 按钮都在各图窗内绘制；说明面板内嵌在对应图窗中，可多开，高度联动画布 |
 
 ## 跑起来
 
