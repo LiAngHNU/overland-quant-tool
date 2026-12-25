@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
-<title>悬架升高改装计算器</title>
+<title>悬架改装计算器</title>
 <style>
   /* Two palettes, same layout: 白绿 for daylight, 黑金 for the shop floor. Both run a two-tone
      background - the page sits deeper than the cards, and the render stage is graded so the
@@ -80,11 +80,13 @@
   .switch.on i::after { transform: translateX(13px); background: var(--card); }
 
   /* ---------------------------------------------------------------- card 2 */
-  /* The card's own headline sits above the stage, so #board is the box every chip is measured
-     from - keeping chip coordinates and canvas coordinates the same numbers. */
-  #motion { padding: 11px 12px 12px; }
-  #motion .mh { display: flex; align-items: center; justify-content: space-between; margin: 0 0 9px; }
-  #motion .mh h2 { margin: 0; }
+  /* 小节标题和前后悬架开关与小程序版一样排在卡片外面，舞台卡里只有画布、提示行与定位块。 */
+  #app > .sec { margin-top: 7px; margin-left: 2px; margin-right: 2px; font-size: 11px; font-weight: 650;
+    letter-spacing: .12em; color: var(--dim); }
+  .secrow { display: flex; align-items: center; justify-content: space-between; }
+  #app > .card.motion { margin-top: 5px; }
+  #motion { padding: 0 12px 12px; }
+  #motion .tip { margin-top: 6px; font-size: 10.5px; color: var(--dim); line-height: 1.5; }
   #board { position: relative; }
   /* The rail runs the height of this card, so the card needs height. */
   #stage { display: block; width: 100%; height: 44vh; height: clamp(330px, 54vh, 480px);
@@ -187,52 +189,17 @@
   #board.rear #live b { font-size: 11.5px; line-height: 1.08; }
 
   /* ---------------------------------------------------------------- card 3 */
-  #curve { padding: 11px 12px 12px; }
-  #curve h2, #motion h2 { font-size: 11px; font-weight: 650; letter-spacing: .12em; color: var(--dim); }
-  #curve h2 { margin: 0 0 9px; }
-  /* One chart per view. 前视 gets SAI, camber, scrub, kingpin offset, motion ratio and roll
-     centre in a 3x2 grid; 侧视 gets caster and trail side by side plus anti-dive full width. */
-  .plots { display: flex; flex-wrap: wrap; }
-  .plots > * + * { margin-left: 10px; }
-  .plots .cell { position: relative; flex: 1 1 0; min-width: 0; }
-  .plots.tri .cell.half { flex: 1 1 calc(50% - 5px); }
-  .plots.tri .cell.full { flex: 1 1 100%; margin-left: 0; margin-top: 10px; }
-  .plots.quad .cell { flex: 1 1 calc(50% - 5px); }
-  .plots.quad .cell:nth-child(3) { margin-left: 0; }
-  .plots.quad .cell:nth-child(n+3) { margin-top: 10px; }
-  .plots.six .cell { flex: 1 1 calc(50% - 5px); }
-  .plots.six .cell:nth-child(odd) { margin-left: 0; }
-  .plots.six .cell:nth-child(n+3) { margin-top: 10px; }
-  .plots .ph { display: flex; align-items: center; font-size: 11.5px; font-weight: 600;
-    margin: 0 0 2px; }
-  .plots .ph span { flex: 1; min-width: 0; }
-  .plots .q { flex: none; width: 17px; height: 17px; margin-left: 6px; padding: 0;
-    border: 1px solid var(--line); border-radius: 50%; background: var(--card2); color: var(--dim);
-    font: 650 11px/1 -apple-system, "PingFang SC", system-ui, sans-serif; cursor: pointer; }
-  .plots .q.on { background: var(--accent); border-color: var(--accent); color: var(--card); }
-  .plots .desc { display: none; position: absolute; left: 0; right: 0; top: 19px; bottom: 0;
-    z-index: 4; overflow-y: auto; margin-top: 0; padding: 7px 8px; border: 1px solid var(--line);
-    border-radius: 8px; background: var(--card2); font-size: 10.5px; line-height: 1.5;
-    color: var(--txt); box-shadow: 0 8px 18px rgba(0, 0, 0, .28); }
-  .plots .desc.show { display: block; }
-  .plots .desc p { margin: 0; }
-  .plots .desc p + p { margin-top: 4px; }
-  .plots .desc em { font-style: normal; display: inline-block; margin-right: 5px; padding: 0 4px;
-    border-radius: 4px; background: var(--line); color: var(--dim); font-size: 9.5px;
-    font-weight: 600; }
-  .plots canvas { display: block; width: 100%; height: 158px; }
-  .plots .spec { font-size: 10.5px; color: var(--dim); margin-top: 3px; display: flex;
-    flex-wrap: wrap; justify-content: space-between; }
-  .plots .spec > * { margin-bottom: 2px; }
-  .plots .spec > * + * { margin-left: 6px; }
-  .plots .spec b { color: var(--txt); font-variant-numeric: tabular-nums; font-weight: 600; }
-  .plots .spec i { font-style: normal; color: var(--dim); }
+  /* 与小程序版一致的单一整宽曲线画布：标题、坐标轴、刻度和 ? 说明面板都画在画布里，
+     图窗按固定 2:1 宽高比逐张纵向排开，卡片不参与重排。 */
+  #curve { padding: 0 12px 12px; }
+  #curve .plot { display: block; width: 100%; }
+  #curve .soon { margin-top: 7px; font-size: 10.5px; color: var(--dim); text-align: right; }
 </style>
 </head>
 <body>
 <div id="app">
   <header>
-    <h1>悬架升高改装计算器</h1>
+    <h1>悬架改装计算器</h1>
   </header>
 
   <section class="card" id="model">
@@ -241,11 +208,11 @@
     <button class="switch on" id="night"><span>夜间模式</span><i></i></button>
   </section>
 
-  <section class="card" id="motion">
-    <div class="mh">
-      <h2>悬架几何动态展示</h2>
-      <div id="axle"><button data-a="front" class="on">前悬架</button><button data-a="rear">后悬架</button></div>
-    </div>
+  <div class="sec secrow">
+    <span>悬架几何动态展示</span>
+    <div id="axle"><button data-a="front" class="on">前悬架</button><button data-a="rear">后悬架</button></div>
+  </div>
+  <section class="card motion" id="motion">
     <div id="board">
       <canvas id="stage"></canvas>
       <!-- First paint before app.js runs: the four angle rows and the two 前视 charts are written
@@ -261,6 +228,7 @@
       </div>
       <div class="chip" id="lifts"></div>
     </div>
+    <div class="tip" id="tip">上下拖动左侧滑轨改升高，按住车轮上下拖动看轮胎行程</div>
     <div id="adj">
       <div class="ah">
         <button id="adjToggle" type="button" aria-controls="adjBody" aria-expanded="false">
@@ -300,16 +268,10 @@
     </div>
   </section>
 
+  <div class="sec" id="curveSec">悬架几何图表</div>
   <section class="card" id="curve">
-    <h2>悬架几何图表</h2>
-    <div class="plots six" id="plots">
-      <div class="cell"><div class="ph"><span>主销内倾</span><button class="q" type="button" aria-label="查看主销内倾说明" aria-expanded="false">?</button></div><canvas></canvas><div class="spec"></div><div class="desc"></div></div>
-      <div class="cell"><div class="ph"><span>前轮外倾</span><button class="q" type="button" aria-label="查看前轮外倾说明" aria-expanded="false">?</button></div><canvas></canvas><div class="spec"></div><div class="desc"></div></div>
-      <div class="cell"><div class="ph"><span>横向位移</span><button class="q" type="button" aria-label="查看横向位移说明" aria-expanded="false">?</button></div><canvas></canvas><div class="spec"></div><div class="desc"></div></div>
-      <div class="cell"><div class="ph"><span>主销偏距</span><button class="q" type="button" aria-label="查看主销偏距说明" aria-expanded="false">?</button></div><canvas></canvas><div class="spec"></div><div class="desc"></div></div>
-      <div class="cell"><div class="ph"><span>压缩比</span><button class="q" type="button" aria-label="查看压缩比说明" aria-expanded="false">?</button></div><canvas></canvas><div class="spec"></div><div class="desc"></div></div>
-      <div class="cell"><div class="ph"><span>侧倾中心</span><button class="q" type="button" aria-label="查看侧倾中心说明" aria-expanded="false">?</button></div><canvas></canvas><div class="spec"></div><div class="desc"></div></div>
-    </div>
+    <canvas id="plot" class="plot"></canvas>
+    <div class="soon">更多车型待开发</div>
   </section>
 </div>
 
@@ -320,6 +282,7 @@
 <script defer src="./meshes.js"></script>
 <script defer src="./meshes_rear.js"></script>
 <script defer src="./mesh3d.js"></script>
+<script defer src="./charts.js"></script>
 <script defer src="./app.js"></script>
 </body>
 </html>

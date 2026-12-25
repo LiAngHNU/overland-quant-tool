@@ -1,3 +1,5 @@
+(function (root) {
+'use strict';
 /* The curve card, ported from viewer/app.js's chart() / rearChart().
  *
  * Every cell is a self-contained window: title, ? button, axes, tick labels, captions and the
@@ -706,5 +708,8 @@ C.rearOne = function (c, key, pose, w, h) {
   }
 };
 
-module.exports = { Charts: Charts, CURVES: CURVES, VIEW_CURVES: VIEW_CURVES, NAME: NAME, HELP: HELP,
-                   keysFor: keysFor, baseHeight: baseHeight };
+var API = { Charts: Charts, CURVES: CURVES, VIEW_CURVES: VIEW_CURVES, NAME: NAME, HELP: HELP,
+            keysFor: keysFor, baseHeight: baseHeight };
+if (typeof module !== 'undefined' && module.exports) module.exports = API;
+else root.ChartsModule = API;
+})(typeof window !== 'undefined' ? window : this);

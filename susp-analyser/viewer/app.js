@@ -66,105 +66,8 @@ var SCRUB_KEY = 'scrub_mm', KP_OFFSET_KEY = 'kp_offset_mm', TRAIL_KEY = 'trail_m
 var MOTION_KEY = 'motion_ratio', ROLLCENTER_KEY = 'roll_center_mm';
 var ANTI_DIVE_KEY = 'anti_dive_pct', ANTI_SQUAT_KEY = 'anti_squat_pct';
 var EXTRA_KEYS = [SCRUB_KEY, KP_OFFSET_KEY, TRAIL_KEY, MOTION_KEY, ROLLCENTER_KEY, ANTI_DIVE_KEY];
-var CURVE_NAME = {};
-CURVES.forEach(function (c) { CURVE_NAME[c[0]] = c[1]; });
-CURVE_NAME[SCRUB_KEY] = '横向位移';
-CURVE_NAME[KP_OFFSET_KEY] = '主销偏距';
-CURVE_NAME[TRAIL_KEY] = '主销拖距';
-CURVE_NAME[MOTION_KEY] = '压缩比';
-CURVE_NAME[ROLLCENTER_KEY] = '侧倾中心';
-CURVE_NAME[ANTI_DIVE_KEY] = 'Anti-Dive';
-CURVE_NAME[ANTI_SQUAT_KEY] = 'Anti-Squat';
-var CURVE_HELP = {
-  sai_deg: {
-    intro: '主销内倾是前视方向主销轴线与铅垂线的夹角，轴线上端向车内倾斜；它提供回正力矩并减轻转向时车身抬升。',
-    high: '转向变重、回正过猛，低速打方向时轮胎内侧刮擦和车身抬升更明显，胎面内侧肩部偏磨。',
-    low: '回正力不足，直线行驶容易发飘、路感变弱，制动或过坎时方向稳定性下降。'
-  },
-  caster_deg: {
-    intro: '主销后倾是侧视方向主销轴线与铅垂线的夹角，轴线上端向后倾斜；正后倾角通过拖距产生回正力矩。',
-    high: '转向沉重、入弯反应迟钝，方向盘回正过强，过坎时打手感明显，前轮胎肩磨损加快。',
-    low: '直线稳定性变差、方向盘发飘，回正变慢，高速或侧风下容易跑偏。'
-  },
-  camber_deg: {
-    intro: '前轮外倾是前视方向车轮中心面与铅垂线的夹角，上端向车内为负外倾；适当负外倾可补偿弯道侧倾。',
-    high: '外倾角过大（向正外倾方向偏太多）：胎面外侧肩部偏磨，直线抓地与制动稳定性下降，转向变轻发飘。',
-    low: '外倾角过小（负外倾太大）：胎面内侧肩部偏磨，直线加速和制动时接地面积减小。'
-  },
-  toe_deg: {
-    intro: '前轮前束是俯视方向两前轮前端比后端内收的量，少量前束可抵消行驶中车轮外张的趋势。',
-    high: '前束过大（内束太多）：直线行驶轮胎外侧刮擦、转向变钝，胎肩羽毛状偏磨，油耗和胎噪上升。',
-    low: '前束过小或变成前束负值（外张）：直线发飘、方向敏感，过坎或制动时易跑偏，胎面内侧磨损。'
-  },
-  scrub_mm: {
-    intro: '横向位移（Scrub）是车轮上下跳动时轮胎接地点的横向移动量；以原厂高度为零位，向外为正、向内为负。',
-    high: '向外移动过大：跳动时轮胎横向滑擦明显，过坎方向发拽、胎面偏磨，车身横向不稳。',
-    low: '向内移动过大（负值过大）：同样会增加接地点的横向刮擦与胎面偏磨，制动或过坎时方向盘易被带动。'
-  },
-  kp_offset_mm: {
-    intro: '主销偏距是主销落地点与轮胎接地中心之间的横向距离；落地点在轮胎中心内侧为正（内偏），外侧为负（外偏）。',
-    high: '内偏（正值）过大：制动力臂变长，转向变重，原地打方向轮胎刮擦和抬升明显，刹车或过坎时方向易被拉起。',
-    low: '外偏（负值）过大：力臂同样变长，过坎和单侧冲击打手、胎面偏磨；虽能减弱单侧制动跑偏趋势，但路感杂乱。'
-  },
-  trail_mm: {
-    intro: '主销拖距是主销落地点与轮胎接地中心之间的纵向距离，落地点在前方为正拖距；它提供直线回正力矩。',
-    high: '正拖距过大：转向沉重、入弯迟钝，回正力过强，路面颠簸和单侧冲击对方向盘的反作用更明显。',
-    low: '拖距过小或变成负拖距：回正力不足，方向盘发飘，直线稳定性差，高速或过坎时容易跑偏。'
-  },
-  motion_ratio: {
-    intro: '压缩比（Motion Ratio）是车轮压缩量与减振器压缩量之比，即车轮跳动一个单位时减振器压缩多少；这里取当前行程附近的瞬时比值，大于 1 说明车轮行程大于减振器行程。',
-    high: '压缩比过大：减振器相对车轮的传动比变小，轮端刚度与阻尼变软，车身侧倾、制动点头和多余晃动增加，减振器需要更强阻尼才能控制车身。',
-    low: '压缩比过小（接近 1）：减振器几乎随车轮同步压缩，轮端刚度和阻尼偏硬，过坎冲击直接、舒适性下降，同时减振器活塞速度更高、易触底。'
-  },
-  roll_center_mm: {
-    intro: '侧倾中心（Roll Center）这里指前视图中左右车轮接地点与上下控制臂瞬心连线在车辆中心线上的交点高度，以当前接地面为零位、高于地面为正；图中虚线为原厂高度侧倾中心。',
-    high: '侧倾中心过高：侧倾力臂缩短、车身侧倾变小，但侧倾时车身被几何“顶起”（jacking）的趋势增强，轮距变化和轮胎横向刮擦加大，操控容易突然。',
-    low: '侧倾中心过低（甚至低于地面）：侧倾力臂变长，车身侧倾变大、响应变慢，外侧车轮外倾损失和胎肩偏磨增加；接近机械极限时上下摆臂趋于平行，侧倾中心会急剧下降。'
-  },
-  anti_dive_pct: {
-    intro: 'Anti-Dive（刹车抗点头）由侧视图中上下控制臂安装轴线交点（侧视瞬心）到前轮接地点的连线估算，表示制动时几何抵抗车头下沉的比例；按 100% 前轴制动力、轴距约 2750 mm、质心高度约 800 mm 计算，正值抑制点头，0% 表示不提供几何抗点头。',
-    high: '抗点头率过高（尤其接近或超过 100%）：制动时前悬几乎不下沉甚至向上顶起，车头冲击感硬、路面跟随变差，前轮载荷变化不线性，弯中制动容易发飘或跑偏。',
-    low: '抗点头率过低：制动时车头明显下沉，前悬压缩行程被大量占用，主销后倾和外倾变化增大，转向发沉、车尾易抬，制动距离和稳定性变差。'
-  },
-  anti_squat_pct: {
-    intro: 'Anti-Squat（加速抗下蹲）由侧视图中上下推力杆/控制臂连线交点（侧视瞬心）到后轮接地点的连线估算，表示加速时几何抵抗车尾下沉的比例；按 100% 后轴驱动力、轴距约 2750 mm、质心高度约 800 mm、后桥整体压缩计算，正值抑制下蹲，0% 表示不提供几何抗下蹲。',
-    high: '抗下蹲率过高（超过 100%）：加速时后悬几乎不下沉甚至向上顶起，后桥容易跳动、传动系冲击和噪声变大，后轮抓地随路面起伏变差，弯中加速车尾更活跃。',
-    low: '抗下蹲率过低：加速时车尾明显下蹲，后悬压缩行程被占用，后轮外倾和推进角变化增大，动力响应变钝、后轮易打滑或触底。'
-  },
-  camber: {
-    intro: '左右车轮外倾角：后桥两侧车轮中心面与铅垂线的夹角，反映后轴在左右轮高差下的外倾变化。',
-    high: '两侧外倾过大或差值过大：后轮胎肩偏磨，直线行驶抓地下降，车尾循迹性变差。',
-    low: '两侧外倾不足（负外倾过大）：弯道外侧轮胎支撑变弱，后轴侧向稳定性下降，内侧胎面磨损加快。'
-  },
-  thrust: {
-    intro: '后桥推进角是后桥行驶方向与车辆前进方向的夹角；推进角偏离零位会让车尾朝一侧偏置。',
-    high: '正推进角过大（后桥行驶方向偏右）：直线行驶时车尾会被带向一侧，方向盘需要歪着修正，轮胎偏磨并影响高速稳定性。',
-    low: '负推进角绝对值过大（后桥行驶方向偏左）：同样会造成跑偏、方向盘不正和轮胎异常磨损；接近零位最理想。'
-  },
-  lateral: {
-    intro: '后桥横向位移是后桥中心相对原厂位置在车辆横向（左右）的偏移量；曲线只按后桥整体压缩（左右轮同行程、不计扭转）计算，右移为正、左移为负。',
-    high: '横向位移过大（后桥明显偏向一侧）：车轮在轮拱内偏置，轮胎与车身间隙不均，侧倾时车尾横向晃动、循迹性下降。',
-    low: '反向横向位移过大（后桥偏向另一侧）：同样会造成两侧间隙不均、胎面偏磨，过弯或单侧起伏时车尾不稳定。'
-  },
-  longitudinal: {
-    intro: '后桥纵向位移是后桥中心相对原厂位置在车辆纵向（前后）的偏移量；曲线只按后桥整体压缩（左右轮同行程、不计扭转）计算，后移为正、前移为负。',
-    high: '后移过大：后轴相对车身向后偏，轴距与传动系夹角变化，传动轴工作角变大、振动和万向节磨损增加，制动与过弯时后轴稳定性变差。',
-    low: '前移过大：后轴相对车身向前偏，同样改变轴距和传动轴夹角，压缩行程中后轮易与轮拱干涉，车尾循迹与舒适性下降。'
-  }
-};
-function curveHelpHTML(key) {
-  var h = CURVE_HELP[key];
-  if (!h) return '';
-  return '<p><em>介绍</em>' + h.intro + '</p>' +
-         '<p><em>过大会怎样</em>' + h.high + '</p>' +
-         '<p><em>过小会怎样</em>' + h.low + '</p>';
-}
-/* The bottom row charts the angles and distances the current view is actually looking at:
-   前视 sees SAI, camber, scrub, kingpin offset, motion ratio and roll centre; 侧视 sees caster,
-   trail and anti-dive. */
-var VIEW_CURVES = { front: ['sai_deg', 'camber_deg', SCRUB_KEY, KP_OFFSET_KEY, MOTION_KEY, ROLLCENTER_KEY],
-                    side: ['caster_deg', TRAIL_KEY, ANTI_DIVE_KEY],
-                    top: ['toe_deg'], iso: ['sai_deg', 'camber_deg'] };
+/* The chart card (titles, axes, captions and help panels) is drawn by the shared charts.js
+   engine, the same file the WeChat mini program builds. */
 /* Per view: the direction the camera looks and what it calls up. 俯视 has to give up world +Z,
    since that is the axis it looks down, so the car's nose carries the top of the screen.
    三维 is a true orthographic 45° view: the camera sits off the front-left corner, 45° round in
@@ -220,7 +123,7 @@ function readPal() {
   PAL.rubber = M3D.shadeStyle(nums(css('--rubber')), Math.min(.4, parseFloat(css('--alpha')) + .06),
                               .28, .56, lightVec, .5);
   PAL.dim = css('--dim'); PAL.accent = css('--accent'); PAL.card = css('--card'); PAL.txt = css('--txt');
-  PAL.bad = css('--bad');
+  PAL.card2 = css('--card2'); PAL.good = css('--good'); PAL.bad = css('--bad');
   PAL.alt = css('--alt') || (light ? '#1556aa' : '#68b0ff');
   /* the three overlay colours the layout calls for, held apart in both palettes */
   PAL.arm = { line: light ? 'rgba(21,86,170,.95)' : 'rgba(104,176,255,.95)',
@@ -527,7 +430,7 @@ function draw() {
   protractor(pose);
   wheelTravelMark(pose);
   rail(pose);
-  live(pose); charts(pose);
+  live(pose); paintCharts(pose);
   ms = performance.now() - t0;
 }
 
@@ -685,7 +588,7 @@ function drawRear() {
   rearTravelMarks(pose);
   rearDispMark(pose);
   rearRails(pose);
-  rearLive(pose); rearCharts(pose);
+  rearLive(pose); paintCharts(pose);
   ms = performance.now() - t0;
 }
 
@@ -1222,193 +1125,65 @@ function baseSeries() {
   return (BASER = { t: t, s: s });
 }
 
-var CHARTS = null, RCHARTS = null;
-function chartKeys() { return VIEW_CURVES[st.view] || ['sai_deg']; }
-function chartTitle(key) { return CURVE_NAME[key] || R_TITLE[key] || key; }
-function wireChartHelp(box) {
-  [].forEach.call(box.querySelectorAll('.cell'), function (cell) {
-    var btn = cell.querySelector('.q'), desc = cell.querySelector('.desc');
-    if (!btn || !desc) return;
-    btn.onclick = function () {
-      var open = desc.className.indexOf('show') < 0;
-      desc.className = open ? 'desc show' : 'desc';
-      btn.className = open ? 'q on' : 'q';
-      if (btn.setAttribute) btn.setAttribute('aria-expanded', open ? 'true' : 'false');
-    };
-  });
-}
-function buildCharts() {
-  RCHARTS = null;
-  var keys = chartKeys(), n = keys.length, box = document.getElementById('plots');
-  var grid = n === 3 ? ' tri' : n === 4 ? ' quad' : n === 6 ? ' six' : '';
-  box.className = 'plots' + grid;
-  box.innerHTML = keys.map(function (k, i) {
-    var title = chartTitle(k);
-    return '<div class="cell' + (n === 3 ? (i === 2 ? ' full' : ' half') : '') + '">' +
-      '<div class="ph"><span>' + title + '</span>' +
-      '<button class="q" type="button" aria-label="查看' + title + '说明" aria-expanded="false">?</button></div>' +
-      '<canvas></canvas><div class="spec"></div><div class="desc">' +
-      curveHelpHTML(k) + '</div></div>';
-  }).join('');
-  wireChartHelp(box);
-  CHARTS = [].map.call(box.querySelectorAll('.cell'), function (cell, i) {
-    var cv = cell.querySelector('canvas');
-    return { key: keys[i], cv: cv, c2: cv.getContext('2d'), spec: cell.querySelector('.spec'),
-             w: 0, h: 0 };
-  });
+var chartCv = document.getElementById('plot'), chartCtx = chartCv ? chartCv.getContext('2d') : null;
+var chartStage = {
+  susp: st.susp, view: st.view,
+  PAL: PAL, fade: fade,
+  series: function () { return series(); },
+  baseSeries: function () { return baseSeries(); },
+  SPEC: SPEC, RSPEC: R_SPEC, PRESETS: PRESETS, STOCK: STOCK, RSTOCK: RSTOCK, FAC: FAC,
+  AT_SPEC: AT_SPEC, axle: axle, RANGE: RANGE,
+  metricValue: function (k, p, b) { return metricValue(k, p, b); },
+  kpOffset: function (p) { return kpOffsetOf(p); },
+  trail: function (p) { return trailOf(p); },
+  motionRatio: function (p, base) { return motionRatioOf(p, base ? wbBase : wb); },
+  rollCenter: function (p, base) { return rollCenterOf(p, base ? wbBase : wb); },
+  rearAntiSquat: function (p) { return rearAntiSquatOf(p); }
+};
+var chartEngine = window.ChartsModule ? new window.ChartsModule.Charts(chartStage) : null;
+
+function showCurve(on) {
+  var sec = document.getElementById('curveSec'), card = document.getElementById('curve');
+  if (sec) sec.style.display = on ? '' : 'none';
+  if (card) card.style.display = on ? '' : 'none';
 }
 
-function charts(pose) {
-  if (!CHARTS) buildCharts();
-  CHARTS.forEach(function (c) { chart(c, pose); });
-}
-
-function chart(cell, pose) {
-  var w = cell.cv.clientWidth, h = cell.cv.clientHeight;
-  if (!w || !h) return;
-  if (w !== cell.w || h !== cell.h) {
-    cell.w = w; cell.h = h;
-    cell.cv.width = Math.round(w * dpr); cell.cv.height = Math.round(h * dpr);
+/** Paint the single stacked chart canvas; 三维 has no curves so the whole section folds away. */
+function paintCharts(pose) {
+  if (!chartCv || !chartCtx) return;
+  if (st.view === 'iso' || !chartEngine || !chartEngine.keys().length) {
+    showCurve(false);
+    return;
   }
-  var p2 = cell.c2;
-  p2.setTransform(dpr, 0, 0, dpr, 0, 0);
-  p2.clearRect(0, 0, w, h);
+  showCurve(true);
+  var w = chartCv.clientWidth;
+  if (!w) {
+    var card = document.getElementById('curve');
+    w = (card && card.clientWidth ? card.clientWidth : 436) - 24;
+  }
+  if (!w) return;
+  var need = chartEngine.height(w, chartCtx);
+  if (!need) { showCurve(false); return; }
+  chartCv.style.height = need + 'px';
+  var pw = Math.round(w * dpr), ph = Math.round(need * dpr);
+  if (chartCv.width !== pw) chartCv.width = pw;
+  if (chartCv.height !== ph) chartCv.height = ph;
+  chartCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  chartEngine.draw({ ctx: chartCtx, w: w, h: need }, pose);
+}
 
-  var S = series(), key = cell.key, isScrub = key === SCRUB_KEY, isKpOff = key === KP_OFFSET_KEY,
-      isTrail = key === TRAIL_KEY, isRatio = key === MOTION_KEY, isRoll = key === ROLLCENTER_KEY,
-      isPct = key === ANTI_DIVE_KEY, isGeo = isKpOff || isTrail,
-      isMetric = isScrub || isGeo || isRatio || isRoll || isPct;
-  var a = SPEC[key], yv = S.s[key];
-  var x0 = isRoll ? 56 : isGeo ? 48 : isPct ? 42 : 38, x1 = w - 10, y0 = 12, y1 = h - 22;
-  var tx = Math.min(S.t[0], S.t[S.t.length - 1]), tX = Math.max(S.t[0], S.t[S.t.length - 1]);
-  var band = isMetric ? null : [a.target_deg - a.tol_deg, a.target_deg + a.tol_deg];
-  var ref = isScrub ? 0 : isKpOff ? kpOffsetOf(AT_SPEC) : isTrail ? trailOf(AT_SPEC) :
-            isRatio ? motionRatioOf(AT_SPEC, wb) : isRoll ? rollCenterOf(AT_SPEC, wb) :
-            isPct ? 0 : a.target_deg;
-  var lo = Math.min.apply(null, yv), hi = Math.max.apply(null, yv);
-  var base = baseSeries(), bi, bv;
-  if (base) {
-    for (bi = 0; bi < base.t.length; bi++) {
-      bv = base.s[key][bi];
-      if (bv === null || bv === undefined || !isFinite(bv)) continue;
-      if (bv < lo) lo = bv; if (bv > hi) hi = bv;
+if (chartCv) {
+  chartCv.addEventListener('pointerdown', function (e) {
+    if (!chartEngine) return;
+    var r = chartCv.getBoundingClientRect();
+    var hit = chartEngine.hit(e.clientX - r.left, e.clientY - r.top);
+    if (hit && hit.type === 'help') {
+      chartEngine.toggleHelp(hit.key);
+      draw();
     }
-  }
-  /* Near the mechanical droop stop the front-view instant centre runs away; cap the plot scale
-     around the factory roll centre so the useful travel still reads, and clip the trace. */
-  if (isRoll) {
-    lo = Math.max(lo, ref - RC_SPAN_MM);
-    hi = Math.min(hi, ref + RC_SPAN_MM);
-  }
-  if (isMetric) {
-    lo = Math.min(lo, ref); hi = Math.max(hi, ref);
-    var span1 = hi - lo, pad1 = Math.max(span1 * .12, isRatio ? .02 : .5);
-    lo -= pad1; hi += pad1;
-  } else {
-    lo = Math.min(lo, band[0]) - Math.max((hi - lo) * .12, .05);
-    hi = Math.max(hi, band[1]) + Math.max((hi - lo) * .12, .05);
-  }
-  var X = function (v) { return x0 + (v - tx) / ((tX - tx) || 1) * (x1 - x0); };
-  var Y = function (v) { return y1 - (v - lo) / ((hi - lo) || 1) * (y1 - y0); };
-
-  var sLo = Math.max(tx, STOCK[0]), sHi = Math.min(tX, STOCK[1]);
-  if (sHi > sLo) {
-    p2.fillStyle = fade(PAL.dim, .12);
-    p2.fillRect(X(sLo), y0, X(sHi) - X(sLo), y1 - y0);
-  }
-  if (!isMetric) {
-    p2.fillStyle = fade(PAL.accent, .15);
-    p2.fillRect(x0, Y(band[1]), x1 - x0, Y(band[0]) - Y(band[1]));
-  }
-  p2.setLineDash([4, 4]); p2.strokeStyle = fade(PAL.accent, isMetric ? .7 : .85); p2.lineWidth = 1;
-  p2.beginPath(); p2.moveTo(x0, Y(ref)); p2.lineTo(x1, Y(ref)); p2.stroke();
-  p2.setLineDash([]);
-
-  p2.font = '9.5px system-ui'; p2.textAlign = 'right'; p2.textBaseline = 'middle';
-  [hi, ref, lo].forEach(function (v) {
-    p2.fillStyle = v === ref ? PAL.accent : fade(PAL.dim, .9);
-    p2.fillText(isScrub ? scrubTick(v) : isGeo || isRoll ? mmTick(v) :
-      isRatio ? v.toFixed(2) : isPct ? pctTick(v) : v.toFixed(2) + '°', x0 - 5, Y(v));
   });
-  p2.textBaseline = 'alphabetic';
-  /* Two charts share one card, so the axis gets its unit once - on the end that has room for it. */
-  [[tx, 'left'], [0, 'center'], [tX, 'right']].forEach(function (v) {
-    p2.textAlign = v[1];
-    p2.fillStyle = fade(PAL.dim, .9);
-    p2.fillText((v[0] > 0 ? '+' : '') + v[0].toFixed(0) + (v[1] === 'right' ? ' mm' : ''), X(v[0]), h - 6);
-  });
-  p2.textAlign = 'center';
-  p2.fillStyle = fade(PAL.dim, .6);
-  p2.fillText('拉伸', X(tx + (tX - tx) * .13), y0 + 6);
-  p2.fillText('压缩', X(tx + (tX - tx) * .87), y0 + 6);
-  p2.strokeStyle = fade(PAL.dim, .35); p2.lineWidth = 1;
-  p2.beginPath(); p2.moveTo(X(0), y0); p2.lineTo(X(0), y1); p2.stroke();
-  PRESETS.forEach(function (pr) {                       // the marked heights, on the shared axis
-    if (pr.rel < tx || pr.rel > tX) return;
-    p2.strokeStyle = fade(PAL.dim, .3);
-    p2.beginPath(); p2.moveTo(X(pr.rel), y1); p2.lineTo(X(pr.rel), y1 + 4); p2.stroke();
-  });
-
-  p2.save();
-  p2.beginPath(); p2.rect(x0, y0, x1 - x0, y1 - y0); p2.clip();
-  if (base) {
-    p2.beginPath();
-    var started = false;
-    for (bi = 0; bi < base.t.length; bi++) {
-      bv = base.s[key][bi];
-      if (bv === null || bv === undefined || !isFinite(bv)) continue;
-      if (!started) { p2.moveTo(X(base.t[bi]), Y(bv)); started = true; }
-      else p2.lineTo(X(base.t[bi]), Y(bv));
-    }
-    p2.setLineDash([3, 3]); p2.strokeStyle = fade(PAL.dim, .7); p2.lineWidth = 1.2;
-    p2.lineJoin = 'round'; p2.stroke(); p2.setLineDash([]);
-  }
-  p2.beginPath();
-  for (var i = 0; i < yv.length; i++) {
-    if (!isFinite(yv[i])) continue;
-    i ? p2.lineTo(X(S.t[i]), Y(yv[i])) : p2.moveTo(X(S.t[i]), Y(yv[i]));
-  }
-  p2.strokeStyle = PAL.accent; p2.lineWidth = 2; p2.lineJoin = 'round'; p2.stroke();
-  p2.restore();
-
-  var cur = isMetric ? metricValue(key, pose, false) : pose[key.slice(0, -4)];
-  var cx = X(pose.travel - FAC), cy = Y(cur);
-  if (isRoll) cy = Math.max(y0, Math.min(y1, cy));
-  p2.setLineDash([2, 3]); p2.strokeStyle = fade(PAL.dim, .55);
-  p2.beginPath(); p2.moveTo(cx, y0); p2.lineTo(cx, y1); p2.stroke(); p2.setLineDash([]);
-  p2.beginPath(); p2.arc(cx, cy, 4, 0, 6.2832);
-  p2.fillStyle = PAL.accent; p2.fill();
-  p2.strokeStyle = PAL.card; p2.lineWidth = 1.6; p2.stroke();
-
-  if (isScrub) {
-    cell.spec.innerHTML = '<span><b>' + scrubText(cur) + '</b> <i>' + scrubWord(cur) + '</i></span>' +
-      '<span>零位=原厂高度</span>';
-  } else if (isGeo) {
-    cell.spec.innerHTML = '<span><b>' + metricText(cur) + '</b> <i>' +
-      (isKpOff ? kpOffsetWord(cur) : trailWord(cur)) + '</i></span>' +
-      '<span>虚线=原厂高度</span>';
-  } else if (isRoll) {
-    cell.spec.innerHTML = '<span><b>' + metricText(cur) + '</b> <i>离地高度</i></span>' +
-      '<span>虚线=原厂高度</span>';
-  } else if (isRatio) {
-    cell.spec.innerHTML = '<span><b>' + cur.toFixed(2) + '</b> <i>车轮/减振器</i></span>' +
-      '<span>虚线=原厂高度</span>';
-  } else if (isPct) {
-    cell.spec.innerHTML = '<span><b>' + pctText(cur) + '</b> <i>刹车抗点头</i></span>' +
-      '<span>零线=无抗点头</span>';
-  } else {
-    var d = cur - a.target_deg, inTol = Math.abs(d) <= a.tol_deg + 1e-9;
-    cell.spec.innerHTML = '<span><b>' + cur.toFixed(2) + '°</b> <i>标准 ' + specText(a) + '</i></span>' +
-      '<span class="' + (inTol ? 'ok' : 'no') + '">偏差 ' +
-      (a.as_minutes ? signed(d * 60, 0) + '′' : signed(d, 2) + '°') + '</span>';
-  }
 }
-function scrubTick(v) {
-  return (Math.abs(v) < .05 ? '0' : (v > 0 ? '+' : '−') + Math.abs(v).toFixed(0)) + 'mm';
-}
-function mmTick(v) {
-  return (Math.abs(v) < .05 ? '0.0' : signed(v, 1)) + 'mm';
-}
+
 function specText(a) {
   if (a.as_minutes) {
     var tolMin = Math.round(a.tol_deg * 60);
@@ -1451,171 +1226,6 @@ function rearSeries() {
     s.antiSquat.push(rearAntiSquatOf(q));
   }
   return (RSER = { d: d, t: t, s: s });
-}
-var R_TITLE = { camber: '左右车轮外倾角', thrust: '后桥推进角',
-                lateral: '后桥横向位移', longitudinal: '后桥纵向位移',
-                anti_squat_pct: 'Anti-Squat' };
-function rearChartKeys() {
-  if (st.view === 'top') return ['thrust'];
-  if (st.view === 'side') return ['longitudinal', ANTI_SQUAT_KEY];
-  if (st.view === 'iso') return ['camber'];
-  return ['camber', 'lateral'];
-}
-function buildRearCharts() {
-  CHARTS = null;
-  var keys = rearChartKeys(), box = document.getElementById('plots');
-  box.innerHTML = keys.map(function (k) {
-    var title = R_TITLE[k] || k;
-    return '<div class="cell"><div class="ph"><span>' + title + '</span>' +
-      '<button class="q" type="button" aria-label="查看' + title + '说明" aria-expanded="false">?</button></div>' +
-      '<canvas></canvas><div class="spec"></div><div class="desc">' +
-      curveHelpHTML(k) + '</div></div>';
-  }).join('');
-  wireChartHelp(box);
-  RCHARTS = [].map.call(box.querySelectorAll('.cell'), function (cell, i) {
-    var cv = cell.querySelector('canvas');
-    return { key: keys[i], cv: cv, c2: cv.getContext('2d'), spec: cell.querySelector('.spec'),
-             w: 0, h: 0 };
-  });
-}
-function rearCharts(pose) {
-  if (!RCHARTS) buildRearCharts();
-  RCHARTS.forEach(function (c) { rearChart(c, pose); });
-}
-function rearChart(cell, pose) {
-  var w = cell.cv.clientWidth, h = cell.cv.clientHeight;
-  if (!w || !h) return;
-  if (w !== cell.w || h !== cell.h) {
-    cell.w = w; cell.h = h;
-    cell.cv.width = Math.round(w * dpr); cell.cv.height = Math.round(h * dpr);
-  }
-  var p2 = cell.c2;
-  p2.setTransform(dpr, 0, 0, dpr, 0, 0);
-  p2.clearRect(0, 0, w, h);
-
-  var S = rearSeries(), key = cell.key, series, cols, i, j;
-  var isDisp = key === 'lateral' || key === 'longitudinal';
-  var isAs = key === ANTI_SQUAT_KEY, isHeave = isDisp || isAs;
-  var x0 = isAs ? 42 : 38, x1 = w - 10, y0 = 12, y1 = h - 22;
-  var xs = isHeave ? S.t : S.d;
-  var diff = pose.travelL - pose.travelR, mean = (pose.travelL + pose.travelR) / 2;
-  var heavePose = isHeave ? axle.solve(mean, mean) : pose;
-  if (key === 'camber') {
-    series = [S.s.camberL, S.s.camberR]; cols = [PAL.accent, PAL.alt];
-  } else if (key === 'lateral') {
-    series = [S.s.lateral]; cols = [PAL.accent];
-  } else if (key === 'longitudinal') {
-    series = [S.s.longitudinal]; cols = [PAL.accent];
-  } else if (isAs) {
-    series = [S.s.antiSquat]; cols = [PAL.accent];
-  } else {
-    series = [S.s.thrust]; cols = [PAL.accent];
-  }
-  var a = isHeave ? null : (key === 'camber' ? R_SPEC.camber_deg : R_SPEC.thrust_deg);
-  var lo = 1e9, hi = -1e9;
-  for (i = 0; i < series.length; i++) for (j = 0; j < series[i].length; j++) {
-    var v = series[i][j];
-    if (v < lo) lo = v; if (v > hi) hi = v;
-  }
-  var ref = isHeave ? 0 : a.target_deg;
-  if (isHeave) {
-    lo = Math.min(lo, 0); hi = Math.max(hi, 0);
-    var padD = Math.max((hi - lo) * .12, .5);
-    lo -= padD; hi += padD;
-  } else {
-    var band = [a.target_deg - a.tol_deg, a.target_deg + a.tol_deg];
-    lo = Math.min(lo, band[0]); hi = Math.max(hi, band[1]);
-    var pad = Math.max((hi - lo) * .12, .05);
-    lo -= pad; hi += pad;
-  }
-  var X = function (v) { return x0 + (v - xs[0]) / (xs[xs.length - 1] - xs[0]) * (x1 - x0); };
-  var Y = function (v) { return y1 - (v - lo) / ((hi - lo) || 1) * (y1 - y0); };
-
-  /* Original travel range: pure-heave charts use the travel axis directly; roll charts sweep
-     tL = diff/2, tR = -diff/2, so both wheels stay inside the range up to |diff| = 2 * upper. */
-  var stockX = isHeave ? RSTOCK :
-    [Math.max(2 * RSTOCK[0], -2 * RSTOCK[1]), Math.min(2 * RSTOCK[1], -2 * RSTOCK[0])];
-  var sxLo = Math.max(xs[0], stockX[0]), sxHi = Math.min(xs[xs.length - 1], stockX[1]);
-  if (sxHi > sxLo) {
-    p2.fillStyle = fade(PAL.dim, .12);
-    p2.fillRect(X(sxLo), y0, X(sxHi) - X(sxLo), y1 - y0);
-  }
-  if (!isHeave) {
-    p2.fillStyle = fade(PAL.accent, .15);
-    p2.fillRect(x0, Y(band[1]), x1 - x0, Y(band[0]) - Y(band[1]));
-  }
-  p2.setLineDash([4, 4]); p2.strokeStyle = fade(PAL.accent, .85); p2.lineWidth = 1;
-  p2.beginPath(); p2.moveTo(x0, Y(ref)); p2.lineTo(x1, Y(ref)); p2.stroke();
-  p2.setLineDash([]);
-
-  p2.font = '9.5px system-ui'; p2.textAlign = 'right'; p2.textBaseline = 'middle';
-  [hi, ref, lo].forEach(function (v) {
-    p2.fillStyle = v === ref ? PAL.accent : fade(PAL.dim, .9);
-    p2.fillText(isDisp ? mmTick(v) : isAs ? pctTick(v) : v.toFixed(2) + '°', x0 - 5, Y(v));
-  });
-  p2.textBaseline = 'alphabetic';
-  [[xs[0], 'left'], [0, 'center'], [xs[xs.length - 1], 'right']].forEach(function (v) {
-    p2.textAlign = v[1];
-    p2.fillStyle = fade(PAL.dim, .9);
-    p2.fillText((v[0] > 0 ? '+' : '') + v[0].toFixed(0) + (v[1] === 'right' ? ' mm' : ''),
-                X(v[0]), h - 6);
-  });
-  p2.textAlign = 'center';
-  p2.fillStyle = fade(PAL.dim, .6);
-  if (isHeave) {
-    p2.fillText('后桥整体压缩行程', X(0), y0 + 6);
-  } else {
-    p2.fillText('右高', X(-100), y0 + 6);
-    p2.fillText('左高', X(100), y0 + 6);
-  }
-  p2.strokeStyle = fade(PAL.dim, .35); p2.lineWidth = 1;
-  p2.beginPath(); p2.moveTo(X(0), y0); p2.lineTo(X(0), y1); p2.stroke();
-
-  for (i = 0; i < series.length; i++) {
-    p2.beginPath();
-    for (j = 0; j < series[i].length; j++) {
-      j ? p2.lineTo(X(xs[j]), Y(series[i][j])) : p2.moveTo(X(xs[j]), Y(series[i][j]));
-    }
-    p2.strokeStyle = cols[i]; p2.lineWidth = 2; p2.lineJoin = 'round'; p2.stroke();
-  }
-
-  var cx = X(isHeave ? mean : diff);
-  p2.setLineDash([2, 3]); p2.strokeStyle = fade(PAL.dim, .55);
-  p2.beginPath(); p2.moveTo(cx, y0); p2.lineTo(cx, y1); p2.stroke(); p2.setLineDash([]);
-  var cur = key === 'camber' ? [pose.camberL, pose.camberR] :
-            key === 'lateral' ? [heavePose.d[1]] :
-            key === 'longitudinal' ? [heavePose.d[0]] :
-            isAs ? [rearAntiSquatOf(heavePose)] : [pose.thrust];
-  for (i = 0; i < cur.length; i++) {
-    p2.beginPath(); p2.arc(cx, Y(cur[i]), 4, 0, 6.2832);
-    p2.fillStyle = cols[i]; p2.fill();
-    p2.strokeStyle = PAL.card; p2.lineWidth = 1.6; p2.stroke();
-  }
-
-  if (key === 'camber') {
-    cell.spec.innerHTML =
-      '<span>左 <b>' + pose.camberL.toFixed(2) + '°</b> <span class="' +
-        (alignOk(a, pose.camberL) ? 'ok' : 'no') + '">偏差 ' + alignDelta(a, pose.camberL) +
-        '</span></span>' +
-      '<span>右 <b>' + pose.camberR.toFixed(2) + '°</b> <span class="' +
-        (alignOk(a, pose.camberR) ? 'ok' : 'no') + '">偏差 ' + alignDelta(a, pose.camberR) +
-        '</span></span>' +
-      '<span>标准 <i>' + specText(a) + '</i></span>' +
-      '<span>轮高差 <b>' + signed(diff, 1) + ' mm</b></span>';
-  } else if (isDisp) {
-    var dv = key === 'lateral' ? heavePose.d[1] : heavePose.d[0];
-    var dw = key === 'lateral' ? rearLateralWord(dv) : rearLongWord(dv);
-    cell.spec.innerHTML = '<span><b>' + dispText(dv) + '</b> <i>（' + dw + '）</i></span>' +
-      '<span>' + (key === 'lateral' ? '右移为正' : '后移为正') + ' · 零线=原厂</span>';
-  } else if (isAs) {
-    cell.spec.innerHTML = '<span><b>' + pctText(cur[0]) + '</b> <i>加速抗下蹲</i></span>' +
-      '<span>零线=无抗下蹲</span>';
-  } else {
-    cell.spec.innerHTML = '<span><b>' + pose.thrust.toFixed(2) + '°</b> <i>标准 ' +
-      specText(a) + '</i></span>' +
-      '<span class="' + (alignOk(a, pose.thrust) ? 'ok' : 'no') + '">偏差 ' +
-      alignDelta(a, pose.thrust) + '</span>';
-  }
 }
 /* --------------------------------------------------------------- inverse */
 
@@ -1679,6 +1289,7 @@ function rebuild() {
   LO_TH = Math.min(AT_DROP.theta, AT_BUMP.theta);
   HI_TH = Math.max(AT_DROP.theta, AT_BUMP.theta);
   SER = null; BASER = null;
+  chartStage.AT_SPEC = AT_SPEC;
   if (window.__app) {
     window.__app.wb = wb;
     if (window.__app.domain) { window.__app.domain[0] = REL_DROP; window.__app.domain[1] = REL_BUMP; }
@@ -1959,10 +1570,11 @@ window.addEventListener('keydown', function (e) {
 function setView(v) {
   if (!VIEWS[v]) return;
   st.view = v;
+  chartStage.view = v;
+  if (chartEngine) chartEngine.clear();
   [].forEach.call(document.querySelectorAll('#views button'), function (x) {
     x.className = x.dataset.v === v ? 'on' : '';
   });
-  if (st.susp === 'rear') buildRearCharts(); else buildCharts();
   fit(W, H); draw();
 }
 [].forEach.call(document.querySelectorAll('#views button'), function (b) {
@@ -1973,6 +1585,8 @@ function setSusp(a) {
   cancelAnimationFrame(glideRAF);
   drag = null;
   st.susp = a;
+  chartStage.susp = a;
+  if (chartEngine) chartEngine.clear();
   [].forEach.call(document.querySelectorAll('#axle button'), function (b) {
     b.className = b.dataset.a === a ? 'on' : '';
   });
@@ -1980,9 +1594,15 @@ function setSusp(a) {
   [].forEach.call(document.querySelectorAll('#views button'), function (b) {
     if (b.dataset.v === 'front') b.textContent = a === 'rear' ? '后视' : '前视';
   });
-  if (a === 'rear') { CHARTS = null; buildRearCharts(); }
-  else { RCHARTS = null; buildCharts(); }
+  syncTip();
   fit(W, H); draw();
+}
+function syncTip() {
+  var tip = document.getElementById('tip');
+  if (!tip) return;
+  tip.textContent = st.susp === 'rear'
+    ? '左右两条滑轨分别调两轮高度，按住车桥上下拖动可同时升降'
+    : '上下拖动左侧滑轨改升高，按住车轮上下拖动看轮胎行程';
 }
 [].forEach.call(document.querySelectorAll('#axle button'), function (b) {
   b.onclick = function () { setSusp(b.dataset.a); };
@@ -2073,6 +1693,8 @@ function setTheme(t) {
       if (s) st.th = s.theta;
     }
   }
+  chartStage.susp = st.susp; chartStage.view = st.view;
+  syncTip();
   repaintTheme();
   [].forEach.call(document.querySelectorAll('#views button'), function (x) {
     x.className = x.dataset.v === st.view ? 'on' : '';
@@ -2129,9 +1751,10 @@ if (window.location.search.indexOf('dbg') >= 0) {
       base: function () { return baseSeries(); }
     } : null,
     curves: function () {
-      var cs = st.susp === 'rear' ? RCHARTS : CHARTS;
-      return cs ? cs.map(function (c) { return c.key; }) : [];
+      return window.ChartsModule ? window.ChartsModule.keysFor(st.susp, st.view) : [];
     },
+    chart: function () { return chartEngine; },
+    chartStage: chartStage,
     susp: function () { return st.susp; }, setSusp: setSusp,
     rear: { solver: axle, G: GR, MESH: MR, views: REAR_VIEWS, range: RANGE, reference: REF,
             align: R_SPEC, presets: PRESETS, stock: RSTOCK, railWidth: REAR_RAIL,
@@ -2145,7 +1768,9 @@ if (window.location.search.indexOf('dbg') >= 0) {
               return rearAntiSquatOf(axle.solve(m, m));
             },
             antiSquatSeries: function () { return rearSeries().s.antiSquat; },
-            curves: function () { return RCHARTS ? RCHARTS.map(function (c) { return c.key; }) : []; } } };
+            curves: function () {
+              return window.ChartsModule ? window.ChartsModule.keysFor('rear', st.view) : [];
+            } } };
   setInterval(function () {
     if (st.susp === 'rear') {
       console.log('rear faces ' + rasm.faces + ' in ' + rasm.runs + ' fills, ' + ms.toFixed(1) +

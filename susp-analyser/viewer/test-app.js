@@ -133,6 +133,7 @@ function makeCtx(canvas, log) {
   const st = { fillStyle: '#000000', strokeStyle: '#000000', lineWidth: 1, dash: null,
     textAlign: 'start', textBaseline: 'alphabetic', font: '' };
   let path = [];
+  let tx = 0, ty = 0, tstack = [];
   function push(type, style, extra) {
     rec[type] = (rec[type] || 0) + 1;
     if (style !== undefined && style !== null && typeof style !== 'object' && !validColor(style)) {
@@ -144,23 +145,27 @@ function makeCtx(canvas, log) {
   }
   const ctx = {
     canvas: canvas, rec: rec,
-    save() {}, restore() {}, setTransform() {}, translate() {}, scale() {}, clip() {},
+    save() { tstack.push([tx, ty]); }, restore() { const t = tstack.pop(); if (t) { tx = t[0]; ty = t[1]; } },
+    setTransform(a, b, c, d, e, f) { tx = e || 0; ty = f || 0; },
+    translate(x, y) { tx += x; ty += y; },
+    scale() {}, clip() {},
     beginPath() { path = []; },
-    moveTo(x, y) { path.push({ x: x, y: y }); },
-    lineTo(x, y) { path.push({ x: x, y: y }); },
+    moveTo(x, y) { path.push({ x: x + tx, y: y + ty }); },
+    lineTo(x, y) { path.push({ x: x + tx, y: y + ty }); },
+    arcTo(x1, y1, x2, y2) { path.push({ x: x2 + tx, y: y2 + ty }); },
     closePath() {},
-    arc(x, y, r) { path.push({ x: x, y: y, r: r }); },
-    rect(x, y, w, h) { path.push({ x: x, y: y, w: w, h: h }); },
+    arc(x, y, r) { path.push({ x: x + tx, y: y + ty, r: r }); },
+    rect(x, y, w, h) { path.push({ x: x + tx, y: y + ty, w: w, h: h }); },
     fill() { push('fill', st.fillStyle, { path: path.slice() }); },
     stroke() { push('stroke', st.strokeStyle, { path: path.slice() }); },
-    fillRect(x, y, w, h) { push('fillRect', st.fillStyle, { x: x, y: y, w: w, h: h }); },
+    fillRect(x, y, w, h) { push('fillRect', st.fillStyle, { x: x + tx, y: y + ty, w: w, h: h }); },
     clearRect() {}, strokeRect() {},
-    fillText(t, x, y) { push('text', st.fillStyle, { text: String(t), x: x, y: y }); },
+    fillText(t, x, y) { push('text', st.fillStyle, { text: String(t), x: x + tx, y: y + ty }); },
     strokeText() {},
     measureText(t) { return { width: String(t).length * 6 }; },
     setLineDash(d) { st.dash = d ? d.slice() : null; },
     createLinearGradient() { return new Gradient(); },
-    drawImage(img, x, y, w, h) { push('blit', null, { x: x, y: y, w: w || img.width, h: h || img.height }); }
+    drawImage(img, x, y, w, h) { push('blit', null, { x: x + tx, y: y + ty, w: w || img.width, h: h || img.height }); }
   };
   ['lineWidth', 'lineCap', 'lineJoin', 'textAlign', 'textBaseline', 'font',
     'imageSmoothingEnabled', 'imageSmoothingQuality'].forEach((k) => {
@@ -203,6 +208,12 @@ function boot(query) {
   }
   wireCanvas(byId('stage'), true);
   byId('stage')._cw = SIZE.w; byId('stage')._ch = SIZE.h;
+  const plotEl = byId('plot');
+  if (plotEl) {
+    wireCanvas(plotEl, true);
+    plotEl._cw = SIZE.w - 24;
+    plotEl.getBoundingClientRect = () => ({ width: plotEl._cw, height: plotEl._ch, left: 0, top: 0 });
+  }
 
   const sandbox = { console, Math, JSON, Date, Object, Error, isFinite, NaN, Infinity, Set, Map,
     RegExp, String, Number, Boolean, parseInt, parseFloat, encodeURIComponent, decodeURIComponent,
@@ -243,14 +254,13 @@ function boot(query) {
 
   vm.createContext(sandbox);
   ['kinematics.js', 'geometry.js', 'geometry_rear.js', 'kinematics_rear.js',
-    'meshes.js', 'meshes_rear.js', 'mesh3d.js'].forEach((f) =>
+    'meshes.js', 'meshes_rear.js', 'mesh3d.js', 'charts.js'].forEach((f) =>
     vm.runInContext(fs.readFileSync(p.join(dir, f), 'utf8'), sandbox, { filename: f }));
   const t0 = Date.now();
   vm.runInContext(appScript, sandbox, { filename: 'app.js' });
   const out = { sb: sandbox, byId: byId, stage: byId('stage'),
     soft: made.filter((e) => e.tagName === 'canvas')[0], ms: Date.now() - t0 };
-  /* the chart row is rebuilt whenever the view changes, so read it live off the DOM */
-  Object.defineProperty(out, 'plots', { get: () => byId('plots').querySelectorAll('canvas') });
+  Object.defineProperty(out, 'plots', { get: () => { const e = byId('plot'); return e ? [e] : []; } });
   return out;
 }
 
@@ -270,6 +280,30 @@ const STOCK_FILL = /,0\.12\)$/;
 const ops = A.stage.rec.ops;
 const bad = A.stage.rec.bad.concat(A.soft.rec.bad,
   [].concat.apply([], A.plots.map((c) => c.rec.bad)));
+
+const PLOT_W = SIZE.w - 24;
+function chartCells(S) {
+  const eng = S.sb.__app.chart();
+  return (eng && eng._layout) ? eng._layout.cells : [];
+}
+function cellOps(S, i, from) {
+  const c = chartCells(S)[i], el = S.byId('plot');
+  if (!c || !el) return [];
+  return el.rec.ops.slice(from || 0).filter(function (o) {
+    if (o.path && o.path.length) {
+      return o.path.some(function (pt) { return pt.y >= c.y - 1 && pt.y <= c.y + c.h + 1; });
+    }
+    return o.y !== undefined && o.y >= c.y - 1 && o.y <= c.y + c.h + 1;
+  });
+}
+function cellTexts(S, i, from) {
+  return cellOps(S, i, from).filter(function (o) { return o.type === 'text'; })
+    .map(function (o) { return o.text; });
+}
+function curveShown(S) {
+  const sec = S.byId('curveSec'), card = S.byId('curve');
+  return !!sec && sec.style.display !== 'none' && !!card && card.style.display !== 'none';
+}
 
 /* ---- 1. every colour that reached a canvas was parseable ---- */
 ok(bad.length === 0, 'every canvas colour is valid (' + ops.length + ' stage ops, ' +
@@ -519,13 +553,19 @@ ok(views.filter((b) => b.className === 'on').map((b) => b.dataset.v).join() === 
 const ALT = themeVars('gold')['--alt'] || '#68b0ff';
 ok(APP.curves().join('/') === 'sai_deg/camber_deg/scrub_mm/kp_offset_mm/motion_ratio/roll_center_mm',
   '前视 draws 主销内倾, 前轮外倾, 横向位移, 主销偏距, 压缩比 and 侧倾中心 together: ' + APP.curves().join(' '));
-ok(A.plots.length === 6 && A.byId('plots').className === 'plots six',
-  '前视 gets six canvases in a 2×3 grid, not one tab at a time');
-ok(A.plots.every((c) => c.parent.className === 'cell') &&
-   A.byId('plots').children.map((c) => c.className).join('/') === 'cell/cell/cell/cell/cell/cell',
-  'the six charts share the grid evenly, two per row');
-A.plots.forEach(function (c, i) {
-  const o = c.rec.ops, key = APP.curves()[i], isScrub = key === 'scrub_mm';
+ok(A.plots.length === 1 && A.byId('plot') && A.byId('curve').querySelector('canvas') === A.byId('plot'),
+  'the charts share one full-width canvas #plot, like the mini program');
+(function () {
+  const cs = chartCells(A), H = PLOT_W / 2;
+  ok(cs.length === 6 && cs.map((c) => c.key).join('/') === APP.curves().join('/') &&
+     cs.every((c, i) => c.x === 0 && c.w === PLOT_W && c.h === H && c.y === i * (H + 6)),
+    'six 2:1 stacked cells at full width: ' + cs.map((c) => c.y + '+' + c.h).join(' '));
+  ok(A.byId('plot').style.height === (6 * H + 5 * 6) + 'px',
+    'the canvas carries the stacked height: ' + A.byId('plot').style.height);
+})();
+APP.curves().forEach(function (key, i) {
+  const cell = chartCells(A)[i], o = cellOps(A, i), ch = cell.h;
+  const isScrub = key === 'scrub_mm';
   const isRatio = key === 'motion_ratio', isRoll = key === 'roll_center_mm';
   const isGeo = key === 'kp_offset_mm' || key === 'trail_mm';
   const isMetric = isScrub || isGeo || isRatio || isRoll;
@@ -548,7 +588,7 @@ A.plots.forEach(function (c, i) {
   ok(curve && curve.style === ACCENT,
     key + ': the curve uses the accent colour, same as every other chart');
   const axis = o.filter((x) => x.type === 'text' && /(?:^|\s)[+−-]?\d+$/.test(x.text) &&
-    Math.abs(x.y - (158 - 6)) < 1);
+    Math.abs(x.y - (cell.y + ch - 50 + 12)) < 1);
   ok(o.filter((x) => x.type === 'text' && /mm$/.test(x.text)).length >= 1 && axis.length >= 2,
     key + ': the travel axis is labelled at both ends and at zero, unit once');
   const boxes = o.filter((x) => x.type === 'text').map((x) => {
@@ -578,29 +618,29 @@ A.plots.forEach(function (c, i) {
     }
     const axes = o.filter((x) => x.type === 'text' && /mm$/.test(x.text));
     if (isScrub) ok(axes.some((x) => x.text === '0mm'), key + ': the zero datum is labelled on the y axis');
-    else if (!isRatio) ok(axes.filter((x) => /^[+−]?\d+\.\dmm$/.test(x.text)).length >= 3,
-      key + ': the metric axis keeps one decimal');
+    else if (!isRatio) ok(axes.filter((x) => /^[+−]?\d+\.\dmm$/.test(x.text)).length >= 2,
+      key + ': the metric axis labels both ends with one decimal: ' +
+      axes.map((x) => x.text).join(' / '));
   } else {
     ok(o.filter((x) => x.type === 'text' && /°$/.test(x.text)).length >= 3,
       key + ': the angle axis is labelled');
   }
-  const sp = c.parent.querySelector('.spec');
+  const cap = o.filter((x) => x.type === 'text').map((x) => x.text).join('|');
   if (isScrub) {
-    ok(/mm/.test(sp.innerHTML) && /零位=原厂高度/.test(sp.innerHTML) && /原位|外移|内移/.test(sp.innerHTML),
-      key + ': the caption prints the scrub value, direction and datum');
+    ok(/mm/.test(cap) && /零位=原厂高度/.test(cap) && /原位|外移|内移/.test(cap),
+      key + ': the canvas caption prints the scrub value, direction and datum');
   } else if (isGeo) {
-    ok(/mm/.test(sp.innerHTML) && /虚线=原厂高度/.test(sp.innerHTML) && /内偏|外偏|零位|正拖距|负拖距|零拖距/.test(sp.innerHTML),
-      key + ': the caption prints the metric value, direction and datum');
+    ok(/mm/.test(cap) && /虚线=原厂高度/.test(cap) && /内偏|外偏|零位|正拖距|负拖距|零拖距/.test(cap),
+      key + ': the canvas caption prints the metric value, direction and datum');
   } else if (isRatio) {
-    ok(/\d+\.\d\d/.test(sp.innerHTML) && /车轮\/减振器/.test(sp.innerHTML) &&
-       /虚线=原厂高度/.test(sp.innerHTML),
-      key + ': the caption prints the motion ratio, meaning and datum');
+    ok(/\d+\.\d\d/.test(cap) && /车轮\/减振器/.test(cap) && /虚线=原厂高度/.test(cap),
+      key + ': the canvas caption prints the motion ratio, meaning and datum');
   } else if (isRoll) {
-    ok(/mm/.test(sp.innerHTML) && /离地高度/.test(sp.innerHTML) && /虚线=原厂高度/.test(sp.innerHTML),
-      key + ': the caption prints the roll-centre height and datum');
+    ok(/mm/.test(cap) && /离地高度/.test(cap) && /虚线=原厂高度/.test(cap),
+      key + ': the canvas caption prints the roll-centre height and datum');
   } else {
-    ok(/标准/.test(sp.innerHTML) && /偏差/.test(sp.innerHTML),
-      key + ': the caption prints the target and the deviation');
+    ok(/标准/.test(cap) && /偏差/.test(cap),
+      key + ': the canvas caption prints the target and the deviation');
   }
 });
 
@@ -621,55 +661,91 @@ A.plots.forEach(function (c, i) {
   const D = boot('?dbg=1&sf=9.39&lca=1');
   ok(D.byId('adj').className === 'open' && D.sb.__app.adj.open() === true,
     'a deep link carrying mount shifts opens the panel automatically');
-  ok(/<h2>悬架几何图表<\/h2>/.test(bodyHTML) &&
+  ok(/<div class="sec" id="curveSec">悬架几何图表<\/div>/.test(bodyHTML) &&
      !/定位角度、Scrub 与主销几何曲线/.test(bodyHTML),
-    'the curve card is titled 悬架几何图表');
-  const textOf = (el) => [el].concat(el.all()).map((n) => n.textContent).join('');
-  const cells = S.byId('plots').querySelectorAll('.cell');
-  const titles = cells.map((c) => c.querySelector('.ph').querySelector('span').textContent);
-  ok(titles.join('/') === '主销内倾/前轮外倾/横向位移/主销偏距/压缩比/侧倾中心',
-    'the front chart titles use the new 横向位移 name: ' + titles.join(' / '));
-  ok(/\.plots \.desc\s*\{[^}]*display:\s*none/.test(cssText) &&
-     /\.plots \.desc\.show\s*\{[^}]*display:\s*block/.test(cssText),
-    'each chart explanation stays hidden until its ? is clicked');
-  ok(/\.plots \.cell\s*\{[^}]*position:\s*relative/.test(cssText) &&
-     /\.plots \.desc\s*\{[^}]*position:\s*absolute/.test(cssText) &&
-     /\.plots \.desc\s*\{[^}]*top:\s*19px/.test(cssText) &&
-     /\.plots \.desc\s*\{[^}]*bottom:\s*0/.test(cssText),
-    'each chart explanation overlays its chart cell instead of pushing the layout down');
-  S.plots.forEach(function (c, i) {
-    const cell = c.parent, q = cell.querySelector('.q'), desc = cell.querySelector('.desc');
-    ok(!!q && q.textContent === '?' && !!desc, titles[i] + ': a ? sits in the chart heading');
-    const dt = textOf(desc);
-    ok(dt.indexOf('介绍') >= 0 && dt.indexOf('过大会怎样') >= 0 && dt.indexOf('过小会怎样') >= 0,
-      titles[i] + ': the folded explanation covers 介绍 / 过大会怎样 / 过小会怎样');
-    q.onclick();
-    ok(desc.className === 'desc show' && q.className === 'q on',
-      titles[i] + ': clicking ? opens the explanation');
-    q.onclick();
-    ok(desc.className === 'desc' && q.className === 'q',
-      titles[i] + ': clicking ? again folds it back');
+    'the curve section is titled 悬架几何图表 and sits outside a card, like the mini program');
+  ok(S.byId('curve').querySelector('canvas') === S.byId('plot') &&
+     S.byId('curve').querySelector('.soon') &&
+     S.byId('curve').querySelector('.soon').textContent === '更多车型待开发',
+    'the 悬架几何图表 card holds the single plot canvas and the 更多车型待开发 caption');
+  const axleEl = S.byId('axle'), motionEl = S.byId('motion');
+  ok(/<div class="sec secrow">[\s\S]{0,80}?<span>悬架几何动态展示<\/span>[\s\S]{0,60}?<div id="axle">/.test(bodyHTML) &&
+     !!axleEl && !!motionEl && bodyHTML.indexOf('id="axle"') < bodyHTML.indexOf('id="motion"'),
+    '悬架几何动态展示 carries the 前悬架/后悬架 pills outside the motion card');
+  ok(S.byId('tip') && S.byId('tip').textContent === '上下拖动左侧滑轨改升高，按住车轮上下拖动看轮胎行程',
+    'the front drag tip matches the mini program: ' + (S.byId('tip') && S.byId('tip').textContent));
+  const RS = boot('?dbg=1&susp=rear');
+  ok(RS.byId('tip').textContent === '左右两条滑轨分别调两轮高度，按住车桥上下拖动可同时升降',
+    'the rear drag tip matches the mini program: ' + RS.byId('tip').textContent);
+  ok(!/<div class="cell">|class="plots/.test(bodyHTML) && !/\.plots/.test(cssText),
+    'the old multi-canvas grid markup and CSS are gone');
+  const eng = S.sb.__app.chart(), HLP = S.sb.ChartsModule.HELP;
+  ok(!!eng && eng._btns.length === 6 &&
+     eng._btns.map((b) => b.key).join('/') === S.sb.__app.curves().join('/'),
+    'each stacked cell exposes a ? hit region: ' + (eng && eng._btns.length));
+  ok(S.sb.__app.curves().map(function (k, i) {
+    return cellTexts(S, i)[0];
+  }).join('/') === '主销内倾/前轮外倾/横向位移/主销偏距/压缩比/侧倾中心',
+    'the front cell titles use the new 横向位移 name: ' +
+    S.sb.__app.curves().map(function (k, i) { return cellTexts(S, i)[0]; }).join(' / '));
+  const plot = S.byId('plot');
+  let scrubPanel = '';
+  S.sb.__app.curves().forEach(function (key, i) {
+    const b = eng._btns.filter((x) => x.key === key)[0];
+    const n = plot.rec.ops.length;
+    plot.fire('pointerdown', { clientX: b.x, clientY: b.y });
+    const txt = cellTexts(S, i, n).join('');
+    if (key === 'scrub_mm') scrubPanel = txt;
+    ok(eng.isOpen(key) && chartCells(S)[i].open,
+      key + ': tapping ? opens the inline help panel inside its own cell');
+    ok(txt.indexOf('介绍') >= 0 && txt.indexOf('过大会怎样') >= 0 && txt.indexOf('过小会怎样') >= 0 &&
+       txt.indexOf(HLP[key].intro) >= 0 && txt.indexOf(HLP[key].high) >= 0 &&
+       txt.indexOf(HLP[key].low) >= 0,
+      key + ': the panel prints the full 介绍 / 过大会怎样 / 过小会怎样 text');
+    const b2 = eng._btns.filter((x) => x.key === key)[0];
+    plot.fire('pointerdown', { clientX: b2.x, clientY: b2.y });
+    ok(!eng.isOpen(key) && !chartCells(S)[i].open,
+      key + ': tapping ? again folds the panel back');
   });
-  const sd = textOf(cells[2].querySelector('.desc'));
-  ok(/Scrub/.test(sd) && /向外/.test(sd) && /向内/.test(sd),
+  const keys0 = S.sb.__app.curves();
+  let bb = eng._btns.filter((x) => x.key === keys0[0])[0];
+  plot.fire('pointerdown', { clientX: bb.x, clientY: bb.y });
+  bb = eng._btns.filter((x) => x.key === keys0[1])[0];
+  plot.fire('pointerdown', { clientX: bb.x, clientY: bb.y });
+  ok(eng.isOpen(keys0[0]) && eng.isOpen(keys0[1]),
+    'two help panels can stay open at the same time');
+  const openCs = chartCells(S);
+  ok(openCs.every((c, i) => !i || c.y === openCs[i - 1].y + openCs[i - 1].h + 6) &&
+     plot.style.height === Math.ceil(openCs[openCs.length - 1].y +
+       openCs[openCs.length - 1].h) + 'px',
+    'the open cells keep the 6px stack and the canvas height follows: ' + plot.style.height);
+  keys0.slice(0, 2).forEach(function (key) {
+    const b3 = eng._btns.filter((x) => x.key === key)[0];
+    plot.fire('pointerdown', { clientX: b3.x, clientY: b3.y });
+  });
+  ok(!eng.isOpen(keys0[0]) && !eng.isOpen(keys0[1]) &&
+     chartCells(S).length === 6 && chartCells(S).every((c) => !c.open && c.h === PLOT_W / 2),
+    'closing both panels restores the six closed 2:1 cells');
+  ok(/Scrub/.test(scrubPanel) && /向外/.test(scrubPanel) && /向内/.test(scrubPanel),
     '横向位移 help defines the Scrub zero, outward-positive sign and both directions');
-  [['?v=side', '主销后倾/主销拖距/Anti-Dive'], ['?v=top', '前轮前束'],
-   ['?dbg=1&susp=rear', '左右车轮外倾角/后桥横向位移'],
-   ['?dbg=1&susp=rear&v=top', '后桥推进角'],
-   ['?dbg=1&susp=rear&v=side', '后桥纵向位移/Anti-Squat']]
+  [['?v=side', '主销后倾/主销拖距/Anti-Dive', 3],
+   ['?v=top', '前轮前束', 1],
+   ['?dbg=1&susp=rear', '左右车轮外倾角/后桥横向位移', 2],
+   ['?dbg=1&susp=rear&v=top', '后桥推进角', 1],
+   ['?dbg=1&susp=rear&v=side', '后桥纵向位移/Anti-Squat', 2]]
     .forEach(function (row) {
-      const T = boot(row[0]);
-      const cs = T.byId('plots').querySelectorAll('.cell');
-      const ts = cs.map((c) => c.querySelector('.ph').querySelector('span').textContent).join('/');
-      ok(ts === row[1] && cs.length === row[1].split('/').length &&
-         cs.every((c) => {
-           const q = c.querySelector('.q'), d = c.querySelector('.desc');
-           const dt = d ? textOf(d) : '';
-           return q && q.textContent === '?' && d &&
-             dt.indexOf('介绍') >= 0 && dt.indexOf('过大会怎样') >= 0 &&
-             dt.indexOf('过小会怎样') >= 0;
-         }),
-        row[0] + ': every chart in this view has its own ? explanation (' + ts + ')');
+      const T = boot(row[0]), e2 = T.sb.__app.chart();
+      const cs = chartCells(T), H2 = T.sb.ChartsModule.HELP;
+      const ts = cs.map(function (c, i) { return cellTexts(T, i)[0]; }).join('/');
+      ok(ts === row[1] && cs.length === row[2] && ts.split('/').length === cs.length &&
+         e2._btns.length === cs.length,
+        row[0] + ': every stacked cell is titled and has its own ? (' + ts + ')');
+      const b4 = e2._btns[0], key = b4.key, n = T.byId('plot').rec.ops.length;
+      T.byId('plot').fire('pointerdown', { clientX: b4.x, clientY: b4.y });
+      const ot = cellTexts(T, 0, n).join('');
+      ok(e2.isOpen(key) && ot.indexOf(H2[key].intro) >= 0 &&
+         ot.indexOf(H2[key].high) >= 0 && ot.indexOf(H2[key].low) >= 0,
+        row[0] + ': tapping ? opens the full explanation inside the first cell');
     });
 }
 
@@ -748,10 +824,10 @@ A.plots.forEach(function (c, i) {
   ok(bs && bs.s.kp_offset_mm && bs.s.kp_offset_mm.length === 61 && bs.s.kp_offset_mm[0] !== null &&
      bs.s.trail_mm && bs.s.trail_mm.length === 61 && bs.s.trail_mm[0] !== null,
     'and carries kingpin offset and trail for the dashed factory-mount curves');
-  shifted.plots.forEach(function (c, i) {
-    const baseLine = c.rec.ops.filter((x) => x.type === 'stroke' && x.dash &&
+  SW.curves().forEach(function (key, i) {
+    const baseLine = cellOps(shifted, i).filter((x) => x.type === 'stroke' && x.dash &&
       x.dash.join() === '3,3' && x.path.length >= 40 && x.path.length <= 61);
-    ok(baseLine.length === 1, SW.curves()[i] + ': factory-mount dashed reference joins the chart');
+    ok(baseLine.length === 1, key + ': factory-mount dashed reference joins the chart');
   });
 }
 
@@ -812,7 +888,7 @@ ok(stray.length === 0, 'no canvas label falls outside the stage' +
 /* ---- 11. the other states boot clean, and each carries its own chart ---- */
 [['?v=side', '侧视', 'gold', 'caster_deg/trail_mm/anti_dive_pct'],
  ['?v=top', '俯视', 'gold', 'toe_deg'],
- ['?v=iso', '三维', 'gold', 'sai_deg/camber_deg'],
+ ['?v=iso', '三维', 'gold', ''],
  ['?theme=green', '白绿', 'green', 'sai_deg/camber_deg/scrub_mm/kp_offset_mm/motion_ratio/roll_center_mm'],
  ['?v=top&theme=green&lift=3.0', '俯视+白绿+3寸', 'green', 'toe_deg']].forEach((c) => {
   const H = HUES[c[2]], TUBE = c[0].indexOf('green') >= 0 ? H.tube : HUE.tube, top = c[0].indexOf('top') >= 0;
@@ -823,6 +899,10 @@ ok(stray.length === 0, 'no canvas label falls outside the stage' +
   ok(b2.length === 0, c[1] + ': clean boot, ' + b2.length + ' bad colours');
   ok(S.sb.__app.curves().join('/') === c[3], c[1] + ': the chart row follows the view - ' +
     S.sb.__app.curves().join(' '));
+  ok(c[0] === '?v=iso'
+      ? !curveShown(S) && chartCells(S).length === 0
+      : curveShown(S) && chartCells(S).length === c[3].split('/').length,
+    c[1] + (c[0] === '?v=iso' ? ': 三维 hides the 悬架几何图表 section' : ': the chart cells show'));
   ok(S.soft.rec.fill > 500 && S.stage.rec.fill > 8,
     c[1] + ': ' + S.soft.rec.fill + ' shell faces + ' + S.stage.rec.fill + ' overlay fills');
   if (!top) {
@@ -874,11 +954,18 @@ ok(stray.length === 0, 'no canvas label falls outside the stage' +
   /* switching through all four views keeps the overlay and the chart row in step */
   ['side', 'top', 'iso', 'front'].forEach(function (v) {
     const b = T.byId('views').children.filter((x) => x.dataset.v === v)[0];
+    const nBefore = T.byId('plot').rec.ops.length;
     b.onclick();
     ok(W.st.view === v, 'tapping ' + b.textContent + ' switches the view');
-    ok(W.curves().length === (v === 'front' ? 6 : v === 'iso' ? 2 : v === 'side' ? 3 : 1),
+    ok(W.curves().length === (v === 'front' ? 6 : v === 'iso' ? 0 : v === 'side' ? 3 : 1),
       v + ': the row shows ' + W.curves().join(' '));
-    ok(T.plots.every((p) => p.rec.ops.some((x) => x.type === 'stroke')), v + ': the charts redrew');
+    const added = T.byId('plot').rec.ops.slice(nBefore);
+    if (v === 'iso') {
+      ok(added.length === 0 && !curveShown(T), v + ': 三维 hides the whole chart section');
+    } else {
+      ok(added.some((x) => x.type === 'stroke') && curveShown(T) && chartCells(T).length > 0,
+        v + ': the stacked chart redraws');
+    }
   });
   ok(T.stage.rec.ops.some((o) => o.type === 'text' && /主销内倾/.test(o.text)),
     'back in 前视 the protractor measures the kingpin again, not the toe wedge');
@@ -910,8 +997,8 @@ ok(stray.length === 0, 'no canvas label falls outside the stage' +
   ok(dot(c.up, [0.5, 0.5, S2]) > .999 && dot(c.right, [S2, -S2, 0]) > .999,
     'and stands the corner upright: right/up follow at 45°');
   ok(Math.abs(A.rel() - rel0) < 1e-9 && A.st.th === th0, 'switching view leaves the wheel where it was');
-  ok(A.curves().join('/') === 'sai_deg/camber_deg' && T.plots.length === 2,
-    '三维 still charts the two front-view angles: ' + A.curves().join(' '));
+  ok(A.curves().length === 0 && !curveShown(T) && chartCells(T).length === 0,
+    '三维 hides the chart section instead of charting the front-view angles');
   ok(iso.some((o) => o.type === 'text' && /三维 · 正交 45°/.test(o.text)),
     'the stage captions itself 三维 · 正交 45°');
   ok(!iso.some((o) => o.type === 'text' && /主销内倾|主销后倾|接地面|行驶方向/.test(o.text)),
@@ -958,15 +1045,15 @@ ok(stray.length === 0, 'no canvas label falls outside the stage' +
   const strayL = lops.filter((o) => o.type === 'text' &&
     (o.x < -2 || o.x > SIZE.w + 2 || o.y < -6 || o.y > SIZE.h + 6));
   ok(strayL.length === 0, 'no 三维 label falls off the stage');
-  ok(U.st.view === 'iso' && U.curves().join('/') === 'sai_deg/camber_deg',
-    '?v=iso&lift=2.5 boots straight into 三维');
+  ok(U.st.view === 'iso' && U.curves().length === 0 && !curveShown(L),
+    '?v=iso&lift=2.5 boots straight into 三维 with the chart hidden');
 }
 {
   const R = boot('?susp=rear&v=iso'), T = R.sb.__app, c = T.cam(), ops2 = R.stage.rec.ops;
   const dot = (p, q) => p[0] * q[0] + p[1] * q[1] + p[2] * q[2];
   const S2 = Math.SQRT2 / 2;
-  ok(T.st.view === 'iso' && T.susp() === 'rear' && T.curves().join('/') === 'camber',
-    '后悬架 boots into 三维 with its camber pair');
+  ok(T.st.view === 'iso' && T.susp() === 'rear' && T.curves().length === 0,
+    '后悬架 boots into 三维 with the chart hidden');
   ok(dot(c.fwd, [-0.5, 0.5, -S2]) > .999 && dot(c.up, [-0.5, 0.5, S2]) > .999 &&
      dot(c.right, [S2, S2, 0]) > .999,
     'rear 三维 sits behind the left corner, looking 45° down and across');
@@ -991,9 +1078,8 @@ ok(stray.length === 0, 'no canvas label falls outside the stage' +
     p.x >= area.x - .01 && p.x <= area.x + area.w + .01 &&
     p.y >= area.y - .01 && p.y <= area.y + area.h + .01)),
     'the rear ground grid is drawn and clipped to the stage box: ' + grid.length + ' lines');
-  const lines = R.plots[0].rec.ops.filter((o) => o.type === 'stroke' && o.path.length > 60);
-  ok(lines.length === 2 && lines.some((l) => l.style === ACC) && lines.some((l) => l.style === ALT),
-    'the camber pair shares the rear 三维 chart axes');
+  ok(!curveShown(R) && chartCells(R).length === 0 && R.byId('plot').rec.ops.length === 0,
+    'rear 三维 hides the chart section');
   const badR = R.stage.rec.bad.concat(R.soft.rec.bad,
     [].concat.apply([], R.plots.map((x) => x.rec.bad)));
   ok(badR.length === 0, 'rear 三维 uses only valid colours');
@@ -1023,14 +1109,16 @@ ok(stray.length === 0, 'no canvas label falls outside the stage' +
   const ab = R.byId('axle').children, axEl = R.byId('axle');
   ok(ab.length === 2 && ab[0].textContent === '前悬架' && ab[1].textContent === '后悬架',
     'the 悬架几何动态展示 heading carries the 前悬架/后悬架 switch: ' + ab.map((b) => b.textContent).join(' '));
-  ok(axEl.parent && axEl.parent.className === 'mh' && axEl.parent.parent &&
-     axEl.parent.parent.attrs.id === 'motion',
-    'the 前悬架/后悬架 switch sits at the top-right of the 悬架几何动态展示 card');
-  ok(/\.mh\s*\{[^}]*justify-content:\s*space-between/.test(cssText) &&
-     /\.mh\s*\{[^}]*align-items:\s*center/.test(cssText),
-    'the heading row is flex space-between so the switch hugs the right edge');
+  ok(axEl.parent && axEl.parent.className === 'sec secrow' && axEl.parent.children[0] &&
+     axEl.parent.children[0].textContent === '悬架几何动态展示' &&
+     axEl.parent.children[1] === axEl && axEl.parent.parent === R.byId('motion').parent,
+    'the 前悬架/后悬架 switch sits in the section row above the motion card, like the mini program');
+  ok(/\.secrow\s*\{[^}]*display:\s*flex/.test(cssText) &&
+     /\.secrow\s*\{[^}]*justify-content:\s*space-between/.test(cssText),
+    'the section row is flex space-between so the switch hugs the right edge');
   ok(ab[0].className === 'on' && T.susp() === 'front', '前悬架 starts active');
   const n0 = R.stage.rec.ops.length, soft0 = R.soft.rec.fill;
+  const nRearPlot = R.byId('plot').rec.ops.length;
   ab[1].onclick();
   const rops = () => R.stage.rec.ops.slice(n0);
   ok(T.susp() === 'rear' && ab[1].className === 'on' && ab[0].className === '',
@@ -1128,8 +1216,9 @@ ok(stray.length === 0, 'no canvas label falls outside the stage' +
 
   ok(T.curves().join('/') === 'camber/lateral', '后视 charts both wheel cambers and lateral displacement: ' +
     T.curves().join(' '));
-  ok(R.plots.length === 2, 'two side-by-side canvases carry camber and lateral shift');
-  const co = R.plots[0].rec.ops;
+  ok(R.plots.length === 1 && chartCells(R).length === 2 && curveShown(R),
+    'one full-width canvas carries two stacked rear cells: camber then lateral');
+  const co = cellOps(R, 0, nRearPlot);
   const lines = co.filter((o) => o.type === 'stroke' && o.path.length > 60);
   ok(lines.length === 2 && lines.some((l) => l.style === ACC) && lines.some((l) => l.style === ALT),
     'the two camber curves share the axes in accent / blue: ' + lines.length + ' polylines');
@@ -1148,14 +1237,18 @@ ok(stray.length === 0, 'no canvas label falls outside the stage' +
   ok(co.some((x) => x.type === 'stroke' && x.dash && x.dash.join() === '4,4' &&
     x.path.length === 2 && x.path[0].y === x.path[1].y),
     'rear camber chart draws the zero target line dashed');
-  const sp0 = R.plots[0].parent.querySelector('.spec');
-  ok(/左/.test(sp0.innerHTML) && /右/.test(sp0.innerHTML) && /轮高差/.test(sp0.innerHTML) &&
-     /标准 <i>0° ± 30′<\/i>/.test(sp0.innerHTML) &&
-     sp0.innerHTML.indexOf('偏差 ' + minText(pose.camberL)) >= 0 &&
-     sp0.innerHTML.indexOf('偏差 ' + minText(pose.camberR)) >= 0 &&
-     /class="ok"/.test(sp0.innerHTML),
+  const coTxt = co.filter((o) => o.type === 'text').map((o) => o.text);
+  const cap0s = coTxt.join('|');
+  const dev0 = co.filter((o) => o.type === 'text' && /^偏差 /.test(o.text))[0];
+  ok(coTxt.indexOf('左 ' + pose.camberL.toFixed(2) + '°') >= 0 &&
+     coTxt.indexOf('右 ' + pose.camberR.toFixed(2) + '°') >= 0 &&
+     /轮高差/.test(cap0s) && /标准 0° ± 30′/.test(cap0s) &&
+     !!dev0 && dev0.text.indexOf(minText(pose.camberL)) >= 0 &&
+     dev0.text.indexOf(minText(pose.camberR)) >= 0 &&
+     dev0.style === themeVars('gold')['--good'],
     'the caption prints both cambers, difference, 0°±30′ spec and coloured deviation');
-  const cl = R.plots[1].rec.ops;
+  const cl = cellOps(R, 1, nRearPlot);
+  const clTxt = cl.filter((o) => o.type === 'text').map((o) => o.text);
   const latLine = cl.filter((o) => o.type === 'stroke' && o.path.length > 60);
   ok(latLine.length === 1 && latLine[0].style === ACC,
     '后视 lateral chart draws one accent displacement curve');
@@ -1169,13 +1262,13 @@ ok(stray.length === 0, 'no canvas label falls outside the stage' +
   ok(cl.some((o) => o.type === 'text' && o.text === '后桥整体压缩行程') &&
      !cl.some((o) => o.type === 'text' && /右高|左高/.test(o.text)),
     'lateral chart x axis is the axle overall compression travel, not wheel-height difference');
-  ok(R.plots[1].parent.querySelector('.ph span').textContent === '后桥横向位移' &&
+  ok(clTxt[0] === '后桥横向位移' &&
      cl.some((o) => o.type === 'text' && /mm$/.test(o.text)),
-    'lateral chart is titled 后桥横向位移 with millimetre ticks');
-  const spL = R.plots[1].parent.querySelector('.spec');
-  ok(spL.innerHTML.indexOf('0.0 mm') >= 0 && spL.innerHTML.indexOf('原位') >= 0 &&
-     spL.innerHTML.indexOf('右移为正') >= 0 && spL.innerHTML.indexOf('零线=原厂') >= 0,
-    'lateral caption prints the value, direction and sign convention: ' + spL.innerHTML);
+    'lateral cell is titled 后桥横向位移 with millimetre ticks');
+  const capL = clTxt.join('|');
+  ok(capL.indexOf('0.0 mm') >= 0 && capL.indexOf('原位') >= 0 &&
+     capL.indexOf('右移为正') >= 0 && capL.indexOf('零线=原厂') >= 0,
+    'lateral caption prints the value, direction and sign convention: ' + capL);
   const noBad0 = R.stage.rec.bad.concat(R.soft.rec.bad,
     [].concat.apply([], R.plots.map((x) => x.rec.bad)));
   ok(noBad0.length === 0, 'every colour in 后悬架 mode parses: ' + noBad0.slice(0, 3).join(' | '));
@@ -1224,21 +1317,20 @@ ok(stray.length === 0, 'no canvas label falls outside the stage' +
     'the left thumb ran up with its wheel');
 
   /* 侧视: longitudinal displacement */
-  const nSide = R.stage.rec.ops.length;
+  const nSide = R.stage.rec.ops.length, nSidePlot = R.byId('plot').rec.ops.length;
   R.byId('views').children.filter((x) => x.dataset.v === 'side')[0].onclick();
   ok(T.st.view === 'side' && dot(T.cam().fwd, [0, 1, 0]) > .999, 'tapping 侧视 looks inboard');
   ok(T.curves().join('/') === 'longitudinal/anti_squat_pct',
     '侧视 charts the axle longitudinal displacement and anti-squat: ' + T.curves().join(' '));
-  const po = R.plots[0].rec.ops;
-  ok(R.plots[0].parent.querySelector('.ph span').textContent === '后桥纵向位移' &&
-     R.plots[0].parent.querySelector('.spec').innerHTML.indexOf('后移为正') >= 0,
-    'the longitudinal chart is titled and notes its sign convention');
+  const po = cellOps(R, 0, nSidePlot), poTxt = cellTexts(R, 0, nSidePlot);
+  ok(poTxt[0] === '后桥纵向位移' && poTxt.join('|').indexOf('后移为正') >= 0,
+    'the longitudinal cell is titled and notes its sign convention');
   const fmtDisp = (v) => (Math.abs(v) < .05 ? '0.0' : (v > 0 ? '+' : '−') + Math.abs(v).toFixed(1)) + ' mm';
   const tsL = T.rear.t(), meanT = (tsL.L + tsL.R) / 2;
   const heavePose = T.rear.solver.solve(meanT, meanT);
   ok(po.some((o) => o.type === 'text' && o.text === '后桥整体压缩行程') &&
      !po.some((o) => o.type === 'text' && /右高|左高/.test(o.text)) &&
-     R.plots[0].parent.querySelector('.spec').innerHTML.indexOf(fmtDisp(heavePose.d[0])) >= 0,
+     poTxt.join('|').indexOf(fmtDisp(heavePose.d[0])) >= 0,
     'longitudinal chart ignores twist: x axis is overall compression and marker reads pure heave');
   const lonLine = po.filter((o) => o.type === 'stroke' && o.path.length > 60);
   ok(lonLine.length === 1 && lonLine[0].style === ACC &&
@@ -1257,13 +1349,13 @@ ok(stray.length === 0, 'no canvas label falls outside the stage' +
     '侧视 draws no rear angle wedge or lateral displacement label');
 
   /* 俯视: propulsion angle */
-  const nTop = R.stage.rec.ops.length;
+  const nTop = R.stage.rec.ops.length, nTopPlot = R.byId('plot').rec.ops.length;
   R.byId('views').children.filter((x) => x.dataset.v === 'top')[0].onclick();
   ok(T.st.view === 'top' && T.curves().join('/') === 'thrust', '俯视 charts the axle propulsion angle');
   const ct = T.cam();
   ok(dot(ct.fwd, [0, 0, -1]) > .999 && dot(ct.up, [-1, 0, 0]) > .999,
     '俯视 still looks down with the nose up');
-  const to = R.plots[0].rec.ops;
+  const to = cellOps(R, 0, nTopPlot);
   ok(to.filter((o) => o.type === 'stroke' && o.path.length > 60 && o.style === ACC).length === 1,
     'the propulsion curve is a single accent polyline');
   const bandTop = to.filter((x) => x.type === 'fillRect' && !STOCK_FILL.test(x.style))[0];
@@ -1275,10 +1367,11 @@ ok(stray.length === 0, 'no canvas label falls outside the stage' +
     'front-view propulsion chart draws the zero target line dashed');
   ok(to.some((o) => o.type === 'text' && /mm$/.test(o.text)),
     'and the x axis still labels the wheel-height difference');
-  const spTop = R.plots[0].parent.querySelector('.spec');
-  ok(/标准 0′ ± 15′/.test(spTop.innerHTML) &&
-     spTop.innerHTML.indexOf('偏差 ' + minText(T.rear.pose().thrust)) >= 0 &&
-     /class="ok"/.test(spTop.innerHTML),
+  const toTxt = cellTexts(R, 0, nTopPlot);
+  const toDev = to.filter((o) => o.type === 'text' && /^偏差 /.test(o.text))[0];
+  ok(toTxt.join('|').indexOf('标准 0′ ± 15′') >= 0 &&
+     !!toDev && toDev.text.indexOf(minText(T.rear.pose().thrust)) >= 0 &&
+     toDev.style === themeVars('gold')['--good'],
     'the propulsion caption prints the 0′±15′ spec and coloured arc-minute deviation');
   const tap = R.stage.rec.ops.slice(nTop);
   ok(tap.some((o) => o.type === 'text' && /后桥推进角 [+−]\d+\.\d\d°（放大 10×）/.test(o.text)),
@@ -1438,21 +1531,21 @@ ok(stray.length === 0, 'no canvas label falls outside the stage' +
     'every extreme pose converges: max heightErr ' +
     Math.max(pA.heightError, pB.heightError, pC.heightError).toFixed(5) + ' mm');
 
-  const axisVals = (rec) => rec.ops.filter((o) => o.type === 'text' && /^[-−]?\d+\.\d\d°$/.test(o.text))
+  const axisVals = (ops) => ops.filter((o) => o.type === 'text' && /^[-−]?\d+\.\d\d°$/.test(o.text))
     .map((o) => parseFloat(o.text.replace('−', '-')));
   const CT = boot('?susp=rear&v=top');
-  const tv = axisVals(CT.plots[0].rec);
+  const tv = axisVals(cellOps(CT, 0));
   ok(tv.length >= 3 && tv.every((v) => Math.abs(v) <= 0.5) && Math.max.apply(null, tv.map(Math.abs)) > 0.15,
     '俯视 thrust axis is a sane sub-degree range: ' + tv.map((v) => v.toFixed(2)).join(' / '));
   const CR = boot('?susp=rear');
-  const cv = axisVals(CR.plots[0].rec);
+  const cv = axisVals(cellOps(CR, 0));
   ok(cv.length >= 3 && cv.every((v) => Math.abs(v) <= 10) && Math.max.apply(null, cv.map(Math.abs)) >= 6,
     '后视 camber axis spans the ±7° roll: ' + cv.map((v) => v.toFixed(2)).join(' / '));
-  const latTicks = CR.plots[1].rec.ops.filter((o) => o.type === 'text' && /^[+−]?\d+\.\dmm$/.test(o.text))
+  const latTicks = cellOps(CR, 1).filter((o) => o.type === 'text' && /^[+−]?\d+\.\dmm$/.test(o.text))
     .map((o) => parseFloat(o.text.replace('−', '-')));
-  ok(latTicks.length >= 3 && latTicks.every((v) => Math.abs(v) < 30) &&
+  ok(latTicks.length >= 2 && latTicks.every((v) => Math.abs(v) < 30) &&
      Math.max.apply(null, latTicks.map(Math.abs)) > 1,
-    '后视 lateral axis carries millimetre ticks: ' + latTicks.map((v) => v.toFixed(1)).join(' / '));
+    '后视 lateral axis labels both ends in millimetres: ' + latTicks.map((v) => v.toFixed(1)).join(' / '));
 }
 
 /* ---- 12c. rear mode boots straight from the deep link in both themes ---- */
@@ -1547,7 +1640,7 @@ ok(stray.length === 0, 'no canvas label falls outside the stage' +
     'at factory there is no reference curve on the charts');
 
   /* Move the front pivot to the inboard end of its slot, as the input event does. */
-  const nStage = S.stage.rec.ops.length, nPlot0 = S.plots.map((c) => c.rec.ops.length);
+  const nStage = S.stage.rec.ops.length, nPlot0 = S.byId('plot').rec.ops.length;
   AF.value = '9.39'; AF.oninput();
   near(U.adj.sf(), 9.39, 0, 'input event moves the front pivot to +9.39 mm');
   ok(U.adj.shifted(), 'and the app reports itself shifted');
@@ -1570,18 +1663,18 @@ ok(stray.length === 0, 'no canvas label falls outside the stage' +
      rows1[2].querySelector('em').className === 'ok' &&
      rows1[3].querySelector('em').className === 'ok',
     '+9.39 mm / rear factory: all four angles still sit inside tolerance at factory height');
-  S.plots.forEach((c, i) => {
-    const added = c.rec.ops.slice(nPlot0[i]);
+  U.curves().forEach((key, i) => {
+    const added = cellOps(S, i, nPlot0);
     const strokes = added.filter((o) => o.type === 'stroke' && o.path.length > 20);
     const baseLine = strokes.filter((o) => o.dash && o.dash.join() === '3,3');
     const main = strokes.filter((o) => o.style === ACCENT)
       .sort((a, b) => b.path.length - a.path.length)[0];
     ok(baseLine.length === 1 && baseLine[0].path.length >= 40 && baseLine[0].path.length <= 61 &&
        baseLine[0].style !== ACCENT,
-      U.curves()[i] + ': a faint dashed factory-mount curve joins the chart (' +
+      key + ': a faint dashed factory-mount curve joins the chart (' +
       (baseLine[0] ? baseLine[0].path.length : 0) + ' pts)');
     ok(!!main && main.path.length === 121,
-      U.curves()[i] + ': the live shifted curve is still the long main polyline');
+      key + ': the live shifted curve is still the long main polyline');
   });
   near(p1.travel - GA.factory_travel_mm, 0, 0.02,
     'wheel height held across the rebuild');
@@ -1623,7 +1716,7 @@ ok(stray.length === 0, 'no canvas label falls outside the stage' +
     '2.0″ at the eccentric limits leaves caster at ' + p4.caster.toFixed(2) + '° (out of band)');
 
   /* Reset returns to the scanned mount positions at the same ride height. */
-  const nPlotReset = S.plots.map((c) => c.rec.ops.length);
+  const nPlotReset = S.byId('plot').rec.ops.length;
   S.byId('adjReset').onclick();
   near(U.adj.sf(), 5.02, 0.001, 'reset restores the front factory position of +5.02 mm');
   near(U.adj.sr(), -0.65, 0.001, 'reset restores the rear factory position of -0.65 mm');
@@ -1638,10 +1731,10 @@ ok(stray.length === 0, 'no canvas label falls outside the stage' +
   near(p5.caster, fp.caster, 0.001, 'after reset caster matches the factory-mount solver');
   near(p5.camber, fp.camber, 0.001, 'after reset camber matches the factory-mount solver');
   near(p5.toe, fp.toe, 0.001, 'after reset toe matches the factory-mount solver');
-  S.plots.forEach((c, i) => {
-    const added = c.rec.ops.slice(nPlotReset[i]);
+  U.curves().forEach((key, i) => {
+    const added = cellOps(S, i, nPlotReset);
     ok(!added.some((o) => o.type === 'stroke' && o.dash && o.dash.join() === '3,3' && o.path.length > 40),
-      U.curves()[i] + ': the reference curve disappears at factory positions');
+      key + ': the reference curve disappears at factory positions');
   });
 
   /* Values beyond the slot are clamped, not accepted. */
@@ -1995,7 +2088,7 @@ ok(stray.length === 0, 'no canvas label falls outside the stage' +
   /* Comments talk about the capabilities the code must not call, so scan the code without them. */
   const code = (s) => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
   const libs = ['geometry.js', 'kinematics.js', 'geometry_rear.js', 'kinematics_rear.js',
-    'meshes.js', 'meshes_rear.js', 'mesh3d.js', 'app.js']
+    'meshes.js', 'meshes_rear.js', 'mesh3d.js', 'charts.js', 'app.js']
     .map((f) => code(fs.readFileSync(p.join(dir, f), 'utf8'))).join('\n');
   const all = code(html) + '\n' + libs;
 
@@ -2003,8 +2096,10 @@ ok(stray.length === 0, 'no canvas label falls outside the stage' +
   ok(inline.length === 0, 'no inline <script>: the container CSP has no unsafe-inline' +
     (inline.length ? ' -> ' + inline.join(' ') : ''));
   const tags = html.match(/<script[^>]*>/g) || [];
-  ok(tags.length === 8 && tags.every((t) => /src="\.\/[\w.]+\.js"/.test(t)),
-    'all eight scripts are same-origin relative files: ' + tags.length);
+  const tagSrc = tags.map((t) => (t.match(/src="\.\/([\w.]+)"/) || [])[1]);
+  ok(tags.length === 9 && tagSrc.join() ===
+     'geometry.js,kinematics.js,geometry_rear.js,kinematics_rear.js,meshes.js,meshes_rear.js,mesh3d.js,charts.js,app.js',
+    'all nine scripts are same-origin relative files in load order: ' + tagSrc.join(' '));
   ok(!/type="module"|<base\s|<iframe|<object|https?:\/\/[^"'\s]*\.(com|cn|net|org|io)\b/.test(html),
     'no module scripts, no <base>, no frame, no external host in the entry');
   ok(!/^\s*(import|export)\s/m.test(libs), 'no import / export in the delivered scripts');
@@ -2037,11 +2132,11 @@ ok(stray.length === 0, 'no canvas label falls outside the stage' +
 
   /* 首屏: with app.js held back the entry still shows the real card shapes. */
   const liveRows = (bodyHTML.match(/class="r"/g) || []).length;
-  const cells = (bodyHTML.match(/<div class="cell">/g) || []).length;
   ok(liveRows === 4, 'the angle chip is written out statically, not left to JS: ' + liveRows + ' rows');
-  ok(cells === 6 && /class="plots six"/.test(bodyHTML),
-    'the 前视 chart row is pre-rendered as a 2×3 six-pack: ' + cells + ' cells');
-  ok(/<h1>悬架升高改装计算器<\/h1>/.test(bodyHTML), 'the title is in the HTML before any script runs');
+  ok(/<canvas id="plot" class="plot"><\/canvas>/.test(bodyHTML) &&
+     /<div class="soon">更多车型待开发<\/div>/.test(bodyHTML),
+    'the chart card is one stacked canvas with its closing note statically present');
+  ok(/<h1>悬架改装计算器<\/h1>/.test(bodyHTML), 'the title is in the HTML before any script runs');
 }
 
 console.log(fails ? '\n' + fails + ' FAILED' : '\nall app checks passed');

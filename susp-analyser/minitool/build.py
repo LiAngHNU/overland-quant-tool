@@ -16,8 +16,8 @@ SRC = HERE.parent / "viewer"
 DIST = HERE / "dist"
 ZIP = HERE / "susp-lift-calculator.zip"
 ENTRY = "index.html"
-LIBS = ["app.js", "geometry.js", "geometry_rear.js", "kinematics.js", "kinematics_rear.js",
-        "meshes.js", "meshes_rear.js", "mesh3d.js"]
+LIBS = ["app.js", "charts.js", "geometry.js", "geometry_rear.js", "kinematics.js",
+        "kinematics_rear.js", "meshes.js", "meshes_rear.js", "mesh3d.js"]
 ALLOWED = {".html", ".css", ".js", ".json", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg",
            ".woff", ".woff2"}
 

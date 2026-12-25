@@ -19,8 +19,8 @@ SRC = HERE / "src"
 DIST = HERE / "dist"
 PKG_LIMIT = 2 * 1024 * 1024
 LIBS = ["geometry.js", "kinematics.js", "geometry_rear.js", "kinematics_rear.js",
-        "meshes.js", "meshes_rear.js", "mesh3d.js"]
-LOCAL = ["env.js", "base64.js", "theme.js", "stage.js", "charts.js"]
+        "meshes.js", "meshes_rear.js", "mesh3d.js", "charts.js"]
+LOCAL = ["env.js", "base64.js", "theme.js", "stage.js"]
 
 TAIL = "})(typeof window === 'undefined' ? globalThis : window);"
 COLORS = ("bg", "bg2", "card", "card2", "line", "txt", "dim", "accent", "alt", "good", "bad")
@@ -88,10 +88,15 @@ def to_mesh3d(t):
     return t + "\nmodule.exports = require('./env').M3D;\n"
 
 
+def to_charts(t):
+    """charts.js 本来就是 CommonJS + 浏览器双导出，原样复用，不再另存一份。"""
+    return t
+
+
 PATCH = {"geometry.js": to_geometry, "meshes.js": to_meshes,
          "kinematics.js": to_kinematics, "geometry_rear.js": to_geometry_rear,
          "meshes_rear.js": to_meshes_rear, "kinematics_rear.js": to_kinematics_rear,
-         "mesh3d.js": to_mesh3d}
+         "mesh3d.js": to_mesh3d, "charts.js": to_charts}
 
 
 # ----------------------------------------------------------------------- build
@@ -207,6 +212,7 @@ def audit_refs():
     files = sorted(f for f in DIST.rglob("*") if f.is_file())
     for name in LOCAL:
         check((DIST / "engine" / name).exists(), "手写引擎件就位: engine/%s" % name)
+    check((DIST / "engine" / "charts.js").exists(), "共享图表引擎就位: engine/charts.js")
     js = [f for f in files if f.suffix == ".js"]
     missing = []
     for f in js:
