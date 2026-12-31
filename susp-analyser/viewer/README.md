@@ -9,6 +9,7 @@
 | `app.html` | 产品页：车型/年款/夜间模式、悬架几何动态展示（前/后悬架切换、舞台画布、读数、视角、行程按钮、拖拽提示、模拟四轮定位）、悬架几何图表（单张 `#plot` 画布 + 更多车型待开发）。布局与微信小程序版同步 |
 | `app.js` | 产品页交互与舞台绘制：相机/轨道/量角器/读数/触摸拖动、前/后悬架模式切换、主题、升高预设、偏心螺丝与可调上臂滑块、一键四轮定位、图表适配器 |
 | `charts.js` | 共用图表引擎（UMD）：单画布纵向堆叠 2:1 图窗，绘制标题、`?` 按钮、坐标轴、刻度、容差带/基准线、读数说明与内嵌帮助面板；`ChartsModule = {Charts, CURVES, VIEW_CURVES, NAME, HELP, keysFor, baseHeight}` |
+| `plots.js` | 小程序端共享单图表面板引擎（CommonJS + 浏览器双导出，`miniprogram/build.py` 原样拷进 `dist/engine/plots.js`）：曲线数据（增益按当前行程相对行程 0 点的变化量）、容差带、高亮点与差值签、按视角可见图表裁剪（`VIEW_CURVES` / `REAR_VIEW_CURVES`）与帮助文案 |
 | `geometry.js` | 前悬架硬点、原厂姿态、升高预设表与对齐规格（由硬点流程生成） |
 | `geometry_rear.js` | 后整体桥硬点、行程范围与推进角/外倾规格（由硬点流程生成） |
 | `kinematics.js` | 前双叉臂运动学求解器 `Wishbone`（浏览器挂全局，供 `app.js`/`index.html` 使用） |

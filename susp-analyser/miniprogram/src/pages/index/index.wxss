@@ -1,267 +1,788 @@
-/* 版式照搬 viewer/app.html 的卡片列。
+/* 新版单屏版式：顶部行 + 车型卡 + 舞台卡（画布/行程条/工具条）+ 功能区卡（tabs/单图/圆点）+ 底部抽屉。
  *
- * 小程序的 WebView 内核在各版本微信上参差不齐，所以沿用网页版的写法：flex 里不用 gap，
- * 一律用相邻兄弟的外边距；安全区先把普通值写前面。
- * 但 WXSS 的选择器解析器不认通配符 * （连同 > 与 + 一起避开），所以这里把「相邻兄弟」
- * 摊平到每个元素自己的外边距上 —— 每条规则都写清了它顶替的是网页版哪一行。
+ * 沿用网页版的写法：flex 里不用 gap，一律用相邻兄弟的外边距；安全区先把普通值写前面。
+ * WXSS 的选择器解析器不认通配符 * 与兄弟组合器，所有间距都挂在元素自己的类上。
  */
 .app {
   max-width: 460px;
   margin: 0 auto;
-  padding: 10px 12px 22px;
-  padding-bottom: calc(22px + constant(safe-area-inset-bottom));
-  padding-bottom: calc(22px + env(safe-area-inset-bottom));
   min-height: 100vh;
   box-sizing: border-box;
+  padding-bottom: 8px;
+  padding-bottom: calc(8px + constant(safe-area-inset-bottom));
+  padding-bottom: calc(8px + env(safe-area-inset-bottom));
   background: linear-gradient(178deg, var(--bg2), var(--bg) 52%);
   color: var(--txt);
-  font-size: 26rpx;
+  font-size: 13px;
   line-height: 1.5;
 }
 
-.hd { display: flex; align-items: baseline; justify-content: space-between; padding: 2px 4px 0; }
-.h1 { font-size: 30rpx; font-weight: 650; letter-spacing: .01em; }
-
-/* 前/后悬架切换，与视角开关同一套药丸语法；移到「悬架几何动态展示」标题行右上角 */
-.ax {
-  flex: none;
-  align-self: center;
+/* --------------------------------------------------------------- 顶部行 */
+.hd {
+  box-sizing: border-box;
   display: flex;
-  font-weight: 400;
-  letter-spacing: 0;
-  padding: 4rpx;
-  border: 1px solid var(--line);
-  border-radius: 18rpx;
+  align-items: center;
+  padding-left: 14px;
+  background: var(--bg2);
+}
+.logo {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  margin-right: 7px;
+  border-radius: 6px;
   background: var(--card);
 }
-.ab {
-  color: var(--dim);
-  font-size: 23rpx;
-  line-height: 1.4;
-  padding: 8rpx 18rpx;
-  border-radius: 14rpx;
+.h1 {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 15px;
+  font-weight: 650;
+  letter-spacing: .01em;
 }
-.ab2 { margin-left: 4rpx; }          /* 网页版 #axle > * + * { margin-left: 2px } */
-.ab.on { background: var(--accent); color: var(--card); font-weight: 650; }
+.ver {
+  flex: none;
+  margin-left: 6px;
+  padding: 1px 5px;
+  font-size: 10px;
+  line-height: 1.4;
+  white-space: nowrap;
+  color: var(--dim);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.night {
+  flex: none;
+  margin-left: auto;
+  width: 30px;
+  height: 30px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  background: var(--card);
+}
+.ni { position: relative; }
+.ni.moon {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--dim);
+}
+.ni.moon::after {
+  content: '';
+  position: absolute;
+  right: -3px;
+  top: -3px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--card);
+}
+.ni.sun {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 6px 0 -3px var(--accent), 0 -6px 0 -3px var(--accent),
+              6px 0 0 -3px var(--accent), -6px 0 0 -3px var(--accent);
+}
 
+/* --------------------------------------------------------------- 卡片语言 */
 .card {
   position: relative;
-  margin-top: 20rpx;                 /* 网页版 .app > * + * { margin-top: 10px } */
+  margin: 8px 12px 0;
   background: var(--card);
   border: 1px solid var(--line);
-  border-radius: 32rpx;
-  box-shadow: 0 20rpx 56rpx rgba(0, 0, 0, .18);
+  border-radius: 16px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, .18);
   overflow: hidden;
+  box-sizing: border-box;
 }
-.t-green .card { box-shadow: 0 12rpx 36rpx rgba(24, 54, 40, .10); }
-.card.err { padding: 24px 16px; color: var(--dim); font-size: 26rpx; }
+.t-green .card { box-shadow: 0 6px 18px rgba(24, 54, 40, .10); }
+.card.err { padding: 20px 14px; color: var(--dim); font-size: 13px; }
 
-/* --------------------------------------------------------------- 车型卡片 */
-.model { display: flex; align-items: flex-end; padding: 20rpx 24rpx; }
-/* 网页版 .model > * + * { margin-left: 8px }：两个字段各带 16rpx 右距，
-   于是 字段|字段|开关 之间正好两段，开关仍然贴着卡片右缘。 */
-.fld { display: flex; flex-direction: column; flex: 1 1 0; min-width: 0; margin-right: 16rpx; }
-.cap { font-size: 21rpx; letter-spacing: .1em; color: var(--dim); margin-bottom: 6rpx; }
-.pk { width: 100%; }
+/* --------------------------------------------------------------- 车型卡 */
+.model {
+  display: flex;
+  align-items: flex-end;
+  height: 62px;
+  padding: 7px 10px 8px;
+  box-sizing: border-box;
+}
+.fld {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-width: 0;
+  margin-right: 6px;
+}
+.cap {
+  font-size: 9.5px;
+  line-height: 12px;
+  letter-spacing: .08em;
+  color: var(--dim);
+  margin-bottom: 3px;
+}
+.pk { display: block; width: 100%; }
 .sel {
   position: relative;
-  color: var(--txt);
+  height: 30px;
+  line-height: 28px;
+  box-sizing: border-box;
   background: var(--card2);
   border: 1px solid var(--line);
-  border-radius: 18rpx;
-  padding: 14rpx 52rpx 14rpx 18rpx;
-  width: 100%;
-  box-sizing: border-box;
-  font-size: 26rpx;
+  border-radius: 9px;
+  padding: 0 20px 0 8px;
+  font-size: 12px;
+  color: var(--txt);
+}
+.selv {
+  display: block;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.sel.dis { color: var(--dim); }
-/* 下拉的三角用两条边画，不依赖字体里的箭头字形 */
 .ar {
   position: absolute;
-  right: 26rpx;
+  right: 8px;
   top: 50%;
-  width: 0; height: 0;
-  margin-top: -4rpx;
-  border-left: 10rpx solid transparent;
-  border-right: 10rpx solid transparent;
-  border-top: 12rpx solid var(--dim);
-}
-
-.sw {
-  flex: none;
-  display: flex;
-  align-items: center;
-  border: 1px solid var(--line);
-  border-radius: 18rpx;
-  background: var(--card2);
-  color: var(--dim);
-  padding: 14rpx 18rpx;
-  font-size: 23rpx;
-  font-weight: 600;
-}
-.tr {
-  margin-left: 14rpx;                 /* 网页版 .sw > * + * { margin-left: 7px } */
-  width: 60rpx; height: 34rpx;
-  border-radius: 17rpx;
-  background: var(--line);
-  position: relative;
-  transition: background .16s;
-}
-.kn {
-  position: absolute;
-  top: 4rpx; left: 4rpx;
-  width: 26rpx; height: 26rpx;
-  border-radius: 50%;
-  background: var(--dim);
-  transition: transform .16s, background .16s;
-}
-.sw.on { color: var(--txt); }
-.sw.on .tr { background: var(--accent); }
-.sw.on .kn { transform: translateX(26rpx); background: var(--card); }
-
-/* --------------------------------------------------------------- 动态卡片 */
-/* 两张画布卡片的内边距只留左右和下：顶部一旦有内边距以外的 DOM，模拟器上画布那块原生层就会
-   往上顶到卡片内边距，把节点盖掉、把点击坐标错开。标题因此搬到卡片外面（.sec），
-   曲线名画进画布（engine/charts.js），build.py 的 layering 审计把这条钉死。 */
-.sec {
-  margin: 14rpx 4rpx 0;
-  font-size: 22rpx;
-  font-weight: 650;
-  letter-spacing: .12em;
-  color: var(--dim);
-}
-.secrow { display: flex; align-items: center; justify-content: space-between; }
-.motion { padding: 0 24rpx 24rpx; margin-top: 10rpx; }
-.board { position: relative; }
-.stage { display: block; width: 100%; }
-
-/* 视角开关与行程药丸同样画在画布里（engine/stage.js），这里没有对应样式。 */
-.load {
-  position: absolute;
-  left: 0; right: 0; top: 46%;
-  text-align: center;
-  color: var(--dim);
-  font-size: 24rpx;
-}
-.tip { margin-top: 12rpx; font-size: 21rpx; color: var(--dim); line-height: 1.5; }
-
-/* --------------------------------------------------------------- 曲线卡片 */
-.curve { padding: 0 24rpx 24rpx; margin-top: 10rpx; }
-.plot { display: block; width: 100%; }
-.soon { margin-top: 14rpx; font-size: 21rpx; color: var(--dim); text-align: right; }
-
-/* --------------------------------------------------------------- 模拟四轮定位 */
-/* 网页版 #adj 在舞台卡片内、紧跟 #board 之下：这里同样放进 .motion 卡，只留一条顶部分隔线。
-   行类名用 .arow —— .ar 已是车型下拉的三角箭头（绝对定位、0 宽高），同名会把整行压没。 */
-.adj { position: relative; margin-top: 18rpx; padding-top: 18rpx; border-top: 1px solid var(--line); }
-.ah { display: flex; align-items: center; margin-bottom: 0; }
-.at { display: flex; align-items: center; font-size: 22rpx; font-weight: 650;
-  letter-spacing: .1em; color: var(--dim); }
-.chev {
+  margin-top: -2px;
   width: 0;
   height: 0;
-  margin-right: 10rpx;
-  border-left: 8rpx solid transparent;
-  border-right: 8rpx solid transparent;
-  border-top: 10rpx solid var(--dim);
-  transition: transform .16s;
+  border-left: 4px solid transparent;
+  border-right: 4px solid transparent;
+  border-top: 5px solid var(--dim);
 }
-.chev.on { transform: rotate(180deg); }
-.ah2 { display: flex; align-items: center; margin-top: 10rpx; margin-bottom: 2rpx; }
-.help {
-  flex: none;
-  width: 34rpx;
-  height: 34rpx;
-  line-height: 32rpx;
-  text-align: center;
-  border: 1px solid var(--line);
-  border-radius: 50%;
-  background: var(--card2);
-  color: var(--dim);
-  font-size: 22rpx;
-  font-weight: 650;
-}
-.help.on { background: var(--accent); border-color: var(--accent); color: var(--card); }
-.align {
-  margin-left: auto;
-  border: 1rpx solid var(--accent);
-  border-radius: 16rpx;
-  background: var(--card2);
-  color: var(--accent);
-  font-size: 21rpx;
-  font-weight: 650;
-  line-height: 1.2;
-  padding: 10rpx 18rpx;
-}
-.reset {
-  margin-left: 12rpx;
-  border: 1px solid var(--line);
-  border-radius: 16rpx;
-  background: var(--card2);
-  color: var(--dim);
-  font-size: 21rpx;
-  line-height: 1.2;
-  padding: 10rpx 18rpx;
-}
-.arow { margin-top: 8rpx; }          /* 顶替网页版 #adj .ar + .ar { margin-top: 4px } */
-.arow.frozen { opacity: .42; }
-.arow.frozen .an, .arow.frozen .av, .arow.frozen .ai { color: var(--dim); }
-.ak { display: flex; align-items: baseline; font-size: 22rpx; }
-.an { color: var(--txt); font-weight: 600; }
-.ai { margin-left: 14rpx; color: var(--dim); font-size: 20rpx; }
-.av { margin-left: auto; color: var(--txt); font-weight: 650; font-variant-numeric: tabular-nums; }
-.as { display: block; width: 100%; margin: 2rpx 0 0; }
-.uc { display: flex; align-items: center; margin-top: 12rpx; font-size: 22rpx; }
-.cb {
+.modbtn {
   position: relative;
-  width: 30rpx;
-  height: 30rpx;
-  margin-right: 12rpx;
-  border: 1px solid var(--line);
-  border-radius: 6rpx;
-  background: var(--card2);
+  flex: none;
+  height: 30px;
   box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  padding: 0 9px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--card2);
+  color: var(--txt);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
 }
-.cb.on { background: var(--accent); border-color: var(--accent); }
-.tick {
+.modbtn.on { border-color: var(--accent); color: var(--accent); }
+.mdot {
   position: absolute;
-  left: 9rpx;
-  top: 3rpx;
-  width: 8rpx;
-  height: 15rpx;
-  border-right: 3rpx solid var(--card);
-  border-bottom: 3rpx solid var(--card);
-  transform: rotate(45deg);
+  top: 3px;
+  right: 3px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--accent);
 }
-.uct { color: var(--txt); font-weight: 600; }
-.note {
+
+/* --------------------------------------------------------------- 舞台卡 */
+.stagec { padding: 8px; }
+.sbody { display: flex; align-items: stretch; }
+.card.board {
+  flex: 1;
+  min-width: 0;
+  margin: 0 0 0 4px;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  overflow: visible;
+}
+.board { position: relative; }
+.stage { display: block; width: 100%; border-radius: 10px; }
+.stagegap { width: 100%; border-radius: 10px; background: var(--card2); }
+.load {
   position: absolute;
   left: 0;
   right: 0;
-  top: 116rpx;
-  z-index: 5;
-  margin: 0;
-  padding: 16rpx 20rpx;
-  background: var(--card2);
+  top: 46%;
+  text-align: center;
+  color: var(--dim);
+  font-size: 12px;
+}
+
+/* 竖向行程条：上压缩下拉伸，底边百分比与车轮行程一一对应 */
+.vbar {
+  flex: none;
+  width: 46px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  box-sizing: border-box;
+}
+/* 后悬架右侧行程条：蓝色，与左侧金色对称夹住画布 */
+.vbarR { margin-left: 4px; }
+.vbarR .thumb { background: var(--alt); }
+.vbarR .stat { background: var(--alt); }
+.vbar .tval { color: var(--accent); }
+.vtend { flex: none; font-size: 10px; line-height: 14px; color: var(--dim); }
+.track {
+  position: relative;
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  margin: 4px 0;
+}
+.rail {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 4px;
+  margin-left: -2px;
+  border-radius: 2px;
+  background: var(--line);
+}
+.tk {
+  position: absolute;
+  left: 50%;
+  width: 16px;
+  height: 2px;
+  margin-left: -8px;
+  border-radius: 1px;
+  transform: translateY(50%);
+}
+.zero { background: var(--dim); opacity: .55; }
+/* 每 0.5″ 一条的行程刻度：横向穿过滑轨，点按吸附到该档 */
+.bt {
+  width: 10px;
+  margin-left: -5px;
+  height: 2px;
+  background: var(--dim);
+  opacity: .45;
+}
+.stat { width: 22px; margin-left: -11px; background: var(--accent); }
+.thumb {
+  position: absolute;
+  left: 50%;
+  width: 14px;
+  height: 14px;
+  margin-left: -7px;
+  border-radius: 50%;
+  background: var(--accent);
+  border: 2px solid var(--card);
+  box-sizing: border-box;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, .35);
+  transform: translateY(50%);
+}
+.track.on .thumb { width: 18px; height: 18px; margin-left: -9px; }
+.tval {
+  flex: none;
+  text-align: center;
+  font-size: 10.5px;
+  font-weight: 650;
+  line-height: 15px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.vbarR .tval { color: var(--alt); }
+
+/* 四轮定位角读数条：2 行 × N 列（前悬 2 列 / 后悬 3 列），固定高度保证切悬架时画布不跳动 */
+.ro {
+  display: flex;
+  flex-wrap: wrap;
+  align-content: center;
+  height: 58px;
+  margin-top: 4px;
+  padding: 3px 2px 2px;
+  box-sizing: border-box;
+  border-top: 1px solid var(--line);
+}
+.roc { box-sizing: border-box; padding: 0 8px; }
+.ro2 .roc { width: 50%; }
+.ro3 .roc { width: 33.3333%; }
+.roh {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  height: 11px;
+}
+.rolab {
+  font-size: 9px;
+  line-height: 11px;
+  color: var(--dim);
+  white-space: nowrap;
+}
+.rodl {
+  font-size: 9px;
+  line-height: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.dl-good { color: var(--good); }
+.dl-bad { color: var(--bad); }
+.dl-dim { color: var(--dim); }
+.roval {
+  display: block;
+  font-size: 13px;
+  line-height: 15px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.toolbar {
+  display: flex;
+  align-items: center;
+  height: 38px;
+  margin-bottom: 4px;
+}
+.seg {
+  flex: none;
+  display: flex;
+  align-items: center;
+  padding: 2px;
   border: 1px solid var(--line);
-  border-radius: 20rpx;
-  box-shadow: 0 16rpx 40rpx rgba(0, 0, 0, .24);
-  font-size: 21rpx;
+  border-radius: 10px;
+  background: var(--card2);
+}
+.mid { margin-left: auto; }
+.segb {
+  font-size: 11px;
+  line-height: 1.2;
+  padding: 6px 6px;
+  border-radius: 8px;
+  color: var(--dim);
+  white-space: nowrap;
+}
+.segb2 { margin-left: 2px; }
+.segb.on { background: var(--accent); color: var(--card); font-weight: 650; }
+/* 视图控制药丸：贴右、每格加宽到 54px（小屏也好按） */
+.vseg .segb {
+  width: 54px;
+  padding: 7px 0;
+  box-sizing: border-box;
+  text-align: center;
+}
+/* 改装抽屉：原厂 / 可调 两个按钮等宽（各 64px） */
+.segfix .segb {
+  width: 64px;
+  padding: 7px 0;
+  box-sizing: border-box;
+  text-align: center;
+}
+
+/* --------------------------------------------------------------- 功能区卡 */
+.func { padding: 8px; }
+.tabs { display: flex; height: 30px; }
+.tab {
+  flex: 1;
+  height: 30px;
+  line-height: 28px;
+  box-sizing: border-box;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--card2);
+  color: var(--dim);
+  font-size: 11.5px;
+  text-align: center;
+  white-space: nowrap;
+}
+.tab2 { margin-left: 3px; }
+.tab.on {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--card);
+  font-weight: 650;
+}
+.chead {
+  display: flex;
+  align-items: center;
+  height: 24px;
+  margin-top: 4px;
+}
+.ctitle { font-size: 13px; font-weight: 650; }
+.cnum { margin-left: 6px; font-size: 10px; color: var(--dim); }
+.help {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  line-height: 20px;
+  box-sizing: border-box;
+  text-align: center;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  background: var(--card2);
+  color: var(--dim);
+  font-size: 11px;
+  font-weight: 650;
+}
+.chead .help { margin-left: auto; }
+
+/* 内层卡片只为满足 layering 审计与原生层重建：本身不带视觉边界 */
+.card.plotc {
+  margin: 2px 0 0;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  overflow: visible;
+}
+.plot { display: block; width: 100%; }
+.plotgap { width: 100%; border-radius: 12px; background: var(--card2); }
+/* 图表翻页引导：上一张 / 下一张名称 + 居中圆点；跨视角时带视角名前缀 */
+.pager {
+  display: flex;
+  align-items: center;
+  height: 10px;
+  margin-top: 2px;
+}
+.pg {
+  flex: none;
+  display: flex;
+  align-items: center;
+  height: 10px;
+  max-width: 108px;
+}
+.pgnext { justify-content: flex-end; }
+.pga {
+  font-size: 12px;
+  line-height: 10px;
+  font-weight: 650;
+  color: var(--accent);
+}
+.pgl { margin-right: 1px; }
+.pgr { margin-left: 1px; }
+.pgt {
+  font-size: 9px;
+  line-height: 10px;
+  color: var(--dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.dots {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 10px;
+}
+.dot {
+  width: 5px;
+  height: 5px;
+  margin: 0 3px;
+  border-radius: 3px;
+  background: var(--dim);
+  opacity: .35;
+}
+.dot.on { width: 12px; background: var(--accent); opacity: 1; }
+
+.dev {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  margin-top: 4px;
+  box-sizing: border-box;
+  text-align: center;
+}
+.devt { font-size: 14px; font-weight: 650; }
+.devd {
+  margin-top: 6px;
+  padding: 0 14px;
+  font-size: 12px;
   line-height: 1.55;
+  color: var(--dim);
+}
+.devtag {
+  margin-top: 10px;
+  padding: 2px 10px;
+  font-size: 11px;
+  color: var(--accent);
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+}
+
+/* --------------------------------------------------------------- 底部抽屉 */
+.mask {
+  position: fixed;
+  left: 0;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  z-index: 20;
+  background: rgba(0, 0, 0, .5);
+}
+.sheet {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 21;
+  max-width: 460px;
+  margin: 0 auto;
+  max-height: 78vh;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  background: var(--card);
+  border-top: 1px solid var(--line);
+  border-radius: 18px 18px 0 0;
+  box-shadow: 0 -12px 36px rgba(0, 0, 0, .3);
+}
+.sheet.short { max-height: 56vh; }
+.sheet-hd {
+  position: relative;
+  flex: none;
+  display: flex;
+  align-items: center;
+  padding: 14px 14px 8px;
+}
+.grab {
+  position: absolute;
+  left: 50%;
+  top: 5px;
+  width: 36px;
+  height: 4px;
+  margin-left: -18px;
+  border-radius: 2px;
+  background: var(--line);
+}
+.sheet-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 14px;
+  font-weight: 650;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sheet-acts {
+  flex: none;
+  display: flex;
+  align-items: center;
+  margin-left: 8px;
+}
+.sheet-acts .help { margin-left: 6px; }
+.align {
+  flex: none;
+  padding: 6px 8px;
+  font-size: 11px;
+  font-weight: 650;
+  line-height: 1.2;
+  color: var(--accent);
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  background: var(--card2);
+  white-space: nowrap;
+}
+.reset {
+  flex: none;
+  margin-left: 6px;
+  padding: 6px 8px;
+  font-size: 11px;
+  line-height: 1.2;
+  color: var(--dim);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--card2);
+  white-space: nowrap;
+}
+.x {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  line-height: 24px;
+  margin-left: 8px;
+  box-sizing: border-box;
+  text-align: center;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  background: var(--card2);
+  color: var(--dim);
+  font-size: 15px;
+}
+.sheet-bd {
+  flex: 1;
+  min-height: 0;
+  max-height: 62vh;
+  padding: 4px 14px 16px;
+  padding-bottom: calc(16px + constant(safe-area-inset-bottom));
+  padding-bottom: calc(16px + env(safe-area-inset-bottom));
+  box-sizing: border-box;
+}
+.sheet.short .sheet-bd { max-height: 40vh; }
+
+/* 自定义改装 */
+.grp {
+  padding: 8px 0 2px;
+  border-top: 1px solid var(--line);
+}
+.grp1 { border-top: 0; padding-top: 2px; }
+.grp.dis { opacity: .45; }
+.gh {
+  display: flex;
+  align-items: center;
+  height: 22px;
+  margin-bottom: 4px;
+}
+.gt { font-size: 12.5px; font-weight: 650; }
+/* 分组标题右侧的行动按钮：一键四轮定位 + ? */
+.ghact {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+}
+.ghact .align { padding: 4px 8px; }
+.ghact .help {
+  margin-left: 6px;
+  width: 20px;
+  height: 20px;
+  line-height: 18px;
+  font-size: 10px;
+}
+.gnote {
+  display: block;
+  margin: 0 0 4px;
+  font-size: 10.5px;
+  line-height: 1.55;
+  color: var(--dim);
+}
+/* 静止姿态三个定位角相对原厂的偏差：好的绿、超差红 */
+.ares {
+  margin-top: 12px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--line);
+}
+.aresl { display: block; font-size: 10.5px; line-height: 15px; color: var(--dim); }
+.arev {
+  display: flex;
+  flex-wrap: wrap;
+  margin-top: 4px;
+}
+.arb {
+  margin-right: 10px;
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 650;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.r-good { color: var(--good); }
+.r-bad { color: var(--bad); }
+.soon {
+  margin-left: 6px;
+  padding: 1px 5px;
+  font-size: 9px;
+  line-height: 1.3;
+  color: var(--dim);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.spec {
+  margin-left: auto;
+  margin-right: 6px;
+  font-size: 11px;
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+}
+.srow {
+  display: flex;
+  align-items: center;
+  min-height: 38px;
+}
+.sl {
+  flex: 1;
+  min-width: 0;
+  font-size: 12.5px;
+  font-weight: 600;
   color: var(--txt);
 }
-.note::before {
-  content: '';
-  position: absolute;
-  top: -10rpx;
-  left: 12rpx;
-  width: 16rpx;
-  height: 16rpx;
+.stp { flex: none; display: flex; align-items: center; }
+.sb {
+  width: 28px;
+  height: 28px;
+  line-height: 26px;
+  box-sizing: border-box;
+  text-align: center;
+  border: 1px solid var(--line);
+  border-radius: 8px;
   background: var(--card2);
-  border-left: 1px solid var(--line);
-  border-top: 1px solid var(--line);
-  transform: rotate(45deg);
+  color: var(--txt);
+  font-size: 15px;
 }
+.sv {
+  min-width: 54px;
+  text-align: center;
+  font-size: 12.5px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+.sv.only { min-width: 0; padding-right: 8px; color: var(--dim); font-weight: 600; }
+.hrow {
+  display: flex;
+  align-items: baseline;
+  margin-top: 2px;
+}
+.hval { font-size: 12.5px; font-weight: 650; color: var(--accent); }
+/* 高度滑块：轨道下方垫一层等距刻度（不标注文字），滑块在上保证可拖 */
+.hwrap { position: relative; margin-top: 2px; }
+.hticks {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  top: 50%;
+  height: 8px;
+  margin-top: -4px;
+}
+.htick {
+  position: absolute;
+  top: 0;
+  width: 1.5px;
+  height: 8px;
+  margin-left: -0.75px;
+  border-radius: 1px;
+  background: var(--dim);
+  opacity: .55;
+}
+.hwrap .hs { position: relative; z-index: 1; margin: 0; }
+.hs { display: block; width: 100%; margin: 2px 0 0; }
+.hends {
+  display: flex;
+  justify-content: space-between;
+  margin: -2px 0 4px;
+  font-size: 10px;
+  color: var(--dim);
+}
+
+/* 四轮定位滑块 */
+.arow { margin-top: 10px; }
+.arow.frozen { opacity: .42; }
+.ak { display: flex; align-items: baseline; font-size: 12.5px; }
+.an { color: var(--txt); font-weight: 600; }
+.ai { margin-left: 7px; font-size: 10.5px; color: var(--dim); }
+.av { margin-left: auto; color: var(--txt); font-weight: 650; font-variant-numeric: tabular-nums; }
+.as { display: block; width: 100%; margin: 2px 0 0; }
+
+/* 参数说明 / 四轮定位说明 */
+.hsec { margin-top: 10px; }
+.hsec1 { margin-top: 2px; }
+.hlab {
+  display: block;
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: .06em;
+  color: var(--accent);
+}
+.hpara {
+  display: block;
+  margin-top: 3px;
+  font-size: 12.5px;
+  line-height: 1.65;
+  color: var(--txt);
+}
+.npara { display: block; font-size: 12.5px; line-height: 1.7; color: var(--txt); }

@@ -1,67 +1,265 @@
 <view class="app t-{{theme}}">
-  <view class="hd">
+  <!-- 顶部行（navigationStyle: custom）：状态栏占位 + 40px 行，右侧留胶囊避让区 -->
+  <view class="hd" style="padding-top:{{statusH}}px; padding-right:{{headRight}}px; height:{{headH}}px;">
+    <image class="logo" src="/assets/icon.png" mode="aspectFit"></image>
     <text class="h1">悬架改装计算器</text>
+    <text class="ver">{{version}}</text>
+    <view class="night" bindtap="onNight"><view class="ni {{night ? 'moon' : 'sun'}}"></view></view>
   </view>
 
   <view class="card err" wx:if="{{err}}">{{err}}</view>
 
   <block wx:else>
+    <!-- 车型选择卡：一行三格（车型 / 年款 / 自定义改装） -->
     <view class="card model">
       <view class="fld">
         <text class="cap">车型</text>
-        <view class="sel dis">{{carName}}<text class="ar"></text></view>
+        <picker class="pk" mode="selector" range="{{carNames}}" value="{{carIdx}}" bindchange="onCar">
+          <view class="sel"><text class="selv">{{carNames[carIdx]}}</text><text class="ar"></text></view>
+        </picker>
       </view>
       <view class="fld">
         <text class="cap">年款</text>
         <picker class="pk" mode="selector" range="{{yearNames}}" value="{{yearIdx}}" bindchange="onYear">
-          <view class="sel">{{yearNames[yearIdx]}}<text class="ar"></text></view>
+          <view class="sel"><text class="selv">{{yearNames[yearIdx]}}</text><text class="ar"></text></view>
         </picker>
       </view>
-      <view class="sw {{night ? 'on' : ''}}" bindtap="onNight">
-        <text class="swt">夜间模式</text><view class="tr"><view class="kn"></view></view>
+      <view class="modbtn {{modOn ? 'on' : ''}}" bindtap="openMod">
+        <text>自定义改装</text>
+        <view class="mdot" wx:if="{{modOn}}"></view>
       </view>
     </view>
 
-    <!-- 小节标题排在卡片外面。
-         <canvas type="2d"> 是原生层，同层渲染在模拟器和一部分内核上不生效：卡片里只要还有排在它
-         前面的 DOM，原生层就照卡片内边距落点，把标题整个盖掉，点击坐标也跟着对不上。
-         build.py 的 layering 审计守的正是这条规矩，两个画布各自是自己那一块的第一个元素。 -->
-    <view class="sec secrow">
-      <text>悬架几何动态展示</text>
-      <view class="ax">
-        <view class="ab {{susp === 'front' ? 'on' : ''}}" data-a="front" bindtap="pickSusp">前悬架</view>
-        <view class="ab ab2 {{susp === 'rear' ? 'on' : ''}}" data-a="rear" bindtap="pickSusp">后悬架</view>
+    <!-- 悬架几何展示卡：工具条在上，舞台居中（左侧竖向行程条 + 右侧画布），定位角读数条在下。
+         画布是内层 .card.board 的第一个元素（build.py 的 layering 审计只管到卡片为止），
+         原生层压不住抽屉（连 hidden 也压不住），所以 sheet 打开时用 wx:if 卸载画布，
+         同尺寸的占位 view 顶住布局；关抽屉后重新查询节点、重绑 Stage 并重绘。
+         原生层也不跟随 DOM 回流：切前后悬架时列宽变化（右侧行程条出现/消失），
+         同样用 stageOff 卸载再挂载一次，画布才会落到新布局上。 -->
+    <view class="card stagec">
+      <!-- 工具条：左 前后悬架药丸 / 右 视图药丸（加宽、贴右，小屏好按） -->
+      <view class="toolbar">
+        <view class="seg">
+          <view class="segb {{susp === 'front' ? 'on' : ''}}" data-a="front" bindtap="pickSusp">前悬架</view>
+          <view class="segb segb2 {{susp === 'rear' ? 'on' : ''}}" data-a="rear" bindtap="pickSusp">后悬架</view>
+        </view>
+        <view class="seg vseg mid">
+          <view class="segb {{index > 0 ? 'segb2' : ''}} {{view === item.k ? 'on' : ''}}"
+            wx:for="{{viewOpts}}" wx:key="k" data-v="{{item.k}}" bindtap="pickView">{{item.label}}</view>
+        </view>
+      </view>
+
+      <view class="sbody">
+        <!-- 车轮行程控制条：竖向，0 = 原厂静态，上压缩下拉伸（与车轮跳动同向）；
+             每 0.5″ 一条刻度，点按刻度线精确吸附到该档；accent 粗刻度为当前高度档位的静态位置。
+             后悬架左右各一根（左金右蓝）。 -->
+        <view class="vbar" style="height:{{stageH}}px">
+          <text class="vtend">压缩</text>
+          <view id="track" class="track {{barOn ? 'on' : ''}}" data-s="L"
+            catchtouchstart="onBarStart" catchtouchmove="onBarMove"
+            catchtouchend="onBarEnd" catchtouchcancel="onBarEnd">
+            <view class="rail"></view>
+            <view class="tk bt" wx:for="{{barTicks}}" wx:key="*this" style="bottom:{{item}}%"></view>
+            <view class="tk zero" style="bottom:{{zeroPct}}%"></view>
+            <view class="tk stat" style="bottom:{{staticPct}}%"></view>
+            <view class="thumb" style="bottom:{{travelPct}}%"></view>
+          </view>
+          <text class="vtend">拉伸</text>
+          <text class="tval">{{travelText}}</text>
+        </view>
+
+        <view class="card board">
+          <canvas type="2d" id="stage" class="stage" wx:if="{{sheet === '' && !stageOff}}" style="height:{{stageH}}px"
+            catchtouchstart="onTouch" catchtouchmove="onTouch"
+            catchtouchend="onTouch" catchtouchcancel="onTouch"></canvas>
+          <view class="stagegap" wx:else style="height:{{stageH}}px"></view>
+          <view class="load" wx:if="{{!ready}}"><text>正在装配模型…</text></view>
+        </view>
+
+        <view class="vbar vbarR" wx:if="{{susp === 'rear'}}" style="height:{{stageH}}px">
+          <text class="vtend">压缩</text>
+          <view id="trackR" class="track {{barOnR ? 'on' : ''}}" data-s="R"
+            catchtouchstart="onBarStart" catchtouchmove="onBarMove"
+            catchtouchend="onBarEnd" catchtouchcancel="onBarEnd">
+            <view class="rail"></view>
+            <view class="tk bt" wx:for="{{barTicks}}" wx:key="*this" style="bottom:{{item}}%"></view>
+            <view class="tk zero" style="bottom:{{zeroPct}}%"></view>
+            <view class="tk stat" style="bottom:{{staticPct}}%"></view>
+            <view class="thumb" style="bottom:{{travelPctR}}%"></view>
+          </view>
+          <text class="vtend">拉伸</text>
+          <text class="tval">{{travelTextR}}</text>
+        </view>
+      </view>
+
+      <!-- 基本四轮定位角读数条：DOM 渲染在画布之外，不再遮挡悬架几何 -->
+      <view class="ro ro{{roCols}}">
+        <view class="roc" wx:for="{{roCells}}" wx:key="key">
+          <view class="roh">
+            <text class="rolab">{{item.label}}</text>
+            <text class="rodl dl-{{item.tone}}">{{item.delta}}</text>
+          </view>
+          <text class="roval">{{item.value}}</text>
+        </view>
       </view>
     </view>
-    <view class="card motion">
-      <view class="board">
-        <canvas type="2d" id="stage" class="stage" style="height:{{stageH}}px"
-          catchtouchstart="onTouch" catchtouchmove="onTouch"
-          catchtouchend="onTouch" catchtouchcancel="onTouch"></canvas>
-        <!-- 视角开关与行程药丸都画在画布里（engine/stage.js），上面不放任何悬浮层。 -->
-        <view class="load" wx:if="{{!ready}}"><text>正在装配模型…</text></view>
-      </view>
-      <view class="tip">{{susp === 'rear' ? '左右两条滑轨分别调两轮高度，按住车桥上下拖动可同时升降' : '上下拖动左侧滑轨改升高，按住车轮上下拖动看轮胎行程'}}</view>
 
-      <!-- 模拟四轮定位与网页版同位：摆在舞台卡片内、曲线卡之前，顶部一道分隔线；后悬架整块隐藏
-           （等同网页版 #board.rear + #adj）。行样式用 .arow，不能叫 .ar：车型下拉的三角箭头已占用 .ar。 -->
-      <view class="adj" wx:if="{{hasAdj && susp === 'front'}}">
-        <view class="ah">
-          <view class="at" bindtap="onAdjToggle">
-            <view class="chev {{adjOpen ? 'on' : ''}}"></view>
-            <text>模拟四轮定位</text>
+    <!-- 功能区卡：4 等分 tab + 图表分析（单张画布）/ 开发中空态 -->
+    <view class="card func">
+      <view class="tabs">
+        <view class="tab {{index > 0 ? 'tab2' : ''}} {{tab === index ? 'on' : ''}}"
+          wx:for="{{tabs}}" wx:key="k" data-i="{{index}}" bindtap="pickTab">{{item.label}}</view>
+      </view>
+
+      <block wx:if="{{tab === 0}}">
+        <view class="chead">
+          <text class="ctitle">{{chartName}}</text>
+          <text class="cnum">{{chartIdx1}}/{{chartN}}</text>
+          <view class="help" bindtap="openHelp">?</view>
+        </view>
+        <!-- <canvas type="2d"> 的原生层只在创建时按首帧布局落位：这里用 wx:if 的 A/B 两张同构
+             内层卡片互换（plotAlt）强制重建原生层；画布各自是内层卡片的第一个元素。
+             内层卡片 class 带 card，layering 审计的层级要求因此只查到内层卡片为止。
+             sheet 打开时同样卸载画布、用等高占位顶住布局，关抽屉后重绑节点重绘。 -->
+        <view class="card plotc" wx:if="{{!plotAlt}}">
+          <canvas type="2d" id="plotA" class="plot" wx:if="{{sheet === ''}}" style="height:{{chartH}}px"
+            bindtouchstart="onPlotTouchStart" bindtouchend="onPlotTouchEnd"></canvas>
+          <view class="plotgap" wx:else style="height:{{chartH}}px"></view>
+        </view>
+        <view class="card plotc" wx:else>
+          <canvas type="2d" id="plotB" class="plot" wx:if="{{sheet === ''}}" style="height:{{chartH}}px"
+            bindtouchstart="onPlotTouchStart" bindtouchend="onPlotTouchEnd"></canvas>
+          <view class="plotgap" wx:else style="height:{{chartH}}px"></view>
+        </view>
+        <view class="pager">
+          <view class="pg" bindtap="onPrev">
+            <text class="pga pgl">‹</text><text class="pgt">{{pagerPrev}}</text>
+          </view>
+          <view class="dots">
+            <view class="dot {{index === chartIdx ? 'on' : ''}}" wx:for="{{chartKeys}}" wx:key="*this"></view>
+          </view>
+          <view class="pg pgnext" bindtap="onNext">
+            <text class="pgt">{{pagerNext}}</text><text class="pga pgr">›</text>
           </view>
         </view>
-        <view class="adjbody" wx:if="{{adjOpen}}">
-        <view class="ah2">
-          <view class="help {{adjNote ? 'on' : ''}}" bindtap="onAdjHelp">?</view>
-          <view class="align" bindtap="onAdjAlign">一键四轮定位</view>
-          <view class="reset" bindtap="onAdjReset">复位原厂</view>
+      </block>
+
+      <view class="dev" wx:else style="height:{{devH}}px">
+        <text class="devt">{{devTitle}}</text>
+        <text class="devd">{{devDesc}}</text>
+        <text class="devtag">敬请期待</text>
+      </view>
+    </view>
+  </block>
+
+  <!-- 底部抽屉：遮罩点击 / 标题栏下滑关闭；四类共用一套容器 -->
+  <view class="mask" wx:if="{{sheet}}" catchtap="closeSheet" catchtouchmove="noop"></view>
+  <view class="sheet {{sheet === 'help' || sheet === 'note' ? 'short' : ''}}" wx:if="{{sheet}}">
+    <view class="sheet-hd" bindtouchstart="onSheetStart" bindtouchend="onSheetEnd">
+      <view class="grab"></view>
+      <text class="sheet-title">{{sheet === 'mod' ? '自定义改装' : sheet === 'help' ? helpTitle : '四轮定位说明'}}</text>
+      <view class="sheet-acts" wx:if="{{sheet === 'mod'}}">
+        <view class="reset" bindtap="onAdjReset">恢复原厂</view>
+      </view>
+      <view class="x" catchtap="closeSheet">×</view>
+    </view>
+
+    <!-- 自定义改装：轮毂 / 轮胎置灰占位，减振改装生效 -->
+    <scroll-view class="sheet-bd" scroll-y="{{true}}" wx:if="{{sheet === 'mod'}}">
+      <view class="grp grp1 dis">
+        <view class="gh">
+          <text class="gt">轮毂改装</text>
+          <text class="soon">即将支持</text>
         </view>
-        <view class="uc" bindtap="onUcaToggle">
-          <view class="cb {{ucaOn ? 'on' : ''}}"><view class="tick" wx:if="{{ucaOn}}"></view></view>
-          <text class="uct">使用可调上控制臂</text>
+        <view class="srow">
+          <text class="sl">ET</text>
+          <view class="stp">
+            <view class="sb">−</view><text class="sv">{{wheelEt}}</text><view class="sb">+</view>
+          </view>
         </view>
+        <view class="srow">
+          <text class="sl">J 值</text>
+          <view class="stp">
+            <view class="sb">−</view><text class="sv">{{wheelJ}}</text><view class="sb">+</view>
+          </view>
+        </view>
+        <view class="srow">
+          <text class="sl">尺寸</text>
+          <view class="stp">
+            <view class="sb">−</view><text class="sv">{{wheelSize}}</text><view class="sb">+</view>
+          </view>
+        </view>
+      </view>
+
+      <view class="grp dis">
+        <view class="gh">
+          <text class="gt">轮胎改装</text>
+          <text class="spec">{{tyreSpec}}</text>
+          <text class="soon">即将支持</text>
+        </view>
+        <view class="srow">
+          <text class="sl">宽度</text>
+          <view class="stp">
+            <view class="sb">−</view><text class="sv">{{tyreWidth}}</text><view class="sb">+</view>
+          </view>
+        </view>
+        <view class="srow">
+          <text class="sl">扁平比</text>
+          <view class="stp">
+            <view class="sb">−</view><text class="sv">{{tyreAspect}}</text><view class="sb">+</view>
+          </view>
+        </view>
+        <view class="srow">
+          <text class="sl">尺寸</text>
+          <view class="stp"><text class="sv only">{{tyreSize}}</text></view>
+        </view>
+      </view>
+
+      <view class="grp">
+        <view class="gh"><text class="gt">减振改装</text></view>
+        <view class="hrow">
+          <text class="sl">高度</text>
+          <text class="hval">{{heightLabel}}</text>
+        </view>
+        <view class="hwrap">
+          <view class="hticks">
+            <view class="htick" wx:for="{{hTicks}}" wx:key="*this" style="left:{{item}}%"></view>
+          </view>
+          <slider class="hs" min="0" max="9" step="1" value="{{heightIdx}}"
+            activeColor="{{accent}}" backgroundColor="{{line}}" block-color="{{accent}}" block-size="20"
+            bindchanging="onHeight" bindchange="onHeight"></slider>
+        </view>
+        <view class="hends">
+          <text>降低1.5寸</text>
+          <text>升高3.0寸</text>
+        </view>
+        <view class="srow">
+          <text class="sl">上控制臂</text>
+          <view class="seg segfix">
+            <view class="segb {{ucaOn ? '' : 'on'}}" data-a="0" bindtap="pickUca">原厂</view>
+            <view class="segb segb2 {{ucaOn ? 'on' : ''}}" data-a="1" bindtap="pickUca">可调</view>
+          </view>
+        </view>
+        <view class="srow">
+          <text class="sl">下控制臂</text>
+          <view class="seg segfix">
+            <view class="segb {{lcaOn ? '' : 'on'}}" data-a="0" bindtap="pickLca">原厂</view>
+            <view class="segb segb2 {{lcaOn ? 'on' : ''}}" data-a="1" bindtap="pickLca">可调</view>
+          </view>
+        </view>
+      </view>
+
+      <!-- 模拟四轮定位：并入改装抽屉，只在当前高度静止姿态（行程 0 点）求解；
+           上臂原厂时冻结，下臂范围随可调/原厂切换 -->
+      <view class="grp" wx:if="{{susp === 'front' && hasAdj}}">
+        <view class="gh">
+          <text class="gt">模拟四轮定位</text>
+          <view class="ghact">
+            <view class="align" bindtap="onAdjAlign">一键四轮定位</view>
+            <view class="help" bindtap="onAdjHelp">?</view>
+          </view>
+        </view>
+        <text class="gnote">按当前改装下静止姿态（行程 0 点）求最贴近原厂的安装位；前束由转向拉杆调整，暂不参与。下方为静止姿态三个角的实际偏差。</text>
         <view class="arow {{ucaOn ? '' : 'frozen'}}">
           <view class="ak">
             <text class="an">上控制臂前安装点</text>
@@ -81,10 +279,6 @@
           <slider class="as" min="{{adjMinU}}" max="{{adjMaxU}}" step="0.01" value="{{adjUR}}"
             disabled="{{!ucaOn}}" activeColor="{{accent}}" backgroundColor="{{line}}"
             block-color="{{accent}}" block-size="20" bindchanging="onAdjUR" bindchange="onAdjUR"></slider>
-        </view>
-        <view class="uc" bindtap="onLcaToggle">
-          <view class="cb {{lcaOn ? 'on' : ''}}"><view class="tick" wx:if="{{lcaOn}}"></view></view>
-          <text class="uct">使用可调下控制臂</text>
         </view>
         <view class="arow">
           <view class="ak">
@@ -106,26 +300,34 @@
             activeColor="{{accent}}" backgroundColor="{{line}}" block-color="{{accent}}" block-size="20"
             bindchanging="onAdjR" bindchange="onAdjR"></slider>
         </view>
-        <view class="note" wx:if="{{adjNote}}" catchtap="noop">下控制臂滑块为安装孔内偏心螺丝相对孔心的位置：未勾选“使用可调下控制臂”时为原厂孔位范围，勾选后扩大到 ±20 mm。上控制臂滑块为可调上支臂安装点相对原厂位置的偏移（+ 向车内），未勾选“使用可调上控制臂”时处于冻结状态。前束由转向拉杆调整，本模型保持转向拉杆不变；“一键四轮定位”在当前勾选允许的范围内自动求解使主销内倾、主销后倾与前轮外倾最接近原厂值的位置；曲线图中的灰虚线为原厂安装位参照。</view>
+        <view class="ares" wx:if="{{alignRes.length}}">
+          <text class="aresl">静止姿态相对原厂</text>
+          <view class="arev">
+            <text class="arb r-{{item.tone}}" wx:for="{{alignRes}}" wx:key="key">{{item.label}} {{item.delta}}</text>
+          </view>
         </view>
       </view>
-    </view>
+    </scroll-view>
 
-    <!-- 三维视角没有对应曲线，整块不渲染；切回其他视角时新画布按最终高度出生。
-         <canvas type="2d"> 的原生层只在创建时按首帧布局落位，不跟 DOM 高度/位置变化：
-         视角、前后悬架、定位面板折叠和说明开合都会改变曲线卡的高度或位置，所以这里用
-         wx:if 的 A/B 两张同构卡片互换（plotAlt）强制重建原生层，不能原地改同一张画布。
-         两张卡片各自仍是 canvas 在卡片内第一个元素（build.py 的 layering 审计会挡住回归）。 -->
-    <block wx:if="{{view !== 'iso'}}">
-      <view class="sec">悬架几何图表</view>
-      <view class="card curve" wx:if="{{!plotAlt}}">
-        <canvas type="2d" id="plotA" class="plot" style="height:{{chartH}}px" bindtouchstart="onPlotTouch"></canvas>
-        <view class="soon">更多车型待开发</view>
+    <!-- 图表 ? 说明 -->
+    <scroll-view class="sheet-bd" scroll-y="{{true}}" wx:if="{{sheet === 'help'}}">
+      <view class="hsec hsec1">
+        <text class="hlab">参数是什么</text>
+        <text class="hpara">{{helpIntro}}</text>
       </view>
-      <view class="card curve" wx:else>
-        <canvas type="2d" id="plotB" class="plot" style="height:{{chartH}}px" bindtouchstart="onPlotTouch"></canvas>
-        <view class="soon">更多车型待开发</view>
+      <view class="hsec">
+        <text class="hlab">过大时</text>
+        <text class="hpara">{{helpHigh}}</text>
       </view>
-    </block>
-  </block>
+      <view class="hsec">
+        <text class="hlab">过小时</text>
+        <text class="hpara">{{helpLow}}</text>
+      </view>
+    </scroll-view>
+
+    <!-- 四轮定位说明（原 .note 文案，按新控件改写） -->
+    <scroll-view class="sheet-bd" scroll-y="{{true}}" wx:if="{{sheet === 'note'}}">
+      <text class="npara">「一键四轮定位」只在当前改装下的静止姿态（车轮行程 0 点）求解：改装项目不变时反复点击结果一致，并把车轮滑回该静止位置。求解按公差归一化权重（主销后倾 : 前轮外倾 : 主销内倾 = 1 : 1 : 0.25）让三个角整体最贴近原厂；前束由转向拉杆调整，暂不参与求解。「静止姿态相对原厂」列出三个角的实际偏差，超出公差标红并在求解时提示。原厂默认安装位即原厂高度下这组角的最小误差位置；「恢复原厂」一键回到原厂高度与原厂上下支臂。下控制臂滑块为安装孔内偏心螺丝相对孔心的位置（原厂孔位半行程，可调后 ±20 mm）；上控制臂滑块为可调上支臂安装点偏移（+ 向车内），选「原厂」时冻结。</text>
+    </scroll-view>
+  </view>
 </view>

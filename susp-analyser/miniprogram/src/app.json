@@ -3,6 +3,7 @@
     "pages/index/index"
   ],
   "window": {
+    "navigationStyle": "custom",
     "backgroundTextStyle": "light",
     "navigationBarBackgroundColor": "#121219",
     "navigationBarTitleText": "悬架改装计算器",

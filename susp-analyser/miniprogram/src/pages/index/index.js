@@ -1,9 +1,10 @@
 /* The only file in the mini program that knows about wx.*.
  *
- * Everything that was DOM in viewer/app.js has a counterpart here: the two selects become a picker,
- * the night switch becomes a tap on a view, pointer events become touch events, and getComputedStyle
- * becomes engine/theme.js. The drawing never leaves the canvas, so nothing here calls setData while a
- * finger is down.
+ * One screen, no scrolling on a 9:18 phone: custom header row, model card, stage card
+ * (toolbar + vertical travel bar beside the canvas + alignment readout strip) and the function
+ * card (tabs + single chart canvas).
+ * Everything the user can drag (model wheels/axle, travel bar) repaints the canvas in place;
+ * only numeric labels sync through setData while a finger is down, never layout.
  */
 var GEO = require('../../engine/geometry');
 var KIN = require('../../engine/kinematics');
@@ -13,34 +14,71 @@ var MESH = require('../../engine/meshes');
 var MESH_REAR = require('../../engine/meshes_rear');
 var M3D = require('../../engine/mesh3d');
 var Stage = require('../../engine/stage');
-var CH = require('../../engine/charts');
+var PL = require('../../engine/plots');
 var TH = require('../../engine/theme');
 
+var VERSION = 'v1.0.0';
 var THEME_KEY = 'susp-theme';
-/* 曲线图窗按 2:1 的宽高比排：卡片内宽只能估算，onReady 量到真实宽度后会重算高度并 setData。 */
-var WIN0 = (function () {
-  try { return (wx.getWindowInfo ? wx.getWindowInfo() : wx.getSystemInfoSync()) || {}; }
-  catch (e) { return {}; }
-})();
-var CHART_W = Math.max(260, Math.min(436, (WIN0.windowWidth || 375) - 48));
-var CHART_H = Math.ceil(CH.baseHeight(CH.keysFor('front', 'front').length, CHART_W));
-var STAGE_MIN = 330, STAGE_MAX = 480, STAGE_FRAC = .54;
 var CHART_THROTTLE_MS = 90;
+var TRAVEL_THROTTLE_MS = 70;
+var SWIPE_MIN = 28;
 
-/* 首帧数据就是终态数据：模拟器里 <canvas type="2d"> 的原生层按首帧布局落位，onLoad 里再 setData
-   改高度/车型会让 DOM 挪走而画布留在原地（标题被盖、按钮错位）。车型、舞台与曲线画布高度都是启动时
-   已知的，直接写进 data 初值；深链接只按目标视角重算一次 chartH，onReady 量到真实卡片宽度后再校正。 */
+var HEIGHT_INCH = Stage.HEIGHT_INCH || [-1.5, -1.0, -0.5, 0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0];
+var H_TICKS = HEIGHT_INCH.map(function (_, i) {
+  return Math.round(i * 10000 / (HEIGHT_INCH.length - 1)) / 100;
+});
+
+var TABS = [
+  { k: 'chart', label: '图表分析' },
+  { k: 'shaft', label: '半轴角度' },
+  { k: 'arch', label: '轮拱空间' },
+  { k: 'drive', label: '驾驶感受' }
+];
+var DEV = {
+  1: { title: '半轴角度', desc: '评估车轮跳动时左右半轴的工作角度与万向节摆角，升高改装后是否超出半轴极限一目了然。' },
+  2: { title: '轮拱空间', desc: '校核改装轮胎与轮拱在压缩、转向极限下的间隙，提前预判刮蹭风险。' },
+  3: { title: '驾驶感受', desc: '把定位参数与侧倾中心的变化翻译成转向轻重、路感与高速稳定性的直观评价。' }
+};
+var VIEW_OPTS = {
+  front: [{ k: 'front', label: '前视' }, { k: 'side', label: '侧视' }, { k: 'top', label: '俯视' }],
+  rear: [{ k: 'front', label: '后视' }, { k: 'side', label: '侧视' }, { k: 'top', label: '俯视' }]
+};
+
+/* 一屏预算（px）：基准 360×720 下 stage 210 / chart 148；更高的屏幕按剩余空间弹性分配，
+   更矮或横屏时触底（200 / 140）改为页面纵向滚动兜底。
+   STAGE_OVER = 卡片内边距 16 + 工具条 38 + 间距 4 + 读数条上间距 4 + 读数条 58。 */
+var GAP = 8, HEAD_ROW = 40, MODEL_H = 62;
+var STAGE_OVER = 120, FUNC_OVER = 88, DEV_OVER = 38;
+var STAGE_BASE = 210, STAGE_MIN = 200, STAGE_MAX = 320;
+var CHART_BASE = 148, CHART_MIN = 140, CHART_MAX = 260;
+
 var VEH = (GEO && GEO.vehicle) || { model: '', years: [] };
-var YEAR_NAMES = (VEH.years || []).map(function (y) { return y.name; });
-var STAGE_H = stageHeight();
+var CAR_NAMES = [VEH.brand ? (VEH.brand + '-' + VEH.model) : (VEH.model || '')];
+var YEAR_NAMES = (VEH.years || []).map(function (y) {
+  var s = String(y.name || '').replace(/^\d{4}\s*款?\s*/, '');
+  return y.id ? (y.id + '-' + (s || y.name)) : String(y.name || '');
+});
 var ADJ = (GEO && GEO.lca_adjust) || null;
+/* 原厂默认安装位 = 原厂高度下最小定位误差的位置（与 Stage 的 FSHIFT 同一个求解） */
+var SHIFT0 = (ADJ && Stage.stockShift) ? Stage.stockShift(GEO, KIN && KIN.Wishbone) : null;
 var ADJ0 = ADJ ? {
-  f: ADJ.front.current_mm, r: ADJ.rear.current_mm,
+  f: (SHIFT0 && isFinite(SHIFT0.front)) ? SHIFT0.front : ADJ.front.current_mm,
+  r: (SHIFT0 && isFinite(SHIFT0.rear)) ? SHIFT0.rear : ADJ.rear.current_mm,
   hf: ADJ.front.half_travel_mm, hr: ADJ.rear.half_travel_mm
 } : { f: 0, r: 0, hf: 0, hr: 0 };
-var UCA_RANGE = (KIN.Wishbone && KIN.Wishbone.UCA_RANGE_MM) || 20;
-var LCA_RANGE = (KIN.Wishbone && KIN.Wishbone.LCA_RANGE_MM) || 20;
+var UCA_RANGE = (KIN && KIN.Wishbone && KIN.Wishbone.UCA_RANGE_MM) || 20;
+var LCA_RANGE = (KIN && KIN.Wishbone && KIN.Wishbone.LCA_RANGE_MM) || 20;
+var STOCK_F = (GEO && GEO.original_travel_mm && GEO.original_travel_mm.range) || [-103, 102];
+var STOCK_R = (GEO_REAR && GEO_REAR.original_travel_mm && GEO_REAR.original_travel_mm.range) ||
+              [-110.4, 106.6];
+/* 行程条刻度每 0.5″ 一档；点按（未拖动）距刻度线 BAR_TAP_PX 内吸附到该档，拖动保持连续。 */
+var BAR_STEP_MM = 12.7;
+var BAR_TAP_PX = 10;
 var PAL0 = TH.palette('gold');
+var M0 = readWindow();
+var L0 = layoutFor(M0);
+var KEYS0 = keysOf('front', 'front');
+var TS0 = travelPatch('front', 0);
 
 function now() {
   return (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
@@ -48,23 +86,191 @@ function now() {
 function fmtShift(v) {
   return (v >= 0 ? '+' : '−') + Math.abs(v).toFixed(2) + ' mm';
 }
+function fmtMm(v) {
+  if (Math.abs(v) < 0.05) return '0.0 mm';
+  return (v >= 0 ? '+' : '−') + Math.abs(v).toFixed(1) + ' mm';
+}
 function clampShift(v, lim) { return Math.max(-lim, Math.min(lim, v)); }
+function pctOf(v, lo, span) {
+  var p = Math.max(0, Math.min(1, (v - lo) / span)) * 100;
+  return Math.round(p * 100) / 100;
+}
+function rangeFor(susp) { return susp === 'rear' ? STOCK_R : STOCK_F; }
+/** 行程条 0.5″ 刻度（底边百分比）；0 位已有原厂零线，不重复画。 */
+function barTicksFor(susp) {
+  var rg = rangeFor(susp), lo = rg[0], hi = rg[1], span = (hi - lo) || 1;
+  var out = [];
+  for (var k = Math.ceil(lo / BAR_STEP_MM); k <= Math.floor(hi / BAR_STEP_MM); k++) {
+    if (k !== 0) out.push(pctOf(k * BAR_STEP_MM, lo, span));
+  }
+  return out;
+}
+function fmtDelta(d, asMinutes) {
+  return asMinutes ? (d * 60 >= 0 ? '+' : '−') + Math.abs(d * 60).toFixed(0) + '′'
+                   : (d >= 0 ? '+' : '−') + Math.abs(d).toFixed(2) + '°';
+}
+
+function heightLabel(h) {
+  if (Math.abs(h) < 1e-9) return '原厂';
+  return (h > 0 ? '升高' : '降低') + Math.abs(h).toFixed(1) + '寸';
+}
+function snapHeightIdx(v) {
+  var best = 0, bd = 1e9, i;
+  for (i = 0; i < HEIGHT_INCH.length; i++) {
+    var d = Math.abs(HEIGHT_INCH[i] - v);
+    if (d < bd) { bd = d; best = i; }
+  }
+  return best;
+}
+function viewOptsFor(susp) {
+  var o = VIEW_OPTS[susp] || VIEW_OPTS.front, out = [];
+  for (var i = 0; i < o.length; i++) out.push({ k: o[i].k, label: o[i].label });
+  return out;
+}
+function keysOf(susp, view) {
+  var k = PL.keysFor(susp, view);
+  return k.length ? k : PL.keysFor(susp, 'front');
+}
+function chartPatch(susp, view) {
+  var keys = keysOf(susp, view), key = keys[0];
+  var pg = pagerOf(susp, view, 0);
+  return {
+    chartKeys: keys, chartIdx: 0, chartIdx1: 1,
+    chartName: PL.nameOf(key), chartN: keys.length,
+    pagerPrev: pg.prev, pagerNext: pg.next
+  };
+}
+/** 翻页引导：上一张 / 下一张图表名，越界时跨到相邻视角并带视角名前缀。 */
+function pagerOf(susp, view, idx) {
+  var keys = keysOf(susp, view), n = keys.length;
+  if (!n) return { prev: '', next: '' };
+  var opts = VIEW_OPTS[susp] || VIEW_OPTS.front, vi = 0, i;
+  for (i = 0; i < opts.length; i++) if (opts[i].k === view) vi = i;
+  var pvi = (vi - 1 + opts.length) % opts.length, nvi = (vi + 1) % opts.length;
+  var prevHop = idx - 1 < 0, nextHop = idx + 1 >= n;
+  var pv = prevHop ? opts[pvi] : null, nv = nextHop ? opts[nvi] : null;
+  var pk = prevHop ? keysOf(susp, pv.k) : keys;
+  var nk = nextHop ? keysOf(susp, nv.k) : keys;
+  var pkey = prevHop ? pk[pk.length - 1] : keys[idx - 1];
+  var nkey = nextHop ? nk[0] : keys[idx + 1];
+  function label(k, o) { return (o ? o.label + '·' : '') + PL.nameOf(k); }
+  return {
+    prev: pkey ? label(pkey, pv) : '',
+    next: nkey ? label(nkey, nv) : ''
+  };
+}
+function travelPatch(susp, rel) {
+  var rg = rangeFor(susp), lo = rg[0], span = (rg[1] - lo) || 1;
+  var v = Math.max(lo, Math.min(rg[1], rel));
+  return {
+    travelPct: pctOf(v, lo, span), travelPctR: pctOf(v, lo, span),
+    zeroPct: pctOf(0, lo, span), staticPct: pctOf(v, lo, span),
+    travelText: fmtMm(v), travelTextR: fmtMm(v)
+  };
+}
+
+/* 顶部行与弹性布局：启动时一次算好写进 data 初值，模拟器里原生画布按首帧布局落位。 */
+function readWindow() {
+  var win = {};
+  try { win = (wx.getWindowInfo ? wx.getWindowInfo() : wx.getSystemInfoSync()) || {}; } catch (e) {}
+  var menu = null;
+  try { menu = wx.getMenuButtonBoundingClientRect ? wx.getMenuButtonBoundingClientRect() : null; }
+  catch (e2) { menu = null; }
+  var width = win.windowWidth || 390;
+  var height = win.windowHeight || 720;
+  var statusH = win.statusBarHeight || (menu && menu.top) || 20;
+  var safeB = 0;
+  if (win.safeArea && win.safeArea.bottom) {
+    var full = win.screenHeight || height;
+    safeB = Math.max(0, full - win.safeArea.bottom);
+  }
+  var capsuleLeft = (menu && menu.left) ? menu.left : width - 96;
+  var headRight = Math.max(10, width - capsuleLeft + 6);
+  return {
+    width: width, height: height, statusH: statusH, safeB: safeB, headRight: headRight,
+    headH: statusH + HEAD_ROW
+  };
+}
+
+function layoutFor(m) {
+  var fixed = m.headH + GAP + MODEL_H + GAP + STAGE_OVER + GAP + FUNC_OVER + GAP + m.safeB;
+  var avail = m.height - fixed;
+  var s = STAGE_BASE, c = CHART_BASE;
+  var extra = avail - s - c;
+  if (extra > 0) {
+    var addS = Math.min(STAGE_MAX - s, Math.floor(extra * 0.55));
+    s += addS; extra -= addS;
+    var addC = Math.min(CHART_MAX - c, extra);
+    c += addC; extra -= addC;
+    if (extra > 0) s += Math.min(STAGE_MAX - s, extra);
+  } else if (extra < 0) {
+    var cut = -extra;
+    var cutC = Math.min(c - CHART_MIN, cut);
+    c -= cutC; cut -= cutC;
+    if (cut > 0) s -= Math.min(s - STAGE_MIN, cut);
+  }
+  return { stageH: Math.round(s), chartH: Math.round(c) };
+}
 
 Page({
   data: {
+    version: VERSION,
     theme: 'gold',
     night: true,
-    view: 'front',
-    susp: 'front',
     accent: PAL0.accent,
     line: PAL0.line,
-    stageH: STAGE_H,
-    chartH: CHART_H,
-    plotAlt: false,
-    carName: VEH.model || '',
+    statusH: M0.statusH,
+    headH: M0.headH,
+    headRight: M0.headRight,
+    stageH: L0.stageH,
+    chartH: L0.chartH,
+    devH: L0.chartH + DEV_OVER,
+    carNames: CAR_NAMES,
+    carIdx: 0,
     yearNames: YEAR_NAMES,
     yearIdx: 0,
+    susp: 'front',
+    view: 'front',
+    viewOpts: viewOptsFor('front'),
+    tabs: TABS,
+    tab: 0,
+    devTitle: DEV[1].title,
+    devDesc: DEV[1].desc,
+    chartKeys: KEYS0,
+    chartIdx: 0,
+    chartIdx1: 1,
+    chartName: PL.nameOf(KEYS0[0]),
+    chartN: KEYS0.length,
+    pagerPrev: pagerOf('front', 'front', 0).prev,
+    pagerNext: pagerOf('front', 'front', 0).next,
+    plotAlt: false,
+    stageOff: false,
+    travelPct: TS0.travelPct,
+    travelPctR: TS0.travelPctR,
+    zeroPct: TS0.zeroPct,
+    staticPct: TS0.staticPct,
+    travelText: TS0.travelText,
+    travelTextR: TS0.travelTextR,
+    barOn: false,
+    barOnR: false,
+    barTicks: barTicksFor('front'),
+    hTicks: H_TICKS,
+    roCols: 2,
+    roCells: [],
+    modOn: false,
+    sheet: '',
+    heightIdx: snapHeightIdx(0),
+    heightLabel: heightLabel(0),
+    wheelEt: '+36',
+    wheelJ: '8.0J',
+    wheelSize: '17寸',
+    tyreWidth: '265',
+    tyreAspect: '65',
+    tyreSize: '17寸',
+    tyreSpec: '265/65 R17',
     hasAdj: !!ADJ,
+    ucaOn: false,
+    lcaOn: false,
     adjF: ADJ0.f,
     adjR: ADJ0.r,
     adjMinF: -ADJ0.hf,
@@ -75,17 +281,18 @@ Page({
     adjRv: fmtShift(ADJ0.r),
     adjFr: '±' + ADJ0.hf.toFixed(2) + ' mm',
     adjRr: '±' + ADJ0.hr.toFixed(2) + ' mm',
-    lcaOn: false,
-    ucaOn: false,
     adjUF: 0,
     adjUR: 0,
     adjMinU: -UCA_RANGE,
     adjMaxU: UCA_RANGE,
     adjUFv: fmtShift(0),
     adjURv: fmtShift(0),
-    adjULim: '±' + UCA_RANGE + ' mm',
-    adjNote: false,
-    adjOpen: false,
+    adjULim: '原厂不可调',
+    alignRes: [],
+    helpTitle: '',
+    helpIntro: '',
+    helpHigh: '',
+    helpLow: '',
     ready: false,
     err: ''
   },
@@ -94,17 +301,25 @@ Page({
     var self = this;
     options = options || {};
     this._cell = null;
+    this._sheetBack = '';
+    this._heightInch = 0;
 
-    if (!GEO || !KIN.Wishbone || !GEO_REAR || !KIN_REAR.SolidAxle || !MESH || !MESH_REAR || !M3D) {
+    if (!GEO || !KIN || !KIN.Wishbone || !GEO_REAR || !KIN_REAR || !KIN_REAR.SolidAxle ||
+        !MESH || !MESH_REAR || !M3D) {
       this.setData({ err: '缺少几何数据，请先运行 miniprogram/build.py。' });
       return;
     }
-    /* 深链接优先于缓存：?v=iso&susp=rear&theme=green&sf=..&sr=..&lift=2.5 与网页版同一套参数。 */
+
+    /* 深链接优先于缓存：?v=side&susp=rear&theme=green&lift=2.5&lca=1&sf=..&sr=..。 */
     var linked = (options.theme === 'green' || options.theme === 'gold') ? options.theme : null;
     var saved = null;
     try { saved = wx.getStorageSync(THEME_KEY); } catch (e) {}
     this._theme = linked || (saved === 'green' || saved === 'gold' ? saved : 'gold');
-    this._lift = isFinite(parseFloat(options.lift)) ? parseFloat(options.lift) : null;
+
+    var lift = parseFloat(options.lift);
+    var hIdx = snapHeightIdx(isFinite(lift) ? lift : 0);
+    this._heightInch = HEIGHT_INCH[hIdx];
+
     var lcaOpt = options.lca === '1' || options.lca === 'true';
     this._lcaOn = lcaOpt;
     var sf = parseFloat(options.sf), sr = parseFloat(options.sr);
@@ -116,19 +331,40 @@ Page({
     this._uf = this._ucaOn ? clampShift(isFinite(uf) ? uf : 0, UCA_RANGE) : 0;
     this._ur = this._ucaOn ? clampShift(isFinite(ur) ? ur : 0, UCA_RANGE) : 0;
 
-    var view = (options.v && { front: 1, side: 1, top: 1, iso: 1 }[options.v]) ? options.v : 'front';
     var susp = options.susp === 'rear' ? 'rear' : 'front';
+    var vOpts = viewOptsFor(susp);
+    var view = 'front';
+    for (var vi = 0; vi < vOpts.length; vi++) if (vOpts[vi].k === options.v) view = options.v;
+
     var pal = TH.palette(this._theme);
+    var cp = chartPatch(susp, view);
+    var ts = travelPatch(susp, -this._heightInch * 25.4);
+    var sfV = this._sf !== null ? this._sf : ADJ0.f;
+    var srV = this._sr !== null ? this._sr : ADJ0.r;
+    var mod = Math.abs(this._heightInch) > 1e-6 ||
+      (!!ADJ && (Math.abs(sfV - ADJ0.f) > 1e-6 || Math.abs(srV - ADJ0.r) > 1e-6 ||
+        (this._ucaOn && (Math.abs(this._uf) > 1e-6 || Math.abs(this._ur) > 1e-6))));
+
     var patch = {
       theme: this._theme,
       night: this._theme === 'gold',
-      view: view,
       susp: susp,
-      chartH: view === 'iso' ? 0 :
-        Math.ceil(CH.baseHeight(CH.keysFor(susp, view).length, CHART_W)),
+      view: view,
+      viewOpts: vOpts,
+      barTicks: barTicksFor(susp),
       accent: pal.accent,
-      line: pal.line
+      line: pal.line,
+      heightIdx: hIdx,
+      heightLabel: heightLabel(this._heightInch),
+      modOn: mod,
+      travelPct: ts.travelPct,
+      travelPctR: ts.travelPctR,
+      zeroPct: ts.zeroPct,
+      staticPct: ts.staticPct,
+      travelText: ts.travelText,
+      travelTextR: ts.travelTextR
     };
+    for (var ck in cp) patch[ck] = cp[ck];
     if (ADJ && this._lcaOn) {
       patch.lcaOn = true;
       patch.adjMinF = -LCA_RANGE; patch.adjMaxF = LCA_RANGE;
@@ -137,32 +373,29 @@ Page({
       patch.adjRr = '±' + LCA_RANGE + ' mm';
     }
     if (ADJ && (this._sf !== null || this._sr !== null)) {
-      var nf = this._sf !== null ? this._sf : ADJ0.f;
-      var nr = this._sr !== null ? this._sr : ADJ0.r;
-      patch.adjF = nf; patch.adjR = nr;
-      patch.adjFv = fmtShift(nf); patch.adjRv = fmtShift(nr);
+      patch.adjF = sfV; patch.adjR = srV;
+      patch.adjFv = fmtShift(sfV); patch.adjRv = fmtShift(srV);
     }
     if (ADJ && this._ucaOn) {
       patch.ucaOn = true;
       patch.adjUF = this._uf; patch.adjUR = this._ur;
       patch.adjUFv = fmtShift(this._uf); patch.adjURv = fmtShift(this._ur);
-    }
-    if (ADJ && (this._lcaOn || this._sf !== null || this._sr !== null || this._ucaOn)) {
-      patch.adjOpen = true;
+      patch.adjULim = '±' + UCA_RANGE + ' mm';
     }
     this.setData(patch);
     this.applyNav(this._theme);
     this._onResize = function () { self.remeasure(); };
-    wx.onWindowResize && wx.onWindowResize(this._onResize);
+    if (wx.onWindowResize) wx.onWindowResize(this._onResize);
   },
 
   onReady: function () {
     if (this.data.err) return;
     var self = this;
-    /* node + rect in one bridge call: the canvas backing store has to be sized from the real box. */
     var q = wx.createSelectorQuery().in(this);
     q.select('#stage').fields({ node: true, size: true, rect: true });
-    if (this.data.view !== 'iso') q.select(this.plotSel()).fields({ node: true, size: true, rect: true });
+    q.select(this.plotSel()).fields({ node: true, size: true, rect: true });
+    q.select('#track').boundingClientRect();
+    q.select('#trackR').boundingClientRect();
     q.exec(function (res) {
       res = res || [];
       var n = res[0];
@@ -171,37 +404,31 @@ Page({
         return;
       }
       self.boot(n.node, n);
-      if (self.data.view !== 'iso' && res[1] && res[1].node) {
-        var plotH = self.data.chartH || res[1].height;
-        self._cell = cell(res[1], plotH);
-        self._plotRect = res[1];
-        if (plotH) self._plotRect.height = plotH;
-        self._plotScrollAt = self._scroll || 0;
-      } else {
-        self._cell = null;
-        self._plotRect = null;
-      }
+      self._barRect = res[2] || null;
+      self._barRectR = res[3] || null;
+      self.setPlot(res[1]);
       if (self.data.view !== self.stage.view) self.stage.setView(self.data.view);
-      if (self._lift !== null && self.stage.susp === 'front') self.stage.setRel(-self._lift * 25.4);
       self.syncAdj(true);
       self.setData({ ready: true }, function () {
-        if (self.data.view === 'iso') return;
-        if (!self._cell) { self.realignPlot(true); return; }
-        self.syncCharts(true);
+        self.syncTravel(true);
+        self.paintCharts(true);
       });
     });
   },
 
   onUnload: function () {
     this._cancelDrag();
+    this._cancelBarRaf();
     if (this.stage) this.stage.dispose();
-    this._charts = null;
+    this._plots = null;
     this._cell = null;
-    wx.offWindowResize && this._onResize && wx.offWindowResize(this._onResize);
+    if (wx.offWindowResize && this._onResize) wx.offWindowResize(this._onResize);
   },
 
   onHide: function () {
     this._cancelDrag();
+    this._cancelBarRaf();
+    this._barDrag = false;
     if (this.stage) this.stage.cancelGlide();
   },
 
@@ -211,7 +438,6 @@ Page({
   /* ------------------------------------------------------------- bootstrap */
 
   boot: function (node, rect) {
-    var self = this;
     this.rect = rect;
     this._scrollAt = this._scroll || 0;
     this.node = node;
@@ -219,84 +445,418 @@ Page({
       GEO: GEO, GR: GEO_REAR, MESH: MESH, MR: MESH_REAR, M3D: M3D,
       kin: KIN.kin, Wishbone: KIN.Wishbone, SolidAxle: KIN_REAR.SolidAxle,
       theme: this._theme, canvas: node, ctx: node.getContext('2d'), now: now,
-      view: this.data.view, susp: this.data.susp, sf: this._sf, sr: this._sr,
-      lcaOn: this._lcaOn, ucaOn: this._ucaOn, uf: this._uf, ur: this._ur,
+      view: this.data.view, susp: this.data.susp, heightInch: this._heightInch,
+      sf: this._sf, sr: this._sr, lcaOn: this._lcaOn, ucaOn: this._ucaOn,
+      uf: this._uf, ur: this._ur, mark: this.currentKey(),
       raf: function (fn) { return raf(node, fn); },
       caf: function (id) { caf(node, id); },
       makeSoft: makeSoft,
       blit: blit
     });
-    this._charts = new CH.Charts(this.stage);
+    this._plots = new PL.Plots(this.stage);
     this.stage.resize(rect.width, rect.height, dpr());
+  },
+
+  /** 抽屉期间画布被 wx:if 卸载，关抽屉后是新节点：把现有 Stage 绑到新节点并整幅重画。 */
+  reattachStage: function () {
+    if (!this.stage || !wx.createSelectorQuery) return;
+    var self = this;
+    var q = wx.createSelectorQuery().in(this);
+    q.select('#stage').fields({ node: true, size: true, rect: true });
+    q.exec(function (res) {
+      var n = res && res[0];
+      
+      if (!n || !n.node || !n.node.getContext || !n.width || !self.stage) return;
+      self.node = n.node;
+      self.rect = n;
+      self._scrollAt = self._scroll || 0;
+      var ctx = n.node.getContext('2d');
+      self.stage.o.canvas = n.node;
+      self.stage.o.ctx = ctx;
+      self.stage.ctx = ctx;
+      self.stage.resize(n.width, n.height, dpr());
+    });
   },
 
   /* ------------------------------------------------------------------ view */
 
   plotSel: function () { return this.data.plotAlt ? '#plotB' : '#plotA'; },
+  currentKey: function () {
+    var keys = this.data.chartKeys || [];
+    return keys[this.data.chartIdx] || '';
+  },
 
-  /** 原生层不跟 CSS 高度/位置变化，换一张 wx:if 的另一张画布，新层按最终布局重建。 */
-  remountPlot: function (patch) {
+  /** 切悬架、切视图：舞台换装配/视角，图表重置到该列表第一张。 */
+  pickSusp: function (e) {
+    var a = e && e.currentTarget && e.currentTarget.dataset ? e.currentTarget.dataset.a : '';
+    if (!this.stage || (a !== 'front' && a !== 'rear') || a === this.data.susp) return;
+    this._cancelDrag();
+    this._cancelBar();
+    if (!this.stage.setSusp(a)) return;
+    /* 原生画布层固定在创建时的位置，不跟随 DOM 回流：前后悬架列宽不同（前 298 / 后 248）。
+       先 wx:if 卸载画布，同时把 susp 落下去（右侧行程条出现、列宽收窄，由等高占位顶住），
+       等这次回流渲染完再挂载新画布，新画布才会按新列宽创建原生层。
+       两次 setData 不能合并成一次，否则视图层认为 stageOff 没变，节点不会销毁重建。 */
     var self = this;
-    patch = patch || {};
-    patch.plotAlt = !this.data.plotAlt;
-    this._cell = null;
-    this._plotRect = null;
-    this.setData(patch, function () {
-      if (self.data.view === 'iso') return;
-      self.realignPlot(true);
+    this.setData({ susp: a, stageOff: true, barTicks: barTicksFor(a) }, function () {
+      self._resetChart(a, self.data.view, { susp: a, stageOff: false });
     });
   },
 
-  /** 视角切换。按钮画在画布里（engine/stage.js 的 views()），所以入口只有命中测试这一个。 */
-  pickView: function (v) {
-    var self = this;
+  pickView: function (e) {
+    var v = e && e.currentTarget && e.currentTarget.dataset ? e.currentTarget.dataset.v : '';
     if (!this.stage || !this.stage.setView(v)) return;
     this._cancelDrag();
-    if (this._charts) this._charts.clear();
+    this._resetChart(this.data.susp, v, { view: v });
+  },
+
+  _resetChart: function (susp, view, patch, idx) {
+    var self = this;
+    var opts = viewOptsFor(susp);
+    var ok = false;
+    for (var i = 0; i < opts.length; i++) if (opts[i].k === view) ok = true;
+    if (!ok) {
+      view = 'front';
+      patch.view = view;
+    }
+    if (this.stage && this.stage.view !== view) this.stage.setView(view);
+    var keys = keysOf(susp, view), n = keys.length;
+    var at = idx == null ? 0 : Math.max(0, Math.min(n - 1, idx));
+    var key = keys[at];
+    var pg = pagerOf(susp, view, at);
+    patch.viewOpts = opts;
+    patch.chartKeys = keys;
+    patch.chartIdx = at;
+    patch.chartIdx1 = at + 1;
+    patch.chartName = PL.nameOf(key);
+    patch.chartN = n;
+    patch.pagerPrev = pg.prev;
+    patch.pagerNext = pg.next;
+    if (this.stage) this.stage.setMark(key);
     this._chartRel = undefined;
-    var need = this.chartNeed(this.data.susp, v);
-    if (v === 'iso') {
-      this._cell = null;
-      this._plotRect = null;
-      this.setData({ view: v, chartH: 0 });
-      return;
-    }
-    if (Math.abs(need - this.data.chartH) > .5 || !this._plotRect) {
-      this.remountPlot({ view: v, chartH: need });
-      return;
-    }
-    this.setData({ view: v }, function () {
-      self.realignPlot(true);
+    var ts = this.travelState();
+    for (var k in ts) patch[k] = ts[k];
+    this.setData(patch, function () {
+      if (patch.stageOff === false) self.reattachStage();
+      self._syncLayout();
+      self.syncAdj(true);
+      self.paintCharts(true);
     });
   },
 
-  /** 前/后悬架切换：画布与曲线图各自换一套模型，曲线高度随图数重算。 */
-  pickSusp: function (a) {
-    if (a && a.currentTarget && a.currentTarget.dataset) a = a.currentTarget.dataset.a;
-    if (!this.stage || (a !== 'front' && a !== 'rear') || a === this.data.susp ||
-        !this.stage.setSusp(a)) return;
-    this._cancelDrag();
-    this._pill = false;
-    if (this._charts) this._charts.clear();
+  setChart: function (idx) {
+    if (!this.stage) return;
+    var keys = this.data.chartKeys || [], n = keys.length;
+    if (!n) return;
+    var i = ((idx % n) + n) % n;
+    if (i === this.data.chartIdx) return;
+    var key = keys[i];
+    var pg = pagerOf(this.data.susp, this.data.view, i);
+    this.stage.setMark(key);
     this._chartRel = undefined;
-    var need = this.chartNeed(a, this.data.view);
-    if (this.data.view === 'iso') {
+    this.setData({
+      chartIdx: i, chartIdx1: i + 1, chartName: PL.nameOf(key),
+      pagerPrev: pg.prev, pagerNext: pg.next
+    });
+    this.paintCharts(true);
+  },
+
+  /** 翻一张；越过视角首尾则切入相邻视角并保持舞台视图同步。 */
+  stepChart: function (dir) {
+    if (!this.stage || !dir) return;
+    var keys = this.data.chartKeys || [], n = keys.length;
+    if (!n) return;
+    var i = this.data.chartIdx + dir;
+    if (i >= 0 && i < n) { this.setChart(i); return; }
+    var opts = viewOptsFor(this.data.susp), vi = 0, k;
+    for (k = 0; k < opts.length; k++) if (opts[k].k === this.data.view) vi = k;
+    var nv = opts[(vi + (dir > 0 ? 1 : -1) + opts.length) % opts.length].k;
+    var nkeys = keysOf(this.data.susp, nv);
+    if (!nkeys.length) return;
+    if (!this.stage.setView(nv)) return;
+    this._cancelDrag();
+    this._resetChart(this.data.susp, nv, { view: nv }, dir > 0 ? 0 : nkeys.length - 1);
+  },
+
+  onPrev: function () { this.stepChart(-1); },
+  onNext: function () { this.stepChart(1); },
+
+  onPlotTouchStart: function (e) {
+    var t = e.touches && e.touches[0];
+    if (!t) return;
+    this._sw0 = { x: tx(t), y: ty(t) };
+  },
+
+  onPlotTouchEnd: function (e) {
+    if (!this._sw0) return;
+    var t = e.changedTouches && e.changedTouches[0];
+    var s0 = this._sw0;
+    this._sw0 = null;
+    if (!t) return;
+    var dx = tx(t) - s0.x, dy = ty(t) - s0.y;
+    if (Math.abs(dx) < SWIPE_MIN || Math.abs(dx) < Math.abs(dy) * 1.5) return;
+    this.stepChart(dx < 0 ? 1 : -1);
+  },
+
+  pickTab: function (e) {
+    var i = Number(e && e.currentTarget && e.currentTarget.dataset ? e.currentTarget.dataset.i : 0);
+    if (!isFinite(i)) i = 0;
+    if (i === this.data.tab) return;
+    var self = this;
+    if (i === 0) {
       this._cell = null;
       this._plotRect = null;
-      this.setData({ susp: a, chartH: 0 });
+      this.setData({ tab: 0, plotAlt: !this.data.plotAlt }, function () {
+        self.realignPlot(true);
+      });
       return;
     }
-    this.remountPlot({ susp: a, chartH: need });
+    this._cell = null;
+    this._plotRect = null;
+    var d = DEV[i] || DEV[1];
+    this.setData({ tab: i, devTitle: d.title, devDesc: d.desc });
+  },
+
+  /** 量取单张曲线画布与行程条：曲线卡重建/切换 tab 后都要重新绑定节点与矩形。 */
+  realignPlot: function (repaint) {
+    var self = this;
+    if (!this.stage || this.data.tab !== 0 || !wx.createSelectorQuery) return;
+    var q = wx.createSelectorQuery().in(this);
+    q.select(this.plotSel()).fields({ node: true, size: true, rect: true });
+    q.select('#track').boundingClientRect();
+    q.select('#trackR').boundingClientRect();
+    q.exec(function (res) {
+      res = res || [];
+      if (res[1]) self._barRect = res[1];
+      self._barRectR = res[2] || null;
+      if (!self.setPlot(res[0])) return;
+      if (repaint !== false) self.paintCharts(true);
+    });
+  },
+
+  /** 切视角/切悬架会改变两侧行程条与画布列宽：重新量取矩形，必要时整幅 resize。 */
+  _syncLayout: function () {
+    if (!this.stage || !wx.createSelectorQuery) return;
+    var self = this;
+    var q = wx.createSelectorQuery().in(this);
+    q.select('#stage').fields({ size: true, rect: true });
+    q.select('#track').boundingClientRect();
+    q.select('#trackR').boundingClientRect();
+    q.exec(function (res) {
+      res = res || [];
+      if (res[1]) self._barRect = res[1];
+      self._barRectR = res[2] || null;
+      var n = res[0];
+      if (!n || !n.width || !self.stage) return;
+      self.rect = n;
+      self._scrollAt = self._scroll || 0;
+      if (Math.abs(n.width - self.stage.W) > 0.5 || Math.abs(n.height - self.stage.H) > 0.5) {
+        self.stage.resize(n.width, n.height, dpr());
+      }
+    });
+  },
+
+  setPlot: function (r) {
+    var h = this.data.chartH;
+    var c = cell(r, h);
+    if (!c.ctx || !c.w) {
+      this._cell = null;
+      this._plotRect = null;
+      return false;
+    }
+    this._cell = c;
+    this._plotRect = r;
+    this._plotScrollAt = this._scroll || 0;
+    return true;
+  },
+
+  paintCharts: function (force) {
+    if (!this._plots || !this.stage || this.data.tab !== 0) return;
+    var c = this._cell;
+    if (!c || !c.ctx || !c.w) return;
+    if (this.data.chartH && Math.abs(c.h - this.data.chartH) > .01) {
+      size(c, { width: c.w }, this.data.chartH);
+    }
+    var rel = this.stage.chartRel();
+    if (!force) {
+      if (this._chartRel !== undefined && Math.abs(rel - this._chartRel) < .35) return;
+      var t = now();
+      if (this._chartAt && t - this._chartAt < CHART_THROTTLE_MS) return;
+    }
+    this._chartRel = rel;
+    this._chartAt = now();
+    this._plots.draw(c, this.currentKey());
+  },
+
+  /* ---------------------------------------------------------------- travel */
+
+  travelState: function () {
+    if (!this.stage) return {};
+    var rg = this.stage.travelRange();
+    var lo = rg[0], span = (rg[1] - lo) || 1;
+    var rear = this.stage.susp === 'rear';
+    var tv = rear ? this.stage.tL : this.stage.travelValue();
+    var tvR = rear ? this.stage.tR : tv;
+    var sr = this.stage.staticRel || 0;
+    var out = {
+      travelPct: pctOf(tv, lo, span),
+      travelPctR: pctOf(tvR, lo, span),
+      zeroPct: pctOf(0, lo, span),
+      staticPct: pctOf(Math.max(rg[0], Math.min(rg[1], sr)), lo, span),
+      travelText: fmtMm(tv),
+      travelTextR: fmtMm(tvR)
+    };
+    var ro = this.stage.readoutData();
+    if (ro) { out.roCols = ro.cols; out.roCells = ro.cells; }
+    return out;
+  },
+
+  syncTravel: function (force) {
+    if (!this.stage) return;
+    var t = now();
+    if (!force && this._tvAt && t - this._tvAt < TRAVEL_THROTTLE_MS) return;
+    this._tvAt = t;
+    this.setData(this.travelState());
+  },
+
+  /** 竖向行程条：底端 = 拉伸（负行程），顶端 = 压缩（正行程），与车轮跳动同向。
+      后悬架左右各一根（side = 'L' / 'R'），前悬架只有左侧一根。 */
+  barValueAt: function (y, side) {
+    var r = side === 'R' ? this._barRectR : this._barRect;
+    if (!r || !r.height) return null;
+    var p = Math.max(0, Math.min(1, (r.top + r.height - y) / r.height));
+    var rg = this.stage ? this.stage.travelRange() : STOCK_F;
+    return { v: rg[0] + p * (rg[1] - rg[0]), p: p };
+  },
+
+  /** 点按吸附：触点距某条 0.5″ 刻度线 ≤ px 像素时返回该档行程值（mm），否则 null。 */
+  _barTickSnap: function (y, side, px) {
+    var r = side === 'R' ? this._barRectR : this._barRect;
+    if (!r || !r.height || !(px > 0) || !this.stage) return null;
+    var rg = this.stage.travelRange(), lo = rg[0], hi = rg[1];
+    if (!(hi > lo)) return null;
+    var best = null, bd = px;
+    for (var k = Math.ceil(lo / BAR_STEP_MM); k <= Math.floor(hi / BAR_STEP_MM); k++) {
+      var v = k * BAR_STEP_MM;
+      var ty0 = r.top + r.height - (v - lo) / (hi - lo) * r.height;
+      var d = Math.abs(ty0 - y);
+      if (d <= bd) { bd = d; best = v; }
+    }
+    return best;
+  },
+
+  _applyBarNow: function (y, force, side, snapPx) {
+    if (!this.stage) return;
+    var b = this.barValueAt(y, side);
+    if (!b) return;
+    var sv = this._barTickSnap(y, side, snapPx);
+    if (sv !== null) b.v = sv;
+    if (this.stage.susp === 'rear') this.stage.setRearSide(side === 'R' ? 'R' : 'L', b.v);
+    else this.stage.setTravel(b.v);
+    this.syncTravel(force);
+    this.paintCharts(force);
+  },
+
+  _queueBar: function (y) {
+    var self = this;
+    this._barPt = y;
+    if (this._barRaf) return;
+    var node = this.node || (this.stage && this.stage.o && this.stage.o.canvas);
+    if (!node) { this._applyBarNow(y, false, this._barSide); return; }
+    this._barRaf = raf(node, function () {
+      self._barRaf = 0;
+      if (!self._barDrag || self._barPt === null) return;
+      self._applyBarNow(self._barPt, false, self._barSide);
+    });
+  },
+
+  _cancelBarRaf: function () {
+    if (this._barRaf) {
+      var node = this.node || (this.stage && this.stage.o && this.stage.o.canvas);
+      if (node) caf(node, this._barRaf);
+    }
+    this._barRaf = 0;
+    this._barPt = null;
+  },
+
+  _cancelBar: function () {
+    this._cancelBarRaf();
+    this._barDrag = false;
+    this._barSide = 'L';
+    if (this.data.barOn || this.data.barOnR) this.setData({ barOn: false, barOnR: false });
+  },
+
+  onBarStart: function (e) {
+    var side = e && e.currentTarget && e.currentTarget.dataset &&
+      e.currentTarget.dataset.s === 'R' ? 'R' : 'L';
+    if (!this.stage || !this.barValueAt(0, side)) return;
+    var t = e.touches && e.touches[0];
+    if (!t) return;
+    this._cancelDrag();
+    this._barDrag = true;
+    this._barSide = side;
+    this._barY0 = ty(t);
+    if (side === 'R') {
+      if (!this.data.barOnR) this.setData({ barOnR: true });
+    } else if (!this.data.barOn) {
+      this.setData({ barOn: true });
+    }
+    this._applyBarNow(ty(t), true, side, BAR_TAP_PX);
+  },
+
+  onBarMove: function (e) {
+    if (!this._barDrag) return;
+    var t = e.touches && e.touches[0];
+    if (!t) return;
+    this._queueBar(ty(t));
+  },
+
+  onBarEnd: function (e) {
+    if (!this._barDrag) return;
+    var t = e.changedTouches && e.changedTouches[0];
+    var side = this._barSide;
+    this._barDrag = false;
+    this._cancelBarRaf();
+    var moved = this._barY0 === undefined ? 0 : Math.abs((t ? ty(t) : this._barY0) - this._barY0);
+    this._barY0 = undefined;
+    if (t && this.stage && this.barValueAt(0, side)) {
+      /* 只是点按（没有拖动）才吸附到刻度；拖动停在任意位置不被拉走。 */
+      this._applyBarNow(ty(t), true, side, moved <= BAR_TAP_PX ? BAR_TAP_PX : 0);
+    }
+    if (this.data.barOn || this.data.barOnR) this.setData({ barOn: false, barOnR: false });
+    this._barSide = 'L';
+    this.paintCharts(true);
   },
 
   /* ------------------------------------------------------------------ adj */
 
+  /** 抽屉里「静止姿态相对原厂」三行读数：每个角的偏差与公差着色。 */
+  residualData: function () {
+    var rr = this.stage && this.stage.restResidual ? this.stage.restResidual() : null;
+    if (!rr) return [];
+    var out = [];
+    for (var i = 0; i < rr.length; i++) {
+      out.push({
+        key: rr[i].key, short: rr[i].short, label: rr[i].label,
+        delta: fmtDelta(rr[i].delta, rr[i].asMinutes),
+        tone: rr[i].ok ? 'good' : 'bad'
+      });
+    }
+    return out;
+  },
+
   syncAdj: function (sliders) {
     if (!this.stage || !this.stage.ADJ) return;
-    var d = { adjFv: fmtShift(this.stage.sf), adjRv: fmtShift(this.stage.sr),
-              adjUFv: fmtShift(this.stage.uf), adjURv: fmtShift(this.stage.ur) };
+    var st = this.stage;
+    var d = {
+      adjFv: fmtShift(st.sf), adjRv: fmtShift(st.sr),
+      adjUFv: fmtShift(st.uf), adjURv: fmtShift(st.ur),
+      ucaOn: st.ucaOn, lcaOn: st.lcaOn,
+      adjULim: st.ucaOn ? '±' + st.UCA_RANGE + ' mm' : '原厂不可调',
+      modOn: st.hasMod(),
+      alignRes: this.residualData()
+    };
     if (sliders) {
-      var st = this.stage;
       var limF = st.lcaOn ? st.LCA_RANGE : st.ADJ.front.half_travel_mm;
       var limR = st.lcaOn ? st.LCA_RANGE : st.ADJ.rear.half_travel_mm;
       d.adjF = st.sf; d.adjR = st.sr;
@@ -304,9 +864,8 @@ Page({
       d.adjMinR = -limR; d.adjMaxR = limR;
       d.adjFr = st.lcaOn ? '±' + st.LCA_RANGE + ' mm' : '±' + limF.toFixed(2) + ' mm';
       d.adjRr = st.lcaOn ? '±' + st.LCA_RANGE + ' mm' : '±' + limR.toFixed(2) + ' mm';
-      d.lcaOn = st.lcaOn;
-      d.ucaOn = st.ucaOn;
       d.adjUF = st.uf; d.adjUR = st.ur;
+      d.adjMinU = -st.UCA_RANGE; d.adjMaxU = st.UCA_RANGE;
     }
     this.setData(d);
   },
@@ -316,6 +875,7 @@ Page({
     var v = parseFloat(e && e.detail ? e.detail.value : NaN);
     if (!isFinite(v)) return;
     this.stage.applyAdj(v, null);
+    this._chartRel = undefined;
     this.syncAdj(false);
     this.paintCharts(true);
   },
@@ -325,21 +885,8 @@ Page({
     var v = parseFloat(e && e.detail ? e.detail.value : NaN);
     if (!isFinite(v)) return;
     this.stage.applyAdj(null, v);
+    this._chartRel = undefined;
     this.syncAdj(false);
-    this.paintCharts(true);
-  },
-
-  onLcaToggle: function () {
-    if (!this.stage || !this.stage.ADJ) return;
-    this.stage.applyLca(!this.stage.lcaOn, null, null);
-    this.syncAdj(true);
-    this.paintCharts(true);
-  },
-
-  onUcaToggle: function () {
-    if (!this.stage || !this.stage.ADJ) return;
-    this.stage.applyUca(!this.stage.ucaOn, null, null);
-    this.syncAdj(true);
     this.paintCharts(true);
   },
 
@@ -347,7 +894,8 @@ Page({
     if (!this.stage || !this.stage.ADJ || !this.stage.ucaOn) return;
     var v = parseFloat(e && e.detail ? e.detail.value : NaN);
     if (!isFinite(v)) return;
-    this.stage.applyUca(this.stage.ucaOn, v, null);
+    this.stage.applyUca(true, v, null);
+    this._chartRel = undefined;
     this.syncAdj(false);
     this.paintCharts(true);
   },
@@ -356,67 +904,152 @@ Page({
     if (!this.stage || !this.stage.ADJ || !this.stage.ucaOn) return;
     var v = parseFloat(e && e.detail ? e.detail.value : NaN);
     if (!isFinite(v)) return;
-    this.stage.applyUca(this.stage.ucaOn, null, v);
+    this.stage.applyUca(true, null, v);
+    this._chartRel = undefined;
     this.syncAdj(false);
     this.paintCharts(true);
   },
 
+  /** 一键四轮定位：只在当前高度下的静止姿态求解，然后把车轮滑回该静止位置。
+      解不回去的角（超出公差）用 toast 逐项报出误差，抽屉里的偏差行同样标红。 */
   onAdjAlign: function () {
     if (!this.stage || !this.stage.ADJ) return;
-    this.stage.alignAdj();
+    this._cancelDrag();
+    this._cancelBarRaf();
+    var res = this.stage.alignAdj();
+    this._chartRel = undefined;
     this.syncAdj(true);
+    var ts = this.travelState();
+    var patch = {};
+    for (var k in ts) patch[k] = ts[k];
+    this.setData(patch);
     this.paintCharts(true);
-  },
-
-  onAdjReset: function () {
-    if (!this.stage || !this.stage.ADJ) return;
-    this.stage.resetAdj();
-    this.syncAdj(true);
-    this.paintCharts(true);
-  },
-
-  onAdjHelp: function () {
-    this.setData({ adjNote: !this.data.adjNote });
-  },
-
-  onAdjToggle: function () {
-    var open = !this.data.adjOpen;
-    var patch = { adjOpen: open, adjNote: open ? this.data.adjNote : false };
-    if (this.data.view === 'iso') { this.setData(patch); return; }
-    this.remountPlot(patch);
-  },
-
-  /** 折叠/展开、切换视图与图窗高度变化都会移动或改变曲线画布；重建换掉旧原生层后再按 chartH 定高重画。 */
-  realignPlot: function (repaint) {
-    var self = this;
-    if (!wx.createSelectorQuery || this.data.view === 'iso') return;
-    var q = wx.createSelectorQuery().in(this);
-    q.select(this.plotSel()).fields({ node: true, size: true, rect: true });
-    q.exec(function (res) {
-      var r = res && res[0];
-      if (!r || !r.node || !r.width) return;
-      var h = self.data.chartH || r.height || 0;
-      if (!h) return;
-      r.height = h;
-      var next = cell(r, h);
-      if (!next.ctx || !next.w) return;
-      var need = self._charts ? self._charts.height(r.width, next.ctx) : h;
-      if (Math.abs(need - self.data.chartH) > .5) {
-        self._cell = null;
-        self._plotRect = null;
-        self.setData({ chartH: need, plotAlt: !self.data.plotAlt }, function () {
-          self.realignPlot(true);
-        });
-        return;
+    var rr = this.stage.restResidual();
+    if (res && rr) {
+      var bad = [];
+      for (var i = 0; i < rr.length; i++) {
+        if (!rr[i].ok) bad.push(rr[i].short + ' ' + fmtDelta(rr[i].delta, rr[i].asMinutes));
       }
-      self._cell = next;
-      self._plotRect = r;
-      self._plotScrollAt = self._scroll || 0;
-      if (repaint !== false) self.paintCharts(true);
+      if (bad.length) {
+        wx.showToast({ title: '无法完全回到原厂：' + bad.join('、'), icon: 'none', duration: 2800 });
+      }
+    }
+  },
+
+  /** 恢复原厂：原厂高度、原厂上下支臂、默认安装位，车轮回原厂静态位置。 */
+  onAdjReset: function () {
+    if (!this.stage) return;
+    this._cancelDrag();
+    this._cancelBar();
+    this.stage.resetAll();
+    this._heightInch = this.stage.heightInch;
+    this._chartRel = undefined;
+    var patch = {
+      heightIdx: snapHeightIdx(this._heightInch),
+      heightLabel: heightLabel(this._heightInch)
+    };
+    var ts = this.travelState();
+    for (var k in ts) patch[k] = ts[k];
+    this.setData(patch);
+    this.syncAdj(true);
+    this.paintCharts(true);
+  },
+
+  pickUca: function (e) {
+    if (!this.stage || !this.stage.ADJ) return;
+    var on = String(e && e.currentTarget && e.currentTarget.dataset ? e.currentTarget.dataset.a : '') === '1';
+    if (on === this.stage.ucaOn) return;
+    this.stage.applyUca(on, null, null);
+    this._chartRel = undefined;
+    this.syncAdj(true);
+    this.paintCharts(true);
+  },
+
+  pickLca: function (e) {
+    if (!this.stage || !this.stage.ADJ) return;
+    var on = String(e && e.currentTarget && e.currentTarget.dataset ? e.currentTarget.dataset.a : '') === '1';
+    if (on === this.stage.lcaOn) return;
+    this.stage.applyLca(on, null, null);
+    this._chartRel = undefined;
+    this.syncAdj(true);
+    this.paintCharts(true);
+  },
+
+  /* ---------------------------------------------------------------- height */
+
+  onHeight: function (e) {
+    if (!this.stage) return;
+    var idx = Number(e && e.detail ? e.detail.value : NaN);
+    if (!isFinite(idx)) return;
+    idx = Math.max(0, Math.min(HEIGHT_INCH.length - 1, Math.round(idx)));
+    var inch = HEIGHT_INCH[idx];
+    this.stage.setHeight(inch);
+    this._heightInch = this.stage.heightInch;
+    this._cancelDrag();
+    this._cancelBarRaf();
+    this._chartRel = undefined;
+    var patch = {
+      heightIdx: idx,
+      heightLabel: heightLabel(this._heightInch),
+      modOn: this.stage.hasMod(),
+      alignRes: this.residualData()
+    };
+    var ts = this.travelState();
+    for (var k in ts) patch[k] = ts[k];
+    this.setData(patch);
+    this.paintCharts(true);
+  },
+
+  /* --------------------------------------------------------------- sheets */
+
+  openMod: function () { this._sheetBack = ''; this.setData({ sheet: 'mod' }); },
+
+  openHelp: function () {
+    var key = this.currentKey();
+    var h = PL.helpFor(key);
+    if (!h) return;
+    this._sheetBack = '';
+    this.setData({
+      sheet: 'help',
+      helpTitle: PL.nameOf(key),
+      helpIntro: h.intro || '',
+      helpHigh: h.high || '',
+      helpLow: h.low || ''
     });
   },
 
-  noop: function () {},
+  onAdjHelp: function () {
+    if (this.data.sheet === 'note') { this.closeSheet(); return; }
+    this._sheetBack = this.data.sheet === 'mod' ? 'mod' : '';
+    this.setData({ sheet: 'note' });
+  },
+
+  closeSheet: function () {
+    var back = this._sheetBack || '';
+    this._sheetBack = '';
+    if (back) { this.setData({ sheet: back }); return; }
+    var self = this;
+    this.setData({ sheet: '' }, function () {
+      /* 画布在抽屉打开期间被 wx:if 卸载：关抽屉后重新拿到新节点并重绘 */
+      self.reattachStage();
+      if (self.data.tab === 0) self.realignPlot(true);
+    });
+  },
+
+  onSheetStart: function (e) {
+    var t = e.touches && e.touches[0];
+    if (!t) return;
+    this._sh0 = ty(t);
+  },
+
+  onSheetEnd: function (e) {
+    if (this._sh0 === undefined) return;
+    var t = e.changedTouches && e.changedTouches[0];
+    var y0 = this._sh0;
+    this._sh0 = undefined;
+    if (!t) return;
+    if (ty(t) - y0 > 56) this.closeSheet();
+  },
 
   /* ----------------------------------------------------------------- touch */
 
@@ -427,13 +1060,20 @@ Page({
     this._dragPending = true;
     if (this._dragRaf) return;
     var node = this.node || (this.stage && this.stage.o && this.stage.o.canvas);
-    if (!node) return;
+    if (!node) {
+      this._dragPending = false;
+      this.stage.moveDrag(x, y);
+      this.syncTravel(false);
+      this.paintCharts();
+      return;
+    }
     this._dragRaf = raf(node, function () {
       self._dragRaf = 0;
       var p = self._dragPt;
       if (!p || !self._dragPending || !self.stage) return;
       self._dragPending = false;
       self.stage.moveDrag(p.x, p.y);
+      self.syncTravel(false);
       self.paintCharts();
     });
   },
@@ -451,7 +1091,11 @@ Page({
   onTouch: function (e) {
     if (!this.stage || !this.rect) return;
     var t = (e.touches && e.touches.length) ? e.touches : e.changedTouches;
-    if (!t || !t.length) { this._cancelDrag(); return this.stage.endDrag(); }
+    if (!t || !t.length) {
+      this._cancelDrag();
+      this.stage.endDrag();
+      return;
+    }
 
     /* Two fingers zoom - there is no shift+wheel on a phone. */
     if (t.length >= 2) {
@@ -464,58 +1108,23 @@ Page({
     this._pinch = 0;
 
     if (e.type === 'touchstart') {
-      var self = this, s0 = this.local(t[0]);
+      var s0 = this.local(t[0]);
       this._cancelDrag();
-      var v = this.stage.viewAt(s0.x, s0.y);
-      if (v) { this.pickView(v); return; }
-      if (this.stage.susp === 'rear') {
-        var rp = this.stage.rearPresetAt(s0.x, s0.y);
-        if (rp) {
-          this._pill = true;
-          var rr = this.stage.PRESETS[rp.i].rel;
-          this.stage.glideRear(rr, rr, function (p) { self.paintCharts(p === 1); });
-          this.paintCharts(true);
-          return;
-        }
-      } else {
-        var k = this.stage.presetAt(s0.x, s0.y);
-        if (k >= 0) {
-          this._pill = true;
-          this.stage.glideTo(this.stage.PRESETS[k].rel, function (p) { self.paintCharts(p === 1); });
-          this.paintCharts(true);
-          return;
-        }
-      }
-      this._pill = false;
       this.stage.beginDrag(s0.x, s0.y);
-      this.paintCharts();
-      return;
-    }
-    if (this._pill) {
-      if (e.type !== 'touchmove') this._pill = false;
-      return;
-    }
-    var s1 = this.local(t[0]);
-    if (e.type === 'touchmove') { this._queueDrag(s1.x, s1.y); }
-    else {
-      this._pill = false;
-      this._cancelDrag();
-      this.stage.endDrag(s1.x, s1.y);
+      this.syncTravel(true);
       this.paintCharts(true);
+      return;
     }
-  },
-
-  /** 曲线图里的 ? 命中测试与说明面板都在画布内完成；开合后高度随内容伸缩。 */
-  onPlotTouch: function (e) {
-    if (!this._charts || !this._plotRect) return;
-    if (e && e.type && e.type !== 'touchstart' && e.type !== 'tap') return;
-    var t = (e && e.touches && e.touches.length) ? e.touches : (e && e.changedTouches);
-    if (!t || !t.length) return;
-    var p = at(t[0], this._plotRect, (this._scroll || 0) - (this._plotScrollAt || 0));
-    var hit = this._charts.hit(p.x, p.y);
-    if (!hit || hit.type !== 'help') return;
-    this._charts.toggleHelp(hit.key);
-    this.syncCharts(true);
+    if (e.type === 'touchmove') {
+      var s1 = this.local(t[0]);
+      this._queueDrag(s1.x, s1.y);
+      return;
+    }
+    var s2 = this.local(t[0]);
+    this._cancelDrag();
+    this.stage.endDrag(s2.x, s2.y);
+    this.syncTravel(true);
+    this.paintCharts(true);
   },
 
   /* ----------------------------------------------------------------- theme */
@@ -535,74 +1144,29 @@ Page({
 
   applyNav: function (name) {
     var nav = TH.palette(name).nav;
-    wx.setNavigationBarColor && wx.setNavigationBarColor({
+    if (wx.setNavigationBarColor) wx.setNavigationBarColor({
       backgroundColor: nav.backgroundColor, frontColor: nav.frontColor,
       animation: { duration: 0, timingFunc: 'linear' }
     });
   },
 
+  /* ----------------------------------------------------------------- model */
+
+  onCar: function (e) {
+    var i = Number(e && e.detail ? e.detail.value : 0) || 0;
+    if (i === this.data.carIdx) return;
+    this.setData({ carIdx: i });
+    wx.showToast({ title: '该车型几何数据待接入', icon: 'none', duration: 1400 });
+  },
+
   onYear: function (e) {
-    if (Number(e.detail.value) === this.data.yearIdx) return;
-    /* Only one scanned year so far: the choice is remembered, the geometry is not swapped. */
-    this.setData({ yearIdx: Number(e.detail.value) || 0 });
+    var i = Number(e && e.detail ? e.detail.value : 0) || 0;
+    if (i === this.data.yearIdx) return;
+    this.setData({ yearIdx: i });
     wx.showToast({ title: '该年款几何数据同 2021 款', icon: 'none', duration: 1400 });
   },
 
-  /* ---------------------------------------------------------------- charts */
-
-  /** 曲线画布的逻辑宽度：优先用实测矩形，量不到时用舞台同宽卡片或启动时按窗口宽度估的值。 */
-  plotWidth: function () {
-    if (this._plotRect && this._plotRect.width) return this._plotRect.width;
-    if (this._cell && this._cell.w) return this._cell.w;
-    if (this.rect && this.rect.width) return this.rect.width;
-    return CHART_W;
-  },
-
-  /** 不含说明浮层时曲线卡应有的高度；三维视图没有曲线，高度为 0。 */
-  chartNeed: function (susp, view) {
-    var n = CH.keysFor(susp, view).length;
-    if (!n) return 0;
-    return Math.ceil(CH.baseHeight(n, this.plotWidth()));
-  },
-
-  /**
-   * 重画曲线，并在问号说明开合后把画布高度调到内容所需值。
-   * Dragging repaints the curves only at a coarse cadence: the stage is the feedback that matters,
-   * and repainting four to six charts on every frame is what made the phone queue up touch events.
-   */
-  paintCharts: function (force) {
-    if (!this._charts || !this.stage) return;
-    var c = this._cell;
-    if (!c || !c.ctx || !c.w) return;
-    if (this.data.view === 'iso' || !this._charts.keys().length) return;
-    /* 画布显示高度就是 chartH；量取回调若拿到旧的 rect 高度，这里再对齐一次后备位图。 */
-    if (this.data.chartH && Math.abs(c.h - this.data.chartH) > .01) {
-      size(c, { width: c.w }, this.data.chartH);
-    }
-    var rel = this.stage.chartRel();
-    if (!force) {
-      if (this._chartRel !== undefined && Math.abs(rel - this._chartRel) < .35) return;
-      var t = now();
-      if (this._chartAt && t - this._chartAt < CHART_THROTTLE_MS) return;
-    }
-    this._chartRel = rel;
-    this._chartAt = now();
-    this._charts.draw(c, this.stage.pose());
-  },
-
-  /** 说明面板开合后调用：先按内容重算高度（变化则重建换画布并重排后再画），高度没变就直接重画。 */
-  syncCharts: function (force) {
-    if (!this._charts || !this.stage) return;
-    var c = this._cell;
-    if (!c || !c.ctx || !c.w) return;
-    if (this.data.view === 'iso' || !this._charts.keys().length) return;
-    var need = this._charts.height(c.w, c.ctx);
-    if (Math.abs(need - this.data.chartH) > .5) {
-      this.remountPlot({ chartH: need });
-      return;
-    }
-    this.paintCharts(force !== false);
-  },
+  noop: function () {},
 
   /* ------------------------------------------------------------- measuring */
 
@@ -610,44 +1174,50 @@ Page({
    * 触点 → 画布内坐标。
    *
    * rect 是测量那一刻的视口位置，触点坐标却随手指来，中间页面可能已经滚走了：把滚过的量补回去，
-   * 否则滚到曲线卡再回来看，滑轨和预设按钮就全点不着。
+   * 否则滚到舞台再回来看，车轮/车桥/滑轨就全点不着。
    */
   local: function (t) { return at(t, this.rect, (this._scroll || 0) - (this._scrollAt || 0)); },
 
   remeasure: function () {
     if (!this.stage) return;
     var self = this;
-    this.setData({ stageH: stageHeight() });
-    setTimeout(function () {
-      var q = wx.createSelectorQuery().in(self);
-      q.select('#stage').fields({ size: true, rect: true });
-      if (self.data.view !== 'iso') q.select(self.plotSel()).fields({ size: true, rect: true });
-      q.exec(function (res) {
-        res = res || [];
-        if (!res[0] || !res[0].width) return;
-        self.rect = res[0];
-        self._scrollAt = self._scroll || 0;
-        self.stage.resize(res[0].width, res[0].height, dpr());
-        if (self.data.view === 'iso' || !self._charts) {
-          self._cell = null;
-          self._plotRect = null;
-          return;
-        }
-        var r = res[1];
-        if (!r || !r.width) return;
-        var ctx = self._cell ? self._cell.ctx : null;
-        var need = ctx ? self._charts.height(r.width, ctx)
-          : Math.ceil(CH.baseHeight(self._charts.keys().length, r.width));
-        self.remountPlot({ chartH: need });
-      });
-    }, 80);
+    var m = readWindow(), l = layoutFor(m);
+    var patch = {
+      statusH: m.statusH, headH: m.headH, headRight: m.headRight,
+      stageH: l.stageH, chartH: l.chartH, devH: l.chartH + DEV_OVER
+    };
+    if (this.data.tab === 0) {
+      patch.plotAlt = !this.data.plotAlt;
+      this._cell = null;
+      this._plotRect = null;
+    }
+    this.setData(patch, function () {
+      setTimeout(function () {
+        var q = wx.createSelectorQuery().in(self);
+        q.select('#stage').fields({ size: true, rect: true });
+        q.select('#track').boundingClientRect();
+        q.select('#trackR').boundingClientRect();
+        if (self.data.tab === 0) q.select(self.plotSel()).fields({ node: true, size: true, rect: true });
+        q.exec(function (res) {
+          res = res || [];
+          if (!res[0] || !res[0].width) return;
+          self.rect = res[0];
+          self._scrollAt = self._scroll || 0;
+          self.stage.resize(res[0].width, res[0].height, dpr());
+          if (res[1]) self._barRect = res[1];
+          self._barRectR = res[2] || null;
+          if (self.data.tab !== 0) return;
+          if (self.setPlot(res[3])) self.paintCharts(true);
+        });
+      }, 80);
+    });
   },
 
   /* ----------------------------------------------------------------- share */
 
   onShareAppMessage: function () {
     return {
-      title: '悬架改装计算器 · ' + GEO.vehicle.model + ' 改装后四轮定位怎么变',
+      title: '悬架改装计算器 · ' + VEH.model + ' 改装后四轮定位怎么变',
       path: '/pages/index/index?' + this.shareQuery()
     };
   },
@@ -659,6 +1229,7 @@ Page({
   shareQuery: function () {
     var q = 'v=' + this.data.view + '&theme=' + this._theme;
     if (this.data.susp === 'rear') q += '&susp=rear';
+    if (this._heightInch) q += '&lift=' + this._heightInch.toFixed(1);
     if (this.stage && this.stage.ADJ) {
       if (this.stage.lcaOn) q += '&lca=1';
       if (this.stage.adjShifted()) {
@@ -691,7 +1262,6 @@ function size(c, rect, h) {
   var w = rect.width, hh = (h === undefined ? rect.height : h);
   if (!w || !hh) return;
   var d = dpr();
-  /* 六张整宽图纵向排开后画布很高，限制后备位图最长边，避免超出低端 GPU 的纹理上限。 */
   var longest = Math.max(w, hh);
   if (longest * d > 4096) d = Math.max(1, 4096 / longest);
   c.node.width = Math.round(w * d);
@@ -703,13 +1273,6 @@ function size(c, rect, h) {
 function dpr() {
   var i = (wx.getWindowInfo ? wx.getWindowInfo() : wx.getSystemInfoSync()) || {};
   return Math.max(1, Math.min(i.pixelRatio || 2, 2.5));
-}
-
-function stageHeight() {
-  var i = {};
-  try { i = (wx.getWindowInfo ? wx.getWindowInfo() : wx.getSystemInfoSync()) || {}; } catch (e) {}
-  var h = (i.windowHeight || 667) * STAGE_FRAC;
-  return Math.round(Math.max(STAGE_MIN, Math.min(STAGE_MAX, h)));
 }
 
 function raf(node, fn) {

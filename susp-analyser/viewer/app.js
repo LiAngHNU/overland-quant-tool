@@ -1411,6 +1411,8 @@ function alignNow() {
     ucaOn: st.ucaOn, lcaOn: st.lcaOn, ucaRange: UCA_RANGE, lcaRange: LCA_RANGE,
     targets: { sai: SPEC.sai_deg.target_deg, caster: SPEC.caster_deg.target_deg,
                camber: SPEC.camber_deg.target_deg },
+    tolerances: { sai: SPEC.sai_deg.tol_deg, caster: SPEC.caster_deg.tol_deg,
+                  camber: SPEC.camber_deg.tol_deg },
     z: Z_SPEC + relNow, theta: st.th
   });
   if (!res) return null;

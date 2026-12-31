@@ -189,6 +189,7 @@ window.GEO_REAR = {
     493.64
   ],
   "vehicle": {
+    "brand": "坦克",
     "model": "坦克300",
     "years": [
       {

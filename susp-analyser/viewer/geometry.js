@@ -125,6 +125,7 @@ window.GEO = {
   "tyre_radius_mm": 384.4,
   "shock_closed_mm": 513.34,
   "vehicle": {
+    "brand": "坦克",
     "model": "坦克300",
     "years": [
       {

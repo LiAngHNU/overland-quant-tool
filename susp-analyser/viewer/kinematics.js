@@ -318,10 +318,14 @@
   /* Least-squares mount fit for the one-click alignment button.
    * Variables are the enabled mounts in mm: lower front/rear (bounded by the stock slot, or by
    * ±lcaRange when the adjustable lower arms are selected), plus upper front/rear only when the
-   * adjustable upper arms are selected. The wheel stays at opts.z and we minimise the three
-   * static alignment errors (SAI, caster, camber) against opts.targets. A tiny pull toward the
-   * starting positions breaks ties without moving the angles by a measurable amount.
-   * Returns the solved offsets plus the pose at those rounded (0.01 mm) slider positions. */
+   * adjustable upper arms are selected. The wheel stays at opts.z (the static rest stance of the
+   * current build) and we minimise the three static alignment errors (SAI, caster, camber)
+   * against opts.targets, each error divided by its tolerance band (opts.tolerances, degrees) and
+   * squared with the importance weights of opts.weights / Wishbone.ALIGN_WEIGHTS: caster and
+   * camber count in full, SAI is a diagnostic angle and yields first once the mounts run out of
+   * travel. A tiny pull toward the starting positions breaks ties without moving the angles by a
+   * measurable amount. Returns the solved offsets plus the pose at those rounded (0.01 mm) slider
+   * positions. */
   Wishbone.fitMounts = function (hp, opts) {
     opts = opts || {};
     var adj = hp && hp.lca_adjust;
@@ -329,6 +333,17 @@
     var targets = opts.targets || {};
     var tS = targets.sai, tC = targets.caster, tK = targets.camber;
     if (!isFinite(tS) || !isFinite(tC) || !isFinite(tK)) return null;
+    var W = Wishbone.ALIGN_WEIGHTS || {};
+    var win = opts.weights || {}, tin = opts.tolerances || {};
+    var wS = Math.sqrt(isFinite(win.sai) ? win.sai : W.sai);
+    var wC = Math.sqrt(isFinite(win.caster) ? win.caster : W.caster);
+    var wK = Math.sqrt(isFinite(win.camber) ? win.camber : W.camber);
+    if (!isFinite(wS)) wS = 1;
+    if (!isFinite(wC)) wC = 1;
+    if (!isFinite(wK)) wK = 1;
+    var tolS = isFinite(tin.sai) && tin.sai > 0 ? tin.sai : 1;
+    var tolC = isFinite(tin.caster) && tin.caster > 0 ? tin.caster : 1;
+    var tolK = isFinite(tin.camber) && tin.camber > 0 ? tin.camber : 1;
     var ucaOn = !!opts.ucaOn;
     var lcaOn = !!opts.lcaOn;
     var rangeU = isFinite(opts.ucaRange) ? opts.ucaRange : (Wishbone.UCA_RANGE_MM || 20);
@@ -356,10 +371,14 @@
         ucaOn ? { front: xx[2], rear: xx[3] } : null);
       return fitPoseAtZ(w, z, th);
     }
+    /* Weighted, tolerance-normalised residuals: one squared unit is one full tolerance band. */
+    function resid(p) {
+      return [wS * (p.sai - tS) / tolS, wC * (p.caster - tC) / tolC, wK * (p.camber - tK) / tolK];
+    }
     function angleCost(p) {
       if (!p) return Infinity;
-      var a = p.sai - tS, b = p.caster - tC, c = p.camber - tK;
-      return a * a + b * b + c * c;
+      var e = resid(p);
+      return e[0] * e[0] + e[1] * e[1] + e[2] * e[2];
     }
     function totalCost(p, xx) {
       var s = 0;
@@ -375,7 +394,7 @@
     var cost = totalCost(pose, x);
     var lambda = 1e-3;
     for (var iter = 0; iter < maxIter; iter++) {
-      var e = [pose.sai - tS, pose.caster - tC, pose.camber - tK];
+      var e = resid(pose);
       var J = [], okJ = true, hstep = 0.05;
       for (j = 0; j < n; j++) {
         var xp = x.slice(), xm = x.slice();
@@ -385,8 +404,8 @@
         if (step < 1e-6) { J.push([0, 0, 0]); continue; }
         var pp = poseAt(xp, pose.theta), pm = poseAt(xm, pose.theta);
         if (!pp || !pm) { okJ = false; break; }
-        J.push([(pp.sai - pm.sai) / step, (pp.caster - pm.caster) / step,
-                (pp.camber - pm.camber) / step]);
+        J.push([wS * (pp.sai - pm.sai) / step / tolS, wC * (pp.caster - pm.caster) / step / tolC,
+                wK * (pp.camber - pm.camber) / step / tolK]);
       }
       if (!okJ) break;
       var A = [], b = [];
@@ -444,6 +463,7 @@
 
   Wishbone.UCA_RANGE_MM = 20;
   Wishbone.LCA_RANGE_MM = 20;
+  Wishbone.ALIGN_WEIGHTS = { sai: 0.25, caster: 1, camber: 1 };
   global.Wishbone = Wishbone;
   global.kin = { unit: unit, sub: sub, add: add, mul: mul, cross: cross, dot: dot,
                  len: len, swing: swing, rotMat: rotMat, matVec: matVec, DEG: DEG };

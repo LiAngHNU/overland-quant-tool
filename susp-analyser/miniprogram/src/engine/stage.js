@@ -1,14 +1,15 @@
-/* The stage card, ported from viewer/app.js.
+/* The stage card model renderer, ported from viewer/app.js.
  *
- * Everything app.js drew *around* the model was DOM - the four angle rows, the ride-height pills,
- * the millimetre readout - and those change on every frame of a drag. Re-rendering them with
- * setData would put a bridge round-trip in the middle of the animation, so they are drawn into the
- * canvas instead and the page only calls setData for the view switch. The pill hit boxes come back
- * out of the same layout pass, so what you tap is exactly what was painted.
+ * The page lays out the controls around the canvas as DOM (view pills, suspension switch, the
+ * vertical travel bars on the left — and on the right for the rear axle — plus the alignment
+ * readout strip below the canvas); the canvas itself only carries
+ * the model and the single annotation belonging to the chart currently shown in 图表分析. Touch
+ * drags the wheels/axle: front by the wheel only, rear by either wheel moving the whole axle.
+ * Travel is always relative to the factory static height (0 = factory static, positive =
+ * compression, negative = droop).
  *
- * Both axles live here: the front double wishbone with one travel rail, and the rear five-link
- * live axle with two rails and its own charts. The eccentric-bolt mount shift of the front lower
- * arm is carried by this.wb, rebuilt whenever the page moves one of the two sliders.
+ * The height setting (10 levels, -1.5″ .. +3.0″) and the adjustable upper/lower arm mounts are
+ * held here; staticRel is where the wheel rests in a static stance for the chosen height.
  *
  * ctx-injected throughout (no document, no window) so test-mp.js can run it against a recording
  * stub in Node, the same way test-app.js covers the web page.
@@ -22,17 +23,17 @@ var FONT = 'sans-serif';
 /* app.js's own constants. LO is the grey model's resolution as a fraction of the overlay's,
    drawPx / dragPx are the sub-pixel triangle cull - coarser while a finger is down. */
 var LO = 0.62, DRAW_PX = 1.1, DRAG_PX = 2.2;
-var THUMB_R = 13, TOE_GAIN = 12, CAMBER_GAIN = 5, PROPULSION_GAIN = 10;
-var REAR_RAIL = 84, RPILL_W = 25;
-/* #live: 2x2 grid of (label + delta) over value, at the offsets app.html gives the chip. */
-var LIVE = { x0: 0, y0: 58, cw: 62, rh: 26, gx: 9, gy: 3, px: 8, pt: 6, pb: 5 };
-var S45 = Math.SQRT2 / 2;
+var HP_R = 3.2, TOE_GAIN = 12, CAMBER_GAIN = 5, PROPULSION_GAIN = 10;
 
-var CURVES = [['sai_deg', '主销内倾'], ['caster_deg', '主销后倾'],
-              ['camber_deg', '前轮外倾'], ['toe_deg', '前轮前束']];
-var SCRUB_KEY = 'scrub_mm', KP_OFFSET_KEY = 'kp_offset_mm', TRAIL_KEY = 'trail_mm';
-var MOTION_KEY = 'motion_ratio', ROLL_KEY = 'roll_center_mm', ANTI_DIVE_KEY = 'anti_dive_pct';
-var EXTRA_KEYS = [SCRUB_KEY, KP_OFFSET_KEY, TRAIL_KEY, MOTION_KEY, ROLL_KEY, ANTI_DIVE_KEY];
+/* 减振改装的高度档位（英寸），负值降低、正值升高。 */
+var HEIGHT_INCH = [-1.5, -1.0, -0.5, 0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0];
+
+var ANGLE_KEYS = ['sai_deg', 'caster_deg', 'camber_deg', 'toe_deg'];
+var SCRUB_KEY = 'scrub_mm', LONG_SCRUB_KEY = 'long_scrub_mm', KP_OFFSET_KEY = 'kp_offset_mm';
+var TRAIL_KEY = 'trail_mm', MOTION_KEY = 'motion_ratio', ROLL_KEY = 'roll_center_mm';
+var ANTI_DIVE_KEY = 'anti_dive_pct';
+var EXTRA_KEYS = [KP_OFFSET_KEY, SCRUB_KEY, TRAIL_KEY, LONG_SCRUB_KEY, MOTION_KEY, ROLL_KEY,
+                  ANTI_DIVE_KEY];
 var CG_HEIGHT_MM = 800, RC_SPAN_MM = 400, WHEELBASE_MM = 2749.8;
 
 function clamp(v, lo, hi) { return v < lo ? lo : v > hi ? hi : v; }
@@ -43,31 +44,35 @@ function alignDelta(a, v) {
 }
 function alignOk(a, v) { return Math.abs(v - a.target_deg) <= a.tol_deg + 1e-9; }
 
-/** Millimetres, sign out front, integer part padded, so a stack keeps its decimal point aligned. */
-function fmtMm(v, sign) {
-  var p = Math.abs(v).toFixed(1).split('.');
-  return (v < 0 ? '−' : sign ? '+' : '') + ('00' + p[0]).slice(-3) + '.' + p[1] + 'mm';
+/* 四轮定位的目标角与公差：主销内倾 / 主销后倾 / 前轮外倾（束角要等转向拉杆引入后才可调，不参与）。 */
+function alignTargets(spec) {
+  return { sai: spec.sai_deg.target_deg, caster: spec.caster_deg.target_deg,
+           camber: spec.camber_deg.target_deg };
+}
+function alignTols(spec) {
+  return { sai: spec.sai_deg.tol_deg, caster: spec.caster_deg.tol_deg,
+           camber: spec.camber_deg.tol_deg };
 }
 
-/** Rounded rect, since ctx.roundRect is not universal across the two engines. */
-function rrect(c, x, y, w, h, r) {
-  var k = Math.min(r, w / 2, h / 2);
-  c.beginPath();
-  c.moveTo(x + k, y);
-  c.lineTo(x + w - k, y); c.arcTo(x + w, y, x + w, y + k, k);
-  c.lineTo(x + w, y + h - k); c.arcTo(x + w, y + h, x + w - k, y + h, k);
-  c.lineTo(x + k, y + h); c.arcTo(x, y + h, x, y + h - k, k);
-  c.lineTo(x, y + k); c.arcTo(x, y, x + k, y, k);
-  c.closePath();
-}
-
-/* Grid footprint for the 三维 ground plane, rounded out to whole steps of 100 mm (200 mm once
-   the span gets long) so the lines read as a scale rather than arbitrary strokes. */
-function footBounds(x0, x1, y0, y1) {
-  var span = Math.max(x1 - x0, y1 - y0), s = 100;
-  while (span / s > 12) s *= 2;
-  return { x0: Math.floor(x0 / s) * s, x1: Math.ceil(x1 / s) * s,
-           y0: Math.floor(y0 / s) * s, y1: Math.ceil(y1 / s) * s, step: s };
+/* 原厂默认安装位：原厂高度、原厂上下支臂下，用一键定位的同一套目标与权重求出的最小误差位置。
+   它是整个 app 的「原厂」基准（原厂曲线 wbBase、复位与改装判定），扫描到的孔位只是求解起点。 */
+var STOCK_SHIFT = null, STOCK_SHIFT_G = null;
+function stockShift(G, W) {
+  var adj = G && G.lca_adjust;
+  if (!adj) return { front: 0, rear: 0 };
+  var scan = { front: adj.front.current_mm, rear: adj.rear.current_mm };
+  if (!W || !W.fitMounts || !G.align || !G.spec_pose || !G.spec_pose.wheel_centre) return scan;
+  if (STOCK_SHIFT && STOCK_SHIFT_G === G) return STOCK_SHIFT;
+  var res = null;
+  try {
+    res = W.fitMounts(G, { shift: scan, ucaOn: false, lcaOn: false,
+      targets: alignTargets(G.align), tolerances: alignTols(G.align),
+      z: G.spec_pose.wheel_centre[2] });
+  } catch (e) { res = null; }
+  STOCK_SHIFT_G = G;
+  STOCK_SHIFT = (res && isFinite(res.sf) && isFinite(res.sr))
+    ? { front: res.sf, rear: res.sr } : scan;
+  return STOCK_SHIFT;
 }
 
 /* ------------------------------------------------------------------ model */
@@ -85,17 +90,14 @@ function Stage(o) {
   this.FAC = G.factory_travel_mm;
   this.SPEC = G.align;
   this.STOCK = (G.original_travel_mm && G.original_travel_mm.range) || [-103.0, 102.0];
-  this.RAIL = TH.LAYOUT.rail;
-  this.INSET = TH.LAYOUT.inset;
-  this.REAR_RAIL = REAR_RAIL;
-  this.thumbR = THUMB_R;
 
-  /* The lower-arm pivots slide along the measured eccentric-bolt slots. Both the live solver and
-     the fixed factory-mount reference start from the scanned mount positions. The optional
-     adjustable upper arm shifts its two chassis mounts laterally (±UCA_RANGE mm, + inboard). */
+  /* The lower-arm pivots slide along the measured eccentric-bolt slots; their factory positions
+     are the stock-height fit that puts the alignment as close to the targets as the slot allows.
+     Both the live solver and the fixed factory-mount reference start from those positions. The
+     optional adjustable upper arm shifts its two chassis mounts laterally (±UCA_RANGE mm,
+     + inboard). */
   this.ADJ = G.lca_adjust || null;
-  this.FSHIFT = this.ADJ ? { front: this.ADJ.front.current_mm, rear: this.ADJ.rear.current_mm }
-                         : { front: 0, rear: 0 };
+  this.FSHIFT = this.ADJ ? stockShift(G, o.Wishbone) : { front: 0, rear: 0 };
   this.UCA_RANGE = (o.Wishbone && o.Wishbone.UCA_RANGE_MM) || 20;
   this.LCA_RANGE = (o.Wishbone && o.Wishbone.LCA_RANGE_MM) || 20;
   this.sf = this.FSHIFT.front;
@@ -135,6 +137,17 @@ function Stage(o) {
   }
 
   this.susp = o.susp === 'rear' ? 'rear' : 'front';
+  this.heightInch = 0;
+  if (isFinite(o.heightInch)) {
+    var hb = HEIGHT_INCH[0], hd = 1e9;
+    for (var hi = 0; hi < HEIGHT_INCH.length; hi++) {
+      var hdiff = Math.abs(HEIGHT_INCH[hi] - o.heightInch);
+      if (hdiff < hd) { hd = hdiff; hb = HEIGHT_INCH[hi]; }
+    }
+    this.heightInch = hb;
+  }
+  this.staticRel = -this.heightInch * 25.4;
+  this.mark = typeof o.mark === 'string' ? o.mark : null;
   this.th = 0; this.tL = 0; this.tR = 0;
   this.view = VIEWS[o.view] ? o.view : 'front';
   this.zoom = 1;
@@ -142,7 +155,6 @@ function Stage(o) {
   this.soft = null; this.softCtx = null;
   this.dragging = false;
   this.glideId = 0;
-  this.presets = [];
   this._theme = null;
   this._draw = null;
   this._SER = null; this._BASER = null;
@@ -155,7 +167,7 @@ function Stage(o) {
 
 var P = Stage.prototype;
 
-/** The rail's span and where the presets fall on it - the same derivation app.js does at boot. */
+/** Static stance and the mechanical limits the fit and drag helpers need. */
 P._limits = function () {
   var wb = this.wb, G = this.G;
   this.Z_SPEC = G.spec_pose.wheel_centre[2];
@@ -164,12 +176,6 @@ P._limits = function () {
   var atBase = this.wbBase.solveWheelHeight(this.Z_SPEC) || this.wbBase.solve(0);
   this.AT_BASE = atBase;                 // factory-mount pose, kept as the datum after rebuilds
   this.Z_FACTORY = this.contact(atBase)[2];
-
-  /* A lift kit raises the body, so relative to the chassis the wheel drops: the marked ride
-     heights all sit on the droop side of the scale. */
-  this.PRESETS = [0, 1.5, 2.0, 2.5, 3.0].map(function (inch) {
-    return { rel: -inch * 25.4, label: inch ? inch.toFixed(1) + '″' : '原厂' };
-  });
   this._domain();
 };
 
@@ -194,20 +200,22 @@ P._domain = function () {
 };
 
 P._seek = function () {
-  var s = this.poseAtRel(0);
+  var s = this.poseAtRel(this.clampRel(this.staticRel));
   this.th = s ? s.theta : this.AT_SPEC.theta;
+  this.tL = this.RANGE ? this.clampT(this.staticRel) : 0;
+  this.tR = this.tL;
 };
 
 P.poseAtRel = function (r) { return this.wb.solveWheelHeight(this.Z_SPEC + r) || null; };
 P.solve = function (th) { return this.wb.solve(th); };
 P.pose = function () {
-  if (this.susp === 'rear') return this.axle ? this.axle.solve(this.tL, this.tR) : null;
+  if (this.susp === 'rear' && this.axle) return this.axle.solve(this.tL, this.tR);
   return this.wb.solve(this.th);
 };
 P.rel = function () { var s = this.wb.solve(this.th); return s ? s.travel - this.FAC : 0; };
-/** The scalar the charts throttle on: front travel, or rear wheel-height difference. */
+/** The scalar the charts throttle on: front travel, or rear mean wheel travel. */
 P.chartRel = function () {
-  if (this.susp === 'rear') return this.tL - this.tR;
+  if (this.susp === 'rear') return (this.tL + this.tR) / 2;
   return this.rel();
 };
 
@@ -285,17 +293,21 @@ P.applyUca = function (on, uf, ur) {
   this._settle(relNow);
 };
 
-/** One-click alignment: fit the enabled mounts to the factory targets at the current wheel height. */
+/** One-click alignment: fit the enabled mounts so the static rest stance of the current build
+    (the wheel-travel 0 point of the chosen height, staticRel) meets the factory targets, then
+    snap the wheel back to that rest position. Solving only at rest keeps the result stable: it
+    depends on the build, not on where the travel bar happened to be dragged. */
 P.alignAdj = function () {
   if (!this.ADJ || !this.o.Wishbone || !this.o.Wishbone.fitMounts) return null;
   this.cancelGlide();
-  var relNow = this.rel();
+  var rest = this.clampRel(this.staticRel);
+  /* 求解起点固定为原厂默认安装位（theta 也不传，从 0 起算）：只由改装组合决定，
+     与滑块当前位置、车轮行程条位置无关，同一组合反复点击得到完全相同的解。 */
   var res = this.o.Wishbone.fitMounts(this.G, {
-    shift: { front: this.sf, rear: this.sr }, uca: { front: this.uf, rear: this.ur },
+    shift: { front: this.FSHIFT.front, rear: this.FSHIFT.rear }, uca: { front: 0, rear: 0 },
     ucaOn: this.ucaOn, lcaOn: this.lcaOn, ucaRange: this.UCA_RANGE, lcaRange: this.LCA_RANGE,
-    targets: { sai: this.SPEC.sai_deg.target_deg, caster: this.SPEC.caster_deg.target_deg,
-               camber: this.SPEC.camber_deg.target_deg },
-    z: this.Z_SPEC + relNow, theta: this.th
+    targets: alignTargets(this.SPEC), tolerances: alignTols(this.SPEC),
+    z: this.Z_SPEC + rest
   });
   if (!res) return null;
   var limF = this.lcaOn ? this.LCA_RANGE : this.ADJ.front.half_travel_mm;
@@ -308,34 +320,59 @@ P.alignAdj = function () {
   } else {
     this.uf = 0; this.ur = 0;
   }
-  this._settle(relNow);
+  this._settle(rest);
   return res;
 };
 
-P.resetAdj = function () {
-  if (!this.ADJ) return;
-  this.cancelGlide();
-  var relNow = this.rel();
-  this.sf = this.FSHIFT.front;
-  this.sr = this.FSHIFT.rear;
-  this.uf = 0;
-  this.ur = 0;
-  this._settle(relNow);
+/** 静止姿态（当前高度下的行程 0 点）三个定位角相对原厂目标的偏差。 */
+P.restResidual = function () {
+  var s = this.poseAtRel(this.clampRel(this.staticRel));
+  if (!s || !this.SPEC) return null;
+  var rows = [['sai_deg', '内倾', '主销内倾', s.sai],
+              ['caster_deg', '后倾', '主销后倾', s.caster],
+              ['camber_deg', '外倾', '前轮外倾', s.camber]];
+  var out = [];
+  for (var i = 0; i < rows.length; i++) {
+    var r = rows[i], a = this.SPEC[r[0]];
+    if (!a) continue;
+    var d = r[3] - a.target_deg;
+    out.push({ key: r[0], short: r[1], label: r[2], delta: d, tol: a.tol_deg,
+               asMinutes: !!a.as_minutes, ok: Math.abs(d) <= a.tol_deg + 1e-9 });
+  }
+  return out;
 };
 
-/** One solve per sample, cached: the domain does not change until the eccentric bolts move. */
+/** 恢复原厂：原厂高度、原厂上下支臂、默认安装位，车轮回到原厂静态位置。 */
+P.resetAll = function () {
+  this.cancelGlide();
+  this.heightInch = 0;
+  this.staticRel = 0;
+  if (this.ADJ) {
+    this.ucaOn = false; this.lcaOn = false;
+    this.uf = 0; this.ur = 0;
+    this.sf = this.FSHIFT.front; this.sr = this.FSHIFT.rear;
+  }
+  this.rebuild();
+  this._seek();
+  if (this.W && this.H) { this.fit(); this.draw(); }
+};
+
+/** One solve per sample, cached: sampled uniformly over the factory travel band so the
+    numerical Gain derivative in plots.js stays well behaved near the stroke limits. */
 P.series = function () {
   if (this._SER) return this._SER;
-  var wb = this.wb, n = 121, t = [], s = {};
-  var self = this;
-  CURVES.forEach(function (c) { s[c[0]] = []; });
-  EXTRA_KEYS.forEach(function (k) { s[k] = []; });
-  for (var i = 0; i < n; i++) {
-    var p = wb.solve(this.LO_TH + (this.HI_TH - this.LO_TH) * i / (n - 1));
+  var n = 121, t = [], s = {}, i, j;
+  for (j = 0; j < ANGLE_KEYS.length; j++) s[ANGLE_KEYS[j]] = [];
+  for (j = 0; j < EXTRA_KEYS.length; j++) s[EXTRA_KEYS[j]] = [];
+  for (i = 0; i < n; i++) {
+    var rel = this.STOCK[0] + (this.STOCK[1] - this.STOCK[0]) * i / (n - 1);
+    var p = this.poseAtRel(rel);
     if (!p) continue;
-    t.push(p.travel - this.FAC);
-    CURVES.forEach(function (c) { s[c[0]].push(p[c[0].slice(0, -4)]); });
-    EXTRA_KEYS.forEach(function (k) { s[k].push(self.metricValue(k, p, false)); });
+    t.push(rel);
+    for (j = 0; j < ANGLE_KEYS.length; j++)
+      s[ANGLE_KEYS[j]].push(p[ANGLE_KEYS[j].slice(0, -4)]);
+    for (j = 0; j < EXTRA_KEYS.length; j++)
+      s[EXTRA_KEYS[j]].push(this.metricValue(EXTRA_KEYS[j], p, false));
   }
   return (this._SER = { t: t, s: s });
 };
@@ -344,15 +381,17 @@ P.series = function () {
 P.baseSeries = function () {
   if (!this.adjShifted()) return null;
   if (this._BASER) return this._BASER;
-  var S = this.series(), n = 61, t = [], s = {}, i, self = this;
-  CURVES.forEach(function (c) { s[c[0]] = []; });
-  EXTRA_KEYS.forEach(function (k) { s[k] = []; });
+  var n = 61, t = [], s = {}, i, j;
+  for (j = 0; j < ANGLE_KEYS.length; j++) s[ANGLE_KEYS[j]] = [];
+  for (j = 0; j < EXTRA_KEYS.length; j++) s[EXTRA_KEYS[j]] = [];
   for (i = 0; i < n; i++) {
-    var rel = S.t[Math.round(i * (S.t.length - 1) / (n - 1))];
+    var rel = this.STOCK[0] + (this.STOCK[1] - this.STOCK[0]) * i / (n - 1);
     var p = this.wbBase.solveWheelHeight(this.Z_SPEC + rel);
     t.push(rel);
-    CURVES.forEach(function (c) { s[c[0]].push(p ? p[c[0].slice(0, -4)] : null); });
-    EXTRA_KEYS.forEach(function (k) { s[k].push(p ? self.metricValue(k, p, true) : null); });
+    for (j = 0; j < ANGLE_KEYS.length; j++)
+      s[ANGLE_KEYS[j]].push(p ? p[ANGLE_KEYS[j].slice(0, -4)] : null);
+    for (j = 0; j < EXTRA_KEYS.length; j++)
+      s[EXTRA_KEYS[j]].push(p ? this.metricValue(EXTRA_KEYS[j], p, true) : null);
   }
   return (this._BASER = { t: t, s: s });
 };
@@ -398,70 +437,14 @@ P._rearAssembly = function () {
 
 /* Per view: the direction the camera looks and what it calls up. 俯视 has to give up world +Z,
    since that is the axis it looks down, so the car's nose carries the top of the screen.
-   三维 is a true orthographic 45° view: the camera sits off the front-left corner, 45° round in
-   plan and 45° up, so depth and wheel travel read together. */
+   后视 stands behind the axle and looks forward, so the car's right hand is on screen right -
+   the mirror image of the front view, which looks rearward into the nose. */
 var VIEWS = { front: { f: [1, 0, 0], up: [0, 0, 1] },
               side: { f: [0, 1, 0], up: [0, 0, 1] },
-              top: { f: [0, 0, -1], up: [-1, 0, 0] },
-              iso: { f: [0.5, 0.5, -S45], up: [0, 0, 1] } };
-/* 后视 stands behind the axle and looks forward, so the car's right hand is on screen right -
-   the mirror image of the front view, which looks rearward into the nose. */
+              top: { f: [0, 0, -1], up: [-1, 0, 0] } };
 var REAR_VIEWS = { front: { f: [-1, 0, 0], up: [0, 0, 1] },
                    side: { f: [0, 1, 0], up: [0, 0, 1] },
-                   top: { f: [0, 0, -1], up: [-1, 0, 0] },
-                   iso: { f: [-0.5, 0.5, -S45], up: [0, 0, 1] } };
-var VIEW_TABS = [['front', '前视'], ['side', '侧视'], ['top', '俯视'], ['iso', '三维']];
-/* 右上角的视角开关，尺寸照 app.html 的 #views：容器内边距 2、按钮 5px 8px、11px 字。 */
-var VU = { top: 9, right: 9, pad: 2, gap: 2, bh: 23, fs: 11, bpx: 8, rad: 8 };
-
-P.viewLabel = function (k) {
-  if (k === 'front') return this.susp === 'rear' ? '后视' : '前视';
-  for (var i = 0; i < VIEW_TABS.length; i++) if (VIEW_TABS[i][0] === k) return VIEW_TABS[i][1];
-  return k;
-};
-
-/**
- * 视角开关画进画布，而不是叠一层 DOM。
- *
- * 悬浮层要盖住 <canvas type="2d"> 全指望同层渲染，而它在开发者工具的模拟器和一部分老内核上并不
- * 生效，按钮会被灰模整个盖掉。行程药丸本来就是「画布绘制 + 命中测试」，两套控件走同一条路，
- * 层级关系也就只剩一种可能。
- */
-P.views = function () {
-  var ctx = this.ctx, T = this.T, i, w = [], labels = [];
-  for (i = 0; i < VIEW_TABS.length; i++) {
-    labels.push(this.viewLabel(VIEW_TABS[i][0]));
-    w.push(this.measure(labels[i], VU.fs) + VU.bpx * 2);
-  }
-  var tw = VU.pad * 2 + w[0] + w[1] + w[2] + w[3] + VU.gap * 3;
-  var x0 = this.W - VU.right - tw, y0 = VU.top, h = VU.bh + VU.pad * 2;
-
-  rrect(ctx, x0, y0, tw, h, VU.rad + VU.pad);
-  ctx.fillStyle = this.fade(T.card2, .94); ctx.fill();
-  ctx.strokeStyle = this.fade(T.dim, .38); ctx.lineWidth = 1; ctx.stroke();
-
-  this._viewBox = { x: x0, y: y0, w: tw, h: h, xs: [] };
-  this._viewLabels = labels;
-  for (i = 0, x = x0 + VU.pad; i < VIEW_TABS.length; i++) {
-    var on = this.view === VIEW_TABS[i][0];
-    if (on) {
-      rrect(ctx, x, y0 + VU.pad, w[i], VU.bh, VU.rad);
-      ctx.fillStyle = T.accent; ctx.fill();
-    }
-    this.txt(labels[i], x + w[i] / 2, y0 + VU.pad + VU.bh / 2 + VU.fs * .36,
-             on ? T.card : T.dim, VU.fs, 'center', on);
-    this._viewBox.xs.push({ v: VIEW_TABS[i][0], a: x, b: x + w[i] });
-    x += w[i] + VU.gap;
-  }
-};
-
-/** 命中的视角按钮，没落在按钮上则 null。 */
-P.viewAt = function (x, y) {
-  var b = this._viewBox, i;
-  if (!b || x < b.x || x > b.x + b.w || y < b.y || y > b.y + b.h) return null;
-  for (i = 0; i < b.xs.length; i++) if (x >= b.xs[i].a && x <= b.xs[i].b) return b.xs[i].v;
-  return null;
-};
+                   top: { f: [0, 0, -1], up: [-1, 0, 0] } };
 
 P.measure = function (s, size) {
   var c = this.ctx;
@@ -498,8 +481,12 @@ P.contact = function (pose) {
 P.scrub = function (pose) { return this.contact(this.AT_SPEC)[1] - this.contact(pose)[1]; };
 /** 同一个零点定义，但用固定的原厂安装位，作灰虚线参照。 */
 P.scrubBase = function (pose) { return this.contact(this.AT_BASE)[1] - this.contact(pose)[1]; };
+/** 纵向位移：接地点相对原厂高度接地点的前后位移，后移为正（+X 为车尾方向）。 */
+P.longScrub = function (pose) { return this.contact(pose)[0] - this.contact(this.AT_SPEC)[0]; };
+P.longScrubBase = function (pose) { return this.contact(pose)[0] - this.contact(this.AT_BASE)[0]; };
 function scrubWord(v) { return Math.abs(v) < .05 ? '原位' : v > 0 ? '外移' : '内移'; }
 function scrubText(v) { return (Math.abs(v) < .05 ? '0.0' : signed(v, 1)) + ' mm'; }
+function longWord(v) { return Math.abs(v) < .05 ? '原位' : v > 0 ? '后移' : '前移'; }
 /** 转向轴（上下球头连线）与当前接地点所在水平面的交点。 */
 P.kingpinGround = function (pose) {
   var K = this.K, c = this.contact(pose), b = pose.ballLower, k = pose.kingpin;
@@ -520,8 +507,6 @@ P.trail = function (pose) {
 function kpOffsetWord(v) { return Math.abs(v) < .05 ? '零位' : v > 0 ? '内偏' : '外偏'; }
 function trailWord(v) { return Math.abs(v) < .05 ? '零拖距' : v > 0 ? '正拖距' : '负拖距'; }
 function metricText(v) { return (Math.abs(v) < .05 ? '0.0' : signed(v, 1)) + ' mm'; }
-function pctText(v) { return (Math.abs(v) < .05 ? '0.0' : signed(v, 1)) + '%'; }
-function pctTick(v) { return (Math.abs(v) < .05 ? '0' : signed(v, 0)) + '%'; }
 function dispText(v) { return (Math.abs(v) < .05 ? '0.0' : signed(v, 1)) + ' mm'; }
 function rearLateralWord(v) { return Math.abs(v) < .05 ? '原位' : v > 0 ? '右移' : '左移'; }
 function rearLongWord(v) { return Math.abs(v) < .05 ? '原位' : v > 0 ? '后移' : '前移'; }
@@ -611,6 +596,7 @@ P.rearAntiSquat = function (pose) {
 };
 P.metricValue = function (key, pose, base) {
   if (key === SCRUB_KEY) return base ? this.scrubBase(pose) : this.scrub(pose);
+  if (key === LONG_SCRUB_KEY) return base ? this.longScrubBase(pose) : this.longScrub(pose);
   if (key === KP_OFFSET_KEY) return this.kpOffset(pose);
   if (key === TRAIL_KEY) return this.trail(pose);
   if (key === MOTION_KEY) return this.motionRatio(pose, base);
@@ -628,9 +614,8 @@ P.fit = function () {
   var wb = this.wb, K = this.K, MESH = this.MESH, w = this.W, h = this.H;
   var V = VIEWS[this.view] || VIEWS.front;
   var f = V.f, r = K.unit(K.cross(f, V.up)), u = K.cross(r, f);
-  var area = { x: this.RAIL + 10, y: this.INSET, w: w - this.RAIL - 22, h: h - this.INSET - 30 };
-  var lo = [1e9, 1e9], hi = [-1e9, -1e9], pts = [wb.uf, wb.ur, wb.lf, wb.lr, wb.su], i, j, a, k;
-  var bx0 = 1e9, bx1 = -1e9, by0 = 1e9, by1 = -1e9;
+  var area = { x: 8, y: 8, w: w - 16, h: h - 16 };
+  var lo = [1e9, 1e9], hi = [-1e9, -1e9], pts = [wb.uf, wb.ur, wb.lf, wb.lr, wb.su], i, j, a;
   for (i = 0; i <= 40; i++) {
     var s = wb.solve(this.LO_TH + (this.HI_TH - this.LO_TH) * i / 40);
     if (!s) continue;
@@ -651,8 +636,6 @@ P.fit = function () {
     var p = pts[i], x = K.dot(p, r), y = K.dot(p, u);
     if (x < lo[0]) lo[0] = x; if (x > hi[0]) hi[0] = x;
     if (y < lo[1]) lo[1] = y; if (y > hi[1]) hi[1] = y;
-    if (p[0] < bx0) bx0 = p[0]; if (p[0] > bx1) bx1 = p[0];
-    if (p[1] < by0) by0 = p[1]; if (p[1] > by1) by1 = p[1];
   }
   if (!(hi[0] > lo[0]) || !(hi[1] > lo[1]) || area.w <= 0 || area.h <= 0) return false;
   var px = Math.min(area.w / (hi[0] - lo[0]), area.h / (hi[1] - lo[1])) * .95 * this.zoom;
@@ -660,8 +643,7 @@ P.fit = function () {
   this.cam = { right: r, up: u, fwd: f,
                target: K.add(K.mul(r, (lo[0] + hi[0]) / 2), K.mul(u, (lo[1] + hi[1]) / 2)),
                off: [0, 0, 0], px: px,
-               cx: area.x + area.w / 2, cy: area.y + area.h / 2, area: area,
-               foot: footBounds(bx0, bx1, by0, by1) };
+               cx: area.x + area.w / 2, cy: area.y + area.h / 2, area: area };
   return true;
 };
 
@@ -696,7 +678,8 @@ P.fitRear = function () {
   var K = this.K, MR = this.MR, axle = this.axle, w = this.W, h = this.H;
   var V = REAR_VIEWS[this.view] || REAR_VIEWS.front;
   var f = V.f, r = K.unit(K.cross(f, V.up)), u = K.cross(r, f);
-  var area = { x: REAR_RAIL + 4, y: this.INSET, w: w - 2 * (REAR_RAIL + 4), h: h - this.INSET - 30 };
+  /* 后悬架左右行程条已是画布外的 DOM 控件，模型用满整块画布。 */
+  var area = { x: 8, y: 8, w: w - 16, h: Math.max(80, h - 16) };
   var pts = this.rearPoints(), lo = [1e9, 1e9], hi = [-1e9, -1e9], i, a2, b2;
   for (i = 0; i < pts.length; i++) {
     a2 = K.dot(pts[i], r); b2 = K.dot(pts[i], u);
@@ -704,20 +687,28 @@ P.fitRear = function () {
     if (b2 < lo[1]) lo[1] = b2; if (b2 > hi[1]) hi[1] = b2;
   }
   if (!(hi[0] > lo[0]) || !(hi[1] > lo[1]) || area.w <= 0 || area.h <= 0) return false;
-  var f0 = axle.solve(0, 0), fR = MR.wheel.tyre_radius_mm * 1.02, fhw = MR.wheel.section_width_mm / 2 + 30;
-  var fx0 = Math.min(f0.wheelL[0], f0.wheelR[0]) - fR, fx1 = Math.max(f0.wheelL[0], f0.wheelR[0]) + fR;
-  var fy0 = Math.min(f0.wheelL[1], f0.wheelR[1]) - fhw, fy1 = Math.max(f0.wheelL[1], f0.wheelR[1]) + fhw;
   var px = Math.min(area.w / (hi[0] - lo[0]), area.h / (hi[1] - lo[1])) * .95 * this.zoom;
   if (!isFinite(px) || px <= 0) return false;
   this.cam = { right: r, up: u, fwd: f,
                target: K.add(K.mul(r, (lo[0] + hi[0]) / 2), K.mul(u, (lo[1] + hi[1]) / 2)),
                off: [0, 0, 0], px: px,
-               cx: area.x + area.w / 2, cy: area.y + area.h / 2, area: area,
-               foot: footBounds(fx0, fx1, fy0, fy1) };
+               cx: area.x + area.w / 2, cy: area.y + area.h / 2, area: area };
   return true;
 };
 
 P.proj = function (p) { return this.M3D.project(this.cam, p); };
+
+/** 硬点小圆圈：统一在装配体与标注之上描白环，底盘硬点与球头一眼可辨。 */
+P.hardpoint = function (pt) {
+  var p = this.proj(pt), ctx = this.ctx;
+  if (!p || !isFinite(p[0]) || !isFinite(p[1])) return;
+  ctx.beginPath(); ctx.arc(p[0], p[1], HP_R, 0, TAU);
+  ctx.fillStyle = this.fade(this.PAL.card, .9); ctx.fill();
+  ctx.strokeStyle = this.fade(this.PAL.txt, .9); ctx.lineWidth = 1.4; ctx.stroke();
+};
+P.hardpoints = function (pts) {
+  for (var i = 0; i < pts.length; i++) if (pts[i]) this.hardpoint(pts[i]);
+};
 
 /* ----------------------------------------------------------------- size */
 
@@ -726,7 +717,8 @@ P.proj = function (p) { return this.M3D.project(this.cam, p); };
  * the drawing stays in CSS units. The soft layer is the same camera at LO scale.
  */
 P.resize = function (w, h, dpr) {
-  this.W = Math.max(260, Math.round(w));
+  /* 后悬架多一根右侧行程条，画布比前悬窄（390 屏 248px、360 屏 218px），下限跟着放宽。 */
+  this.W = Math.max(160, Math.round(w));
   this.H = Math.max(200, Math.round(h));
   this.dpr = clamp(dpr || 1, 1, 2.5);
   var cv = this.o.canvas;
@@ -768,34 +760,24 @@ P.draw = function () {
   ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
 
   var thr = this.minPx(), drew = false;
-  var opt = { hideWheels: this.view === 'iso' };
   if (this.softCtx) {
     var sc = this.softCtx;
     sc.save(); sc.setTransform(1, 0, 0, 1, 0, 0); sc.clearRect(0, 0, this.softW, this.softH); sc.restore();
-    this.asm.draw(sc, this.cam, this.wb, pose, thr, opt);
+    this.asm.draw(sc, this.cam, this.wb, pose, thr);
     /* The upscale is the only drawImage in the app; where the host cannot blit a canvas we fall
        back to rasterising the shells straight at full density. */
     drew = this.o.blit(ctx, this.soft.canvas, this.devW, this.devH);
     if (!drew) this.soft = this.softCtx = null;
   }
-  if (!drew) asm.draw(ctx, this.cam, this.wb, pose, thr, opt);
+  if (!drew) asm.draw(ctx, this.cam, this.wb, pose, thr);
 
-  if (this.view === 'iso') this.isoFloor(pose);
-  else if (this.view !== 'top') this.ground(pose);
+  if (this.view !== 'top') this.ground(pose);
   else this.plan(pose);
-  if (this.view === 'front') this.scrubMark(pose);
-  if (this.view === 'front') {
-    this.metricMark(pose, this.kpOffset(pose), '主销偏距', kpOffsetWord(this.kpOffset(pose)), true);
-  } else if (this.view === 'side') {
-    this.metricMark(pose, this.trail(pose), '主销拖距', trailWord(this.trail(pose)), false);
-  }
   this.asm.overlay(ctx, this.cam, this.wb, pose,
     { arm: this.PAL.arm, tube: this.PAL.tube, rod: this.PAL.rod, knu: this.PAL.knu, frame: this.PAL.frame });
-  this.protractor(pose);
-  this.wheelTravelMark(pose);
-  this.rail(pose, this.liftRows(this.railGeom(), pose));
-  this.readout(pose);
-  this.views();
+  this.hardpoints([this.wb.uf, this.wb.ur, this.wb.lf, this.wb.lr, this.wb.su,
+                   pose.ballUpper, pose.ballLower, pose.shockLower]);
+  this.marks(pose);
   this.ms = this.o.now() - t0;
 };
 
@@ -812,27 +794,24 @@ P.drawRear = function () {
   ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
 
   var thr = this.minPx(), drew = false;
-  var opt = { hideWheels: this.view === 'iso' };
   if (this.softCtx) {
     var sc = this.softCtx;
     sc.save(); sc.setTransform(1, 0, 0, 1, 0, 0); sc.clearRect(0, 0, this.softW, this.softH); sc.restore();
-    rasm.draw(sc, this.cam, pose, thr, opt);
+    rasm.draw(sc, this.cam, pose, thr);
     drew = this.o.blit(ctx, this.soft.canvas, this.devW, this.devH);
     if (!drew) this.soft = this.softCtx = null;
   }
-  if (!drew) rasm.draw(ctx, this.cam, pose, thr, opt);
+  if (!drew) rasm.draw(ctx, this.cam, pose, thr);
 
-  if (this.view === 'iso') this.rearIsoFloor(pose);
-  else if (this.view !== 'top') this.rearGround(pose);
+  if (this.view !== 'top') this.rearGround(pose);
   else this.rearPlan(pose);
   rasm.overlay(ctx, this.cam, pose,
     { arm: this.PAL.arm, tube: this.PAL.tube, rod: this.PAL.rod, knu: this.PAL.knu, frame: this.PAL.frame });
-  this.rearProtractor(pose);
-  this.rearTravelMarks(pose);
-  this.rearDispMark(pose);
-  this.rearRails(pose);
-  this.rearReadout(pose);
-  this.views();
+  var hp = [], k;
+  for (k in this.GR.chassis) hp.push(this.GR.chassis[k]);
+  for (k in pose.points) hp.push(pose.points[k]);
+  this.hardpoints(hp);
+  this.marks(pose);
   this.ms = this.o.now() - t0;
 };
 
@@ -897,7 +876,8 @@ P.metricMark = function (pose, value, name, word, below) {
 
 /** Seen from above there is no horizon, so the datum becomes the heading the car is pointing. */
 P.plan = function (pose) {
-  var a = this.cam.area, c = this.proj(this.tyreMid(pose)), f = this.proj(this.tyreMid(this.AT_BASE));
+  var a = this.cam.area;
+  var c = this.proj(this.tyreMid(pose)), f = this.proj(this.tyreMid(this.AT_BASE));
   this.seg([c[0], a.y + 6], [c[0], a.y + a.h], this.fade(this.T.dim, .3), 1, [5, 5]);
   if (Math.abs(f[0] - c[0]) > 1.5) {
     this.seg([f[0], a.y + 6], [f[0], a.y + a.h], this.fade(this.T.accent, .45), 1, [3, 6]);
@@ -911,11 +891,9 @@ P.plan = function (pose) {
   this.txt('行驶方向', ax + 8, ay - 6, this.fade(this.T.dim, .85), 10);
 };
 
-/* ----------------------------------------------------------------- 三维 floor
- * 三维 looks along a 45° diagonal, so a horizon line would cut straight across the model. A faint
- * grid on the ground plane takes its place, riding with the tyre contact so the wheel always sits
- * on it, with the factory plane dashed underneath once the wheel has moved away. The canvas has
- * no clip path in the container, so segments are trimmed to the stage box by hand. */
+/* ----------------------------------------------------------------- clip */
+
+/** Trim a screen-space segment to the camera box (no clip path available in the canvas layer). */
 P.clipSeg = function (p, q, r) {
   var t0 = 0, t1 = 1, dx = q[0] - p[0], dy = q[1] - p[1];
   var pp = [-dx, dx, -dy, dy];
@@ -927,30 +905,6 @@ P.clipSeg = function (p, q, r) {
     else { if (t < t0) return null; if (t < t1) t1 = t; }
   }
   return [[p[0] + t0 * dx, p[1] + t0 * dy], [p[0] + t1 * dx, p[1] + t1 * dy]];
-};
-
-P.isoGrid = function (z, foot, col, w, dash) {
-  var b = foot, i, c;
-  for (i = b.x0; i <= b.x1; i += b.step) {
-    c = this.clipSeg(this.proj([i, b.y0, z]), this.proj([i, b.y1, z]), this.cam.area);
-    if (c) this.seg(c[0], c[1], col, w, dash);
-  }
-  for (i = b.y0; i <= b.y1; i += b.step) {
-    c = this.clipSeg(this.proj([b.x0, i, z]), this.proj([b.x1, i, z]), this.cam.area);
-    if (c) this.seg(c[0], c[1], col, w, dash);
-  }
-};
-
-P.isoFloor = function (pose) {
-  var a = this.cam.area, z = this.contact(pose)[2], c = this.proj(this.contact(pose));
-  this.isoGrid(z, this.cam.foot, this.fade(this.PAL.dim, .22), 1);
-  if (Math.abs(z - this.Z_FACTORY) > 1.5) {
-    this.isoGrid(this.Z_FACTORY, this.cam.foot, this.fade(this.PAL.accent, .32), 1, [4, 5]);
-    this.txt('虚线为原厂接地面', a.x + 4, a.y + 27, this.fade(this.PAL.accent, .75), 9);
-  }
-  this.ctx.beginPath(); this.ctx.arc(c[0], c[1], 3.4, 0, TAU);
-  this.ctx.fillStyle = this.PAL.accent; this.ctx.fill();
-  this.txt('三维 · 正交 45°', a.x + 4, a.y + 14, this.fade(this.PAL.dim, .85), 10);
 };
 
 /* ----------------------------------------------------------------- rear stage */
@@ -966,21 +920,6 @@ P.rearContact = function (pose) {
 P.rearGroundZ = function (pose) {
   var c = this.rearContact(pose);
   return (c[0][2] + c[1][2]) / 2;
-};
-
-P.rearIsoFloor = function (pose) {
-  var a = this.cam.area, c = this.rearContact(pose), z = (c[0][2] + c[1][2]) / 2;
-  if (this.R_Z_FACTORY === undefined) this.R_Z_FACTORY = this.rearGroundZ(this.axle.solve(0, 0));
-  var f = this.R_Z_FACTORY;
-  this.isoGrid(z, this.cam.foot, this.fade(this.PAL.dim, .22), 1);
-  if (Math.abs(z - f) > 1.5) {
-    this.isoGrid(f, this.cam.foot, this.fade(this.PAL.accent, .32), 1, [4, 5]);
-    this.txt('虚线为原厂接地面', a.x + 4, a.y + 27, this.fade(this.PAL.accent, .75), 9);
-  }
-  var pL = this.proj(c[0]), pR = this.proj(c[1]);
-  this.ctx.beginPath(); this.ctx.arc(pL[0], pL[1], 3.4, 0, TAU); this.ctx.fillStyle = this.PAL.accent; this.ctx.fill();
-  this.ctx.beginPath(); this.ctx.arc(pR[0], pR[1], 3.4, 0, TAU); this.ctx.fillStyle = this.PAL.alt; this.ctx.fill();
-  this.txt('三维 · 正交 45°', a.x + 4, a.y + 14, this.fade(this.PAL.dim, .85), 10);
 };
 
 P.rearGround = function (pose) {
@@ -1018,202 +957,60 @@ P.rearPlan = function (pose) {
   this.txt('车辆前进方向', ax + 8, ay - 6, this.fade(this.T.dim, .85), 10);
 };
 
-/* ------------------------------------------------------------------ rail */
+/* ------------------------------------------------------------------ drag scale */
 
+/** 前悬轮心拖曳的比例尺：整段原厂行程映射到画布高度，手指拖动换算成毫米。 */
 P.railGeom = function () {
-  var top = 30, bot = Math.max(top + 80, this.H - 24);
-  return { x: this.RAIL - 38, top: top, bot: bot, pmm: (bot - top) / (this.REL_BUMP - this.REL_DROP) };
-};
-P.relY = function (g, rel) { return g.bot - (rel - this.REL_DROP) * g.pmm; };
-P.yToRel = function (g, y) { return this.REL_DROP + (g.bot - y) / g.pmm; };
-
-/** Where the pills go: true heights first, then only enough nudge to stop labels landing on each other. */
-P.liftRows = function (g, pose) {
-  var rel = pose ? pose.travel - this.FAC : 0, self = this;
-  var ys = this.PRESETS.map(function (p) { return self.relY(g, p.rel); });
-  var step = 21, i, on = [];
-  for (i = 0; i < ys.length; i++) {
-    on.push(Math.abs(this.PRESETS[i].rel - rel) < 0.4);
-    if (i) ys[i] = Math.max(ys[i], ys[i - 1] + step);
-  }
-  var over = ys[ys.length - 1] - g.bot;
-  if (over > 0) for (i = 0; i < ys.length; i++) ys[i] = Math.max(g.top, ys[i] - over);
-  this._pills = [];
-  for (i = 0; i < ys.length; i++) {
-    /* The pill is 19 tall in the page; the touch box is taller, since it is aimed at a thumb. */
-    this._pills.push({ i: i, rel: this.PRESETS[i].rel, on: on[i],
-                       x: 0, y: ys[i] - 9.5, w: this.RAIL - 66, h: 19,
-                       tx: 0, ty: ys[i] - 14, tw: this.RAIL - 66, th: 28 });
-  }
-  return this._pills;
+  var top = 20, bot = Math.max(top + 80, this.H - 20);
+  return { top: top, bot: bot, pmm: (bot - top) / (this.STOCK[1] - this.STOCK[0]) };
 };
 
-P.rail = function (pose, pills) {
-  var g = this.railGeom(), rel = pose.travel - this.FAC, yc = this.relY(g, rel), P = this.PAL, i;
+/* ------------------------------------------------------------------ rear travel */
 
-  this.seg([g.x, g.top], [g.x, g.bot], this.fade(P.dim, .26), 9);
-  /* the whole column is usable, so the accent only thickens where a stop is within reach */
-  this.seg([g.x, this.relY(g, Math.min(this.BUMP_STOP, this.REL_BUMP))], [g.x, this.relY(g, this.MECH_DROP)],
-      this.fade(P.accent, .3), 9);
-
-  for (var mm = Math.ceil(this.REL_DROP / 25) * 25; mm <= this.REL_BUMP; mm += 25) {
-    var y = this.relY(g, mm);
-    this.seg([g.x + 8, y], [g.x + (mm % 50 ? 13 : 17), y], this.fade(P.dim, mm % 50 ? .35 : .6), 1);
-    if (mm % 50 === 0 && mm !== 0) {          // zero is already where 原厂 sits
-      this.txt((mm > 0 ? '+' : '−') + Math.abs(mm), g.x + 21, y + 3, this.fade(P.dim, .85), 8.5);
-    }
-  }
-  for (i = 0; i < pills.length; i++) {
-    var py = pills[i].y + pills[i].h / 2;
-    this.seg([g.x - 6, py], [g.x - 15, py], this.fade(P.accent, .55), 1.6);
-    this.pill(pills[i]);
-  }
-  /* factory travel limits: the upper line is the frame bump-stop contact, the 205 mm total
-     stroke puts the droop limit at the lower line */
-  for (i = 0; i < this.STOCK.length; i++) {
-    var lv = this.STOCK[i];
-    if (lv < this.REL_DROP || lv > this.REL_BUMP) continue;
-    var ly = this.relY(g, lv);
-    this.seg([g.x - 13, ly], [g.x + 13, ly], this.fade(P.bad, .95), 2.4);
-  }
-  /* the two ends, since the numbers alone do not say why the thumb stops */
-  this.seg([g.x - 7, g.top], [g.x + 7, g.top], this.fade(P.bad, .6), 2);
-  this.seg([g.x - 7, g.bot], [g.x + 7, g.bot], this.fade(P.dim, .55), 2);
-
-  var c = this.ctx;
-  c.beginPath(); c.arc(g.x, yc, THUMB_R, 0, TAU);
-  c.fillStyle = P.accent; c.fill();
-  c.strokeStyle = P.card; c.lineWidth = 2.6; c.stroke();
-  c.beginPath(); c.arc(g.x, yc, 3.6, 0, TAU); c.fillStyle = P.card; c.fill();
-
-  this.txt('轮心行程', g.x + 1, g.top - 11, this.fade(P.dim, .95), 9.5, 'center');
-};
-
-P.pill = function (b) {
-  var c = this.ctx, P = this.PAL, col = b.col || P.accent;
-  rrect(c, b.x + .5, b.y + .5, b.w - 1, b.h - 1, 8);
-  c.fillStyle = b.on ? col : P.card2; c.fill();
-  c.strokeStyle = b.on ? col : this.fade(P.dim, .45); c.lineWidth = 1; c.stroke();
-  this.txt(this.PRESETS[b.i].label, b.x + b.w / 2, b.y + b.h / 2 + 3.5,
-    b.on ? P.card : this.fade(P.dim, .95), b.fs || 10.5, 'center', b.on);
-};
-
-/* ----------------------------------------------------------------- rear rails
- * Two wheel-height scales, one per side: the left rail hugs the left edge with the accent thumb,
- * the right rail hugs the right edge with the blue secondary thumb. Each maps the full +-200 mm
- * band across the stage height, so a finger still gets the whole card per wheel. */
-P.rearRailGeom = function (side) {
-  var top = 30, bot = Math.max(top + 80, this.H - 34);
-  var range = this.RANGE || [-200, 200];
-  return { x: side === 'L' ? 40 : this.W - 40, top: top, bot: bot, side: side,
-           pmm: (bot - top) / (range[1] - range[0]) };
-};
-P.rrelY = function (g, t) { return g.bot - (t - this.RANGE[0]) * g.pmm; };
-P.ryToRel = function (g, y) { return this.RANGE[0] + (g.bot - y) / g.pmm; };
+/** 后悬架左右车轮行程：由舞台两侧的 DOM 行程条或直接拖车轮驱动。 */
 P.clampT = function (t) { return clamp(t, this.RANGE[0], this.RANGE[1]); };
-P.setRearRail = function (side, t) {
+P.setRear = function (tL, tR) { this.tL = this.clampT(tL); this.tR = this.clampT(tR); this.draw(); };
+P.setRearSide = function (side, t) {
   t = this.clampT(t);
   if (side === 'L') this.tL = t; else this.tR = t;
   this.draw();
 };
-P.setRear = function (tL, tR) { this.tL = this.clampT(tL); this.tR = this.clampT(tR); this.draw(); };
 
-P.rearRail = function (side, t, title, col) {
-  var g = this.rearRailGeom(side), yc = this.rrelY(g, t), left = side === 'L', sgn = left ? 1 : -1;
-  this.seg([g.x, g.top], [g.x, g.bot], this.fade(this.PAL.dim, .26), 9);
-  this.seg([g.x, this.rrelY(g, this.RANGE[1])], [g.x, this.rrelY(g, this.RANGE[0])],
-      this.fade(col, .3), 9);
-  for (var mm = Math.ceil(this.RANGE[0] / 25) * 25; mm <= this.RANGE[1]; mm += 25) {
-    var y = this.rrelY(g, mm);
-    this.seg([g.x + sgn * 8, y], [g.x + sgn * (mm % 50 ? 13 : 17), y],
-        this.fade(this.PAL.dim, mm % 50 ? .35 : .6), 1);
-    if (mm % 50 === 0) {
-      this.txt(mm === 0 ? '0' : (mm > 0 ? '+' : '−') + Math.abs(mm), g.x + sgn * 21, y + 3,
-          this.fade(this.PAL.dim, .85), 8.5, left ? 'left' : 'right');
-    }
+/* ------------------------------------------------------------ chart marks
+ * 舞台只画当前图表对应的那一条标注；切换图表由页面调 setMark 切过来。 */
+P.defaultMark = function () {
+  if (this.susp === 'rear') {
+    return this.view === 'front' ? 'rear_lateral' : this.view === 'side' ? 'rear_longitudinal'
+                                                                         : 'rear_thrust';
   }
-  /* the ride heights, ticked on the outer side where the pills name the same points */
-  for (var py = 0; py < this.PRESETS.length; py++) {
-    var yy = this.rrelY(g, this.PRESETS[py].rel);
-    this.seg([g.x - sgn * 6, yy], [g.x - sgn * 15, yy], this.fade(col, .55), 1.6);
-  }
-  /* factory travel limits: the damper going solid above, the 217 mm total stroke for droop */
-  for (var li = 0; li < this.RSTOCK.length; li++) {
-    var lv = this.RSTOCK[li];
-    if (lv < this.RANGE[0] || lv > this.RANGE[1]) continue;
-    var ly = this.rrelY(g, lv);
-    this.seg([g.x - 13, ly], [g.x + 13, ly], this.fade(this.PAL.bad, .95), 2.4);
-  }
-  this.seg([g.x - 7, g.top], [g.x + 7, g.top], this.fade(this.PAL.bad, .6), 2);
-  this.seg([g.x - 7, g.bot], [g.x + 7, g.bot], this.fade(this.PAL.dim, .55), 2);
-  var c = this.ctx;
-  c.beginPath(); c.arc(g.x, yc, THUMB_R, 0, TAU);
-  c.fillStyle = col; c.fill();
-  c.strokeStyle = this.PAL.card; c.lineWidth = 2.6; c.stroke();
-  c.beginPath(); c.arc(g.x, yc, 3.6, 0, TAU); c.fillStyle = this.PAL.card; c.fill();
-  this.txt(title, g.x, g.bot + 24, this.fade(this.PAL.dim, .95), 9.5, 'center');
+  return this.view === 'front' ? 'sai_deg' : this.view === 'side' ? 'caster_deg' : 'toe_deg';
 };
 
-P.rearLiftRows = function (g) {
-  var self = this;
-  var ys = this.PRESETS.map(function (p) { return self.rrelY(g, p.rel); }), step = 21, i;
-  for (i = 1; i < ys.length; i++) ys[i] = Math.max(ys[i], ys[i - 1] + step);
-  var over = ys[ys.length - 1] - g.bot;
-  if (over > 0) for (i = 0; i < ys.length; i++) ys[i] = Math.max(g.top, ys[i] - over);
-  return ys;
-};
-
-P.rearRails = function (pose) {
-  this.rearRail('L', pose.travelL, '左轮行程', this.PAL.accent);
-  this.rearRail('R', pose.travelR, '右轮行程', this.PAL.alt);
-  var ys = this.rearLiftRows(this.rearRailGeom('L'));
-  this._rpills = { L: [], R: [] };
-  for (var i = 0; i < this.PRESETS.length; i++) {
-    var pr = this.PRESETS[i];
-    ['L', 'R'].forEach(function (side) {
-      var x = side === 'L' ? 0 : this.W - RPILL_W;
-      var tr = side === 'L' ? pose.travelL : pose.travelR;
-      var b = { i: i, rel: pr.rel, side: side, on: Math.abs(pr.rel - tr) < 0.4,
-                x: x, y: ys[i] - 9.5, w: RPILL_W, h: 19,
-                tx: x, ty: ys[i] - 14, tw: RPILL_W, th: 28,
-                col: side === 'L' ? this.PAL.accent : this.PAL.alt, fs: 9.5 };
-      this._rpills[side].push(b);
-      this.pill(b);
-    }, this);
-  }
-};
-
-/* ------------------------------------------------------------ model labels
- * 轮心行程读在轮心旁，主销内倾/后倾读在主销上；底部不再堆叠文字块。
- * 后视把横向位移标在车桥中线，侧视把纵向位移标在同一条屏幕水平轴（侧视屏幕横向即车辆纵向）。 */
-P.wheelTravelMark = function (pose) {
-  if (!pose || !pose.wheelCentre) return;
-  var a = this.cam.area, p = this.proj(pose.wheelCentre);
-  var label = '轮心行程 ' + fmtMm(pose.travel - this.FAC, true);
-  this.txt(label, this.fitLabel(label, p[0], a, 10),
-    Math.max(a.y + 14, Math.min(this.H - 8, p[1] - 12)), this.fade(this.PAL.txt, .95), 10, 'center');
-};
-
-P.rearTravelMarks = function (pose) {
-  var a = this.cam.area;
-  if (this.view === 'side') {
-    var p = this.proj(this.K.mul(this.K.add(pose.wheelL, pose.wheelR), .5));
-    var label = '轮心行程 左 ' + fmtMm(pose.travelL, true) + ' / 右 ' + fmtMm(pose.travelR, true);
-    this.txt(label, this.fitLabel(label, p[0], a, 10),
-      Math.max(a.y + 14, Math.min(this.H - 8, p[1] - 12)), this.fade(this.PAL.txt, .95), 10, 'center');
+P.marks = function (pose) {
+  var k = this.mark || this.defaultMark();
+  if (this.susp === 'rear') {
+    if (k === 'rear_camber') this.rearCamberWedge(pose);
+    else if (k === 'rear_lateral' || k === 'rear_longitudinal') this.rearDispMark(pose);
+    else if (k === 'anti_squat_pct') this.antiSquatMark(pose);
+    else if (k === 'rear_thrust') this.rearPropulsionWedge(pose);
     return;
   }
-  var items = [
-    { c: pose.wheelL, s: '左轮行程 ' + fmtMm(pose.travelL, true) },
-    { c: pose.wheelR, s: '右轮行程 ' + fmtMm(pose.travelR, true) }
-  ];
-  for (var i = 0; i < 2; i++) {
-    var q = this.proj(items[i].c);
-    this.txt(items[i].s, this.fitLabel(items[i].s, q[0], a, 10),
-      Math.max(a.y + 14, Math.min(this.H - 8, q[1] - 12)), this.fade(this.PAL.txt, .9), 10, 'center');
-  }
+  if (k === 'sai_deg' || k === 'sai_gain' || k === 'caster_deg' || k === 'caster_gain')
+    this.protractor(pose);
+  else if (k === 'camber_deg' || k === 'camber_gain') this.camberMark(pose);
+  else if (k === 'kp_offset_mm')
+    this.metricMark(pose, this.kpOffset(pose), '主销偏距', kpOffsetWord(this.kpOffset(pose)), true);
+  else if (k === 'scrub_mm') this.scrubMark(pose);
+  else if (k === 'motion_ratio') this.damperMark(pose);
+  else if (k === 'roll_center_mm' || k === 'roll_gain') this.rollCenterMark(pose);
+  else if (k === 'trail_mm')
+    this.metricMark(pose, this.trail(pose), '主销拖距', trailWord(this.trail(pose)), false);
+  else if (k === 'long_scrub_mm') this.longScrubMark(pose);
+  else if (k === 'anti_dive_pct') this.antiDiveMark(pose);
+  else if (k === 'toe_deg' || k === 'toe_gain') this.toeWedge(pose);
 };
 
+/* ------------------------------------------------------------ model labels */
 P.rearDispMark = function (pose) {
   if (this.view !== 'front' && this.view !== 'side') return;
   if (!this._RREF) this._RREF = this.axle.solve(0, 0);
@@ -1222,7 +1019,7 @@ P.rearDispMark = function (pose) {
   var name = front ? '后桥横向位移' : '后桥纵向位移';
   var word = front ? rearLateralWord(v) : rearLongWord(v);
   var a = this.cam.area, p0 = this.proj(this._RREF.centre), p1 = this.proj(pose.centre);
-  var y = Math.min(this.H - 26, a.y + a.h + 8);
+  var y = Math.min(this.H - 22, a.y + a.h + 4);
   this.seg([p0[0], y - 4], [p0[0], y + 4], this.fade(this.PAL.dim, .8), 1.2);
   this.seg([p1[0], y - 4], [p1[0], y + 4], this.PAL.accent, 1.5);
   if (Math.abs(p1[0] - p0[0]) > .8) {
@@ -1233,14 +1030,179 @@ P.rearDispMark = function (pose) {
   }
   var label = name + ' ' + dispText(v) + '（' + word + '）';
   var lx = this.fitLabel(label, (p0[0] + p1[0]) / 2, a, 10);
-  this.txt(label, lx, this.H - 8, this.fade(this.PAL.txt, .95), 10, 'center');
+  this.txt(label, lx, Math.min(this.H - 4, y + 16), this.fade(this.PAL.txt, .95), 10, 'center');
+};
+
+/** 前视前轮外倾：车轮中心面上端的倾斜弧，角度放大 CAMBER_GAIN 倍便于读数。 */
+P.camberMark = function (pose) {
+  if (this.view !== 'front') return;
+  var K = this.K, a = this.cam.area, cam = this.cam;
+  var h = K.unit(pose.spinAxis), z = [0, 0, 1];
+  var u = K.unit(K.sub(z, K.mul(h, K.dot(h, z))));
+  var D = K.unit(K.add(z, K.mul(K.sub(u, z), CAMBER_GAIN)));
+  var r = Math.min(a.h * .26, 78), p = this.proj(this.tyreMid(pose));
+  var q0 = [p[0], p[1] - r];
+  var q1 = [p[0] + K.dot(D, cam.right) * r, p[1] - K.dot(D, cam.up) * r];
+  this.seg(p, q0, this.fade(this.PAL.dim, .5), 1, [4, 4]);
+  this.seg(p, q1, this.PAL.accent, 1.8);
+  var a0 = -Math.PI / 2;
+  var a1 = Math.atan2(-K.dot(D, cam.up), K.dot(D, cam.right));
+  var lo = Math.min(a0, a1), hi = Math.max(a0, a1);
+  this.ctx.beginPath(); this.ctx.arc(p[0], p[1], r * .68, lo, hi);
+  this.ctx.strokeStyle = this.fade(this.PAL.dim, .5); this.ctx.lineWidth = 1.1; this.ctx.stroke();
+  var label = '前轮外倾 ' + signed(pose.camber, 2) + '°';
+  var lx = this.fitLabel(label, p[0], a, 10.5);
+  var ly = Math.max(a.y + 14, Math.min(q1[1], q0[1]) - 8);
+  this.txt(label, lx, ly, this.fade(this.PAL.txt, .9), 10.5, 'center');
+};
+
+/** 瞬时压缩比：减振器下支点到上安装点的连线，两端刻度 + 中点旁的读数。 */
+P.damperMark = function (pose) {
+  var a = this.cam.area, p0 = this.proj(pose.shockLower), p1 = this.proj(this.wb.su);
+  var col = this.PAL.accent, s = this.clipSeg(p0, p1, a);
+  if (s) this.seg(s[0], s[1], this.fade(col, .9), 2);
+  this.seg([p0[0] - 4, p0[1] + 4], [p0[0] + 4, p0[1] - 4], col, 1.6);
+  this.seg([p1[0] - 4, p1[1] + 4], [p1[0] + 4, p1[1] - 4], col, 1.6);
+  var c = this.ctx;
+  c.beginPath(); c.arc(p0[0], p0[1], 3.2, 0, TAU); c.fillStyle = col; c.fill();
+  c.strokeStyle = this.PAL.card; c.lineWidth = 1.4; c.stroke();
+  c.beginPath(); c.arc(p1[0], p1[1], 3.2, 0, TAU); c.fillStyle = col; c.fill();
+  c.strokeStyle = this.PAL.card; c.lineWidth = 1.4; c.stroke();
+  var mr = this.motionRatio(pose, false);
+  var label = '瞬时压缩比 ' + (isFinite(mr) ? mr.toFixed(2) : '—');
+  var lx = this.fitLabel(label, (p0[0] + p1[0]) / 2 + 24, a, 10);
+  var ly = Math.max(a.y + 14, Math.min(this.H - 6, (p0[1] + p1[1]) / 2 - 6));
+  this.txt(label, lx, ly, this.fade(this.PAL.txt, .95), 10, 'center');
+};
+
+/** 侧倾中心：前视图上接地点—瞬心连线与车辆中心线的交点，及原厂/瞬心构造虚线。 */
+P.rollCenterMark = function (pose) {
+  if (this.view !== 'front') return;
+  var d = this.dThetaPose(pose, this.wb);
+  if (!d) return;
+  var a = this.cam.area, A = d.a, B = d.b, dt = d.dt;
+  var uy = (B.ballUpper[1] - A.ballUpper[1]) / dt, uz = (B.ballUpper[2] - A.ballUpper[2]) / dt;
+  var ly = (B.ballLower[1] - A.ballLower[1]) / dt, lz = (B.ballLower[2] - A.ballLower[2]) / dt;
+  var det = uy * lz - uz * ly;
+  if (Math.abs(det) < 1e-14) return;
+  var cu = uy * A.ballUpper[1] + uz * A.ballUpper[2];
+  var cl = ly * A.ballLower[1] + lz * A.ballLower[2];
+  var iy = (cu * lz - uz * cl) / det, iz = (uy * cl - cu * ly) / det;
+  var c = this.contact(pose);
+  if (Math.abs(iy - c[1]) < 1e-9) return;
+  var t = (0 - c[1]) / (iy - c[1]);
+  var rcZ = c[2] + t * (iz - c[2]), x0 = c[0];
+  var pC = this.proj(c), pIC = this.proj([x0, iy, iz]), pRC = this.proj([x0, 0, rcZ]);
+  var s = this.clipSeg(this.proj([x0, 0, rcZ - 280]), this.proj([x0, 0, rcZ + 280]), a);
+  if (s) this.seg(s[0], s[1], this.fade(this.PAL.dim, .35), 1, [4, 5]);
+  s = this.clipSeg(pC, pIC, a);
+  if (s) this.seg(s[0], s[1], this.fade(this.PAL.alt, .55), 1, [3, 4]);
+  s = this.clipSeg(pC, pRC, a);
+  if (s) this.seg(s[0], s[1], this.fade(this.PAL.accent, .8), 1.4);
+  var ctx = this.ctx;
+  if (pIC[0] > a.x && pIC[0] < a.x + a.w && pIC[1] > a.y && pIC[1] < a.y + a.h) {
+    ctx.beginPath(); ctx.arc(pIC[0], pIC[1], 2.8, 0, TAU);
+    ctx.fillStyle = this.fade(this.PAL.alt, .9); ctx.fill();
+  }
+  ctx.beginPath(); ctx.arc(pRC[0], pRC[1], 3.8, 0, TAU);
+  ctx.fillStyle = this.PAL.accent; ctx.fill();
+  ctx.strokeStyle = this.PAL.card; ctx.lineWidth = 1.4; ctx.stroke();
+  var h = t * (iz - c[2]);
+  var label = '侧倾中心 ' + (Math.abs(h) < .05 ? '0.0' : signed(h, 1)) + ' mm';
+  var lx = this.fitLabel(label, pRC[0] + 30, a, 10);
+  var ty = pRC[1] - 9 < a.y + 14 ? pRC[1] + 16 : pRC[1] - 9;
+  this.txt(label, lx, Math.max(a.y + 14, Math.min(this.H - 6, ty)),
+    this.fade(this.PAL.txt, .95), 10, 'center');
+};
+
+/** 侧视纵向位移标尺：与横向 Scrub 同一套画法，屏幕横向即车辆纵向（+X 为车尾）。 */
+P.longScrubMark = function (pose) {
+  if (this.view !== 'side') return;
+  var ctx = this.ctx, a = this.cam.area;
+  var c0 = this.contact(this.AT_SPEC), c1 = this.contact(pose);
+  var p0 = this.proj(c0), p1 = this.proj(c1), y = p1[1], cur = this.longScrub(pose);
+  var col = this.PAL.alt;
+  this.seg([p0[0], y - 24], [p0[0], y + 14], this.fade(col, .55), 1, [3, 4]);
+  this.seg([p0[0], y - 5], [p0[0], y + 5], this.fade(col, .85), 1.4);
+  this.seg([p1[0], y - 5], [p1[0], y + 5], this.fade(col, .85), 1.4);
+  if (Math.abs(p1[0] - p0[0]) > .8) this.seg([p0[0], y], [p1[0], y], col, 2);
+  ctx.beginPath(); ctx.arc(p1[0], y, 3.4, 0, TAU);
+  ctx.fillStyle = col; ctx.fill();
+  ctx.strokeStyle = this.PAL.card; ctx.lineWidth = 1.4; ctx.stroke();
+  var label = '纵向位移 ' + scrubText(cur) + '（' + longWord(cur) + '）';
+  var lx = this.fitLabel(label, (p0[0] + p1[0]) / 2, a, 10);
+  var ty = y - 10 < a.y + 14 ? y + 18 : y - 10;
+  this.txt(label, lx, Math.max(a.y + 14, Math.min(this.H - 6, ty)),
+    this.fade(this.PAL.txt, .95), 10, 'center');
+};
+
+/** 侧视抗点头：上下臂安装轴线交点（侧视瞬心）到前轮接地点的连线。 */
+P.antiDiveMark = function (pose) {
+  if (this.view !== 'side') return;
+  var a = this.cam.area, wb = this.wb, ic = this.frontSideIC(wb);
+  if (!ic) return;
+  var c = this.contact(pose), pC = this.proj(c);
+  var pIC = this.proj([ic[0], c[1], ic[1]]), pU = this.proj(wb.uf), pL = this.proj(wb.lf);
+  var s = this.clipSeg(pIC, pU, a);
+  if (s) this.seg(s[0], s[1], this.fade(this.PAL.alt, .5), 1, [3, 4]);
+  s = this.clipSeg(pIC, pL, a);
+  if (s) this.seg(s[0], s[1], this.fade(this.PAL.alt, .5), 1, [3, 4]);
+  s = this.clipSeg(pIC, pC, a);
+  if (s) this.seg(s[0], s[1], this.fade(this.PAL.accent, .85), 1.6);
+  var ctx = this.ctx;
+  if (pIC[0] > a.x && pIC[0] < a.x + a.w && pIC[1] > a.y && pIC[1] < a.y + a.h) {
+    ctx.beginPath(); ctx.arc(pIC[0], pIC[1], 3, 0, TAU);
+    ctx.fillStyle = this.fade(this.PAL.alt, .9); ctx.fill();
+  }
+  ctx.beginPath(); ctx.arc(pC[0], pC[1], 3.4, 0, TAU);
+  ctx.fillStyle = this.PAL.accent; ctx.fill();
+  ctx.strokeStyle = this.PAL.card; ctx.lineWidth = 1.4; ctx.stroke();
+  var v = this.antiDive(pose, false);
+  var label = '抗点头 ' + (isFinite(v) ? (Math.abs(v) < .05 ? '0.0' : signed(v, 1)) : '—') + '%';
+  var lx = this.fitLabel(label, (pIC[0] + pC[0]) / 2, a, 10);
+  var ty = Math.max(a.y + 14, Math.min(this.H - 6, (pIC[1] + pC[1]) / 2 - 6));
+  this.txt(label, lx, ty, this.fade(this.PAL.txt, .95), 10, 'center');
+};
+
+/** 侧视抗抬头（后悬）：上下连杆平均线瞬心到后轮平均接地点的连线。 */
+P.antiSquatMark = function (pose) {
+  if (this.view !== 'side') return;
+  var a = this.cam.area, ch = this.axle.chassis, pts = pose.points;
+  var u0 = [(ch.ul[0] + ch.ur[0]) / 2, (ch.ul[2] + ch.ur[2]) / 2],
+      u1 = [(pts.ul[0] + pts.ur[0]) / 2, (pts.ul[2] + pts.ur[2]) / 2],
+      l0 = [(ch.ll[0] + ch.lr[0]) / 2, (ch.ll[2] + ch.lr[2]) / 2],
+      l1 = [(pts.ll[0] + pts.lr[0]) / 2, (pts.ll[2] + pts.lr[2]) / 2];
+  var ic = lineInt2(u0, u1, l0, l1);
+  if (!ic) return;
+  var cl = this.rearContact(pose);
+  var cx = (cl[0][0] + cl[1][0]) / 2, cy = (cl[0][1] + cl[1][1]) / 2, cz = (cl[0][2] + cl[1][2]) / 2;
+  var pC = this.proj([cx, cy, cz]), pIC = this.proj([ic[0], cy, ic[1]]);
+  var pU = this.proj([u0[0], cy, u0[1]]), pL = this.proj([l0[0], cy, l0[1]]);
+  var s = this.clipSeg(pIC, pU, a);
+  if (s) this.seg(s[0], s[1], this.fade(this.PAL.alt, .5), 1, [3, 4]);
+  s = this.clipSeg(pIC, pL, a);
+  if (s) this.seg(s[0], s[1], this.fade(this.PAL.alt, .5), 1, [3, 4]);
+  s = this.clipSeg(pIC, pC, a);
+  if (s) this.seg(s[0], s[1], this.fade(this.PAL.accent, .85), 1.6);
+  var ctx = this.ctx;
+  if (pIC[0] > a.x && pIC[0] < a.x + a.w && pIC[1] > a.y && pIC[1] < a.y + a.h) {
+    ctx.beginPath(); ctx.arc(pIC[0], pIC[1], 3, 0, TAU);
+    ctx.fillStyle = this.fade(this.PAL.alt, .9); ctx.fill();
+  }
+  ctx.beginPath(); ctx.arc(pC[0], pC[1], 3.4, 0, TAU);
+  ctx.fillStyle = this.PAL.accent; ctx.fill();
+  ctx.strokeStyle = this.PAL.card; ctx.lineWidth = 1.4; ctx.stroke();
+  var v = this.rearAntiSquat(pose);
+  var label = '抗抬头 ' + (isFinite(v) ? (Math.abs(v) < .05 ? '0.0' : signed(v, 1)) : '—') + '%';
+  var lx = this.fitLabel(label, (pIC[0] + pC[0]) / 2, a, 10);
+  var ty = Math.max(a.y + 14, Math.min(this.H - 6, (pIC[1] + pC[1]) / 2 - 6));
+  this.txt(label, lx, ty, this.fade(this.PAL.txt, .95), 10, 'center');
 };
 
 /* -------------------------------------------------------------- protractor */
 
 P.protractor = function (pose) {
-  if (this.view === 'top') return this.toeWedge(pose);
-  if (this.view === 'iso') return;
+  if (this.view !== 'front' && this.view !== 'side') return;
   var K = this.K, cam = this.cam, front = this.view === 'front';
   var v = K.unit(K.sub(pose.ballUpper, pose.ballLower));
   var ref = front ? [0, 0, 1] : [1, 0, 0];
@@ -1265,7 +1227,8 @@ P.wheelHeading = function (pose) { return this.K.unit(this.K.cross([0, 0, 1], po
 
 P.toeWedge = function (pose) {
   var a = this.cam.area, K = this.K, P = this.PAL, c = this.ctx, cam = this.cam;
-  var p = this.proj(this.tyreMid(pose)), r = Math.min(a.w, a.h) * .42;
+  var p = this.proj(this.tyreMid(pose));
+  var r = Math.min(a.w, a.h) * .42;
   var v = this.wheelHeading(pose);
   var a0 = -Math.PI / 2;                                   // straight ahead is screen up
   var a1 = Math.atan2(-K.dot(v, cam.up), K.dot(v, cam.right));
@@ -1275,23 +1238,19 @@ P.toeWedge = function (pose) {
   this.seg(p, q, P.accent, 1.8);
   c.beginPath(); c.arc(p[0], p[1], r * .62, Math.min(a0, a0 + swing), Math.max(a0, a0 + swing));
   c.strokeStyle = this.fade(P.dim, .55); c.lineWidth = 1.2; c.stroke();
-  this.txt('前轮前束 ' + pose.toe.toFixed(2) + '°（放大 ' + TOE_GAIN + '×）',
-    q[0] + (swing >= 0 ? 6 : -6), q[1] - 5, this.fade(P.txt, .9), 10.5, swing >= 0 ? 'left' : 'right');
+  var label = '前轮前束 ' + pose.toe.toFixed(2) + '°（放大 ' + TOE_GAIN + '×）';
+  var tw = this.measure(label, 10.5);
+  var lx = Math.max(a.x + 2, Math.min(a.x + a.w - tw - 2, p[0] + 52));
+  this.txt(label, lx, Math.max(a.y + 14, q[1] + 6), this.fade(P.txt, .9), 10.5);
 };
 
 /* ------------------------------------------------------------- rear angles
  * 后视 shows each wheel's camber as the tilt of its own wheel-plane vertical against the
  * plumb line, magnified so a fraction of a degree reads; 俯视 shows the rear axle's travel
  * direction against the vehicle's forward direction (后桥推进角), magnified to read a
- * fraction of a degree. No spec for 侧视 yet. */
-P.rearProtractor = function (pose) {
-  if (this.view === 'top') return this.rearPropulsionWedge(pose);
-  if (this.view === 'side' || this.view === 'iso') return;
-  this.rearCamberWedge(pose);
-};
-
+ * fraction of a degree. */
 P.rearCamberWedge = function (pose) {
-  var K = this.K, a = this.cam.area, cam = this.cam, W = this.W;
+  var K = this.K, a = this.cam.area, cam = this.cam;
   var h = K.unit(pose.spinAxis), z = [0, 0, 1];
   var u = K.unit(K.sub(z, K.mul(h, K.dot(h, z))));
   var D = K.unit(K.add(z, K.mul(K.sub(u, z), CAMBER_GAIN)));
@@ -1313,7 +1272,7 @@ P.rearCamberWedge = function (pose) {
     this.ctx.strokeStyle = this.fade(this.PAL.dim, .5); this.ctx.lineWidth = 1.1; this.ctx.stroke();
     var val = signed(s.v, 2) + '°', label = s.name + ' ' + val;
     var half = (s.name.length * 10 + 4 + val.length * 5.4) / 2;
-    var cx = Math.max(REAR_RAIL + 6 + half, Math.min(W - REAR_RAIL - 6 - half, p[0]));
+    var cx = Math.max(a.x + 6 + half, Math.min(a.x + a.w - 6 - half, p[0]));
     var ly = Math.max(a.y + 14, Math.min(q1[1], q0[1]) - 8);
     this.txt(label, cx, ly, this.fade(this.PAL.txt, .9), 10, 'center');
   }
@@ -1351,63 +1310,45 @@ P.rearPropulsionWedge = function (pose) {
 
 /* ---------------------------------------------------------------- readout */
 
-/** The four angle rows - app.js's #live, drawn here. Travel and kingpin readings sit on the model. */
-P.readout = function (pose) {
-  var ctx = this.ctx, P = this.PAL, i;
+/**
+ * 舞台下方读数条的数据：前悬四项（2 列 × 2 行），后悬六项（3 列 × 2 行）。
+ * 以前画在画布上是盖住模型的悬浮卡片，现在交给 DOM 渲染，画布只留几何与标注。
+ */
+P.readoutData = function () {
+  var pose = this.pose(), i, cells = [];
+  if (!pose) return null;
+  if (this.susp === 'rear') {
+    var RSPEC = this.RSPEC || {}, REF = this.REF || {};
+    var rows = [
+      { key: 'camber_l', label: '左轮外倾', v: pose.camberL, spec: RSPEC.camber_deg },
+      { key: 'camber_r', label: '右轮外倾', v: pose.camberR, spec: RSPEC.camber_deg },
+      { key: 'toe_l', label: '左轮前束', v: pose.toeL, spec: RSPEC.toe_deg },
+      { key: 'toe_r', label: '右轮前束', v: pose.toeR, spec: RSPEC.toe_deg },
+      { key: 'thrust', label: '后桥推进角', v: pose.thrust, spec: RSPEC.thrust_deg },
+      { key: 'track', label: '轮距', v: pose.track, spec: null }
+    ];
+    for (i = 0; i < rows.length; i++) {
+      var row = rows[i], a = row.spec;
+      cells.push({
+        key: row.key, label: row.label,
+        value: row.v.toFixed(a ? 2 : 1) + (a ? '°' : 'mm'),
+        delta: a ? alignDelta(a, row.v) : signed(row.v - REF.track_mm, 1) + 'mm',
+        tone: a ? (alignOk(a, row.v) ? 'good' : 'bad') : 'dim'
+      });
+    }
+    return { cols: 3, cells: cells };
+  }
   var CURVES = [['sai_deg', '主销内倾', pose.sai], ['caster_deg', '主销后倾', pose.caster],
                 ['camber_deg', '前轮外倾', pose.camber], ['toe_deg', '前轮前束', pose.toe]];
-
-  /* #live: 2 columns, each a 9px label + 9px delta over a 13px value.
-     列宽跟着画布宽度收：320 宽的机器上，写死 62 会让右列被画布边缘切掉半截。 */
-  var x0 = this.RAIL + 14 + LIVE.x0, y0 = LIVE.y0;
-  var cw = Math.max(46, Math.min(LIVE.cw, (this.W - x0 - 10 - LIVE.gx - LIVE.px * 2) / 2));
-  var w = LIVE.px * 2 + cw * 2 + LIVE.gx, h = LIVE.pt + LIVE.pb + LIVE.rh * 2 + LIVE.gy;
-  this._liveBox = { x: x0, y: y0, w: w, h: h, cw: cw };
-  rrect(ctx, x0, y0, w, h, 10);
-  ctx.fillStyle = this.fade(P.card2, .94); ctx.fill();
-  ctx.strokeStyle = this.fade(P.dim, .38); ctx.lineWidth = 1; ctx.stroke();
-  for (i = 0; i < 4; i++) {
-    var a = this.SPEC[CURVES[i][0]], d = CURVES[i][2] - a.target_deg;
-    var inTol = Math.abs(d) <= a.tol_deg + 1e-9;
-    var cx = x0 + LIVE.px + (i % 2) * (cw + LIVE.gx);
-    var cy = y0 + LIVE.pt + Math.floor(i / 2) * (LIVE.rh + LIVE.gy);
-    this.txt(CURVES[i][1], cx, cy + 8, this.fade(P.dim, 1), 9);
-    this.txt(a.as_minutes ? signed(d * 60, 0) + '′' : signed(d, 2) + '°',
-      cx + cw, cy + 8, inTol ? P.good : P.bad, 9, 'right');
-    this.txt(CURVES[i][2].toFixed(2) + '°', cx, cy + 24, P.txt, 13, 'left', true);
+  for (i = 0; i < CURVES.length; i++) {
+    var c = CURVES[i], spec = this.SPEC[c[0]], d = c[2] - spec.target_deg;
+    cells.push({
+      key: c[0], label: c[1], value: c[2].toFixed(2) + '°',
+      delta: spec.as_minutes ? signed(d * 60, 0) + '′' : signed(d, 2) + '°',
+      tone: Math.abs(d) <= spec.tol_deg + 1e-9 ? 'good' : 'bad'
+    });
   }
-
-};
-
-P.rearReadout = function (pose) {
-  var ctx = this.ctx, P = this.PAL, i, REF = this.REF || {}, RSPEC = this.RSPEC || {};
-  var rows = [
-    { label: '左轮外倾', v: pose.camberL, spec: RSPEC.camber_deg },
-    { label: '右轮外倾', v: pose.camberR, spec: RSPEC.camber_deg },
-    { label: '左轮前束', v: pose.toeL, spec: RSPEC.toe_deg },
-    { label: '右轮前束', v: pose.toeR, spec: RSPEC.toe_deg },
-    { label: '后桥推进角', v: pose.thrust, spec: RSPEC.thrust_deg },
-    { label: '轮距', v: pose.track, spec: null }
-  ];
-  var x0 = 80, y0 = 54, px = 4, pt = 3, pb = 2, gx = 4, gy = 2;
-  var w = this.W - 160;
-  var cw = Math.max(38, (w - px * 2 - gx) / 2);
-  var rh = 22, h = pt + pb + rh * 3 + gy * 2;
-  var lfs = cw < 58 ? 7.2 : 8;
-  this._liveBox = { x: x0, y: y0, w: w, h: h, cw: cw };
-  rrect(ctx, x0, y0, w, h, 10);
-  ctx.fillStyle = this.fade(P.card2, .94); ctx.fill();
-  ctx.strokeStyle = this.fade(P.dim, .38); ctx.lineWidth = 1; ctx.stroke();
-  for (i = 0; i < rows.length; i++) {
-    var row = rows[i], a = row.spec;
-    var cx = x0 + px + (i % 2) * (cw + gx);
-    var cy = y0 + pt + Math.floor(i / 2) * (rh + gy);
-    var delta = a ? alignDelta(a, row.v) : signed(row.v - REF.track_mm, 1) + 'mm';
-    var dcol = a ? (alignOk(a, row.v) ? P.good : P.bad) : this.fade(P.dim, .95);
-    this.txt(row.label, cx, cy + 7, this.fade(P.dim, 1), lfs);
-    this.txt(delta, cx + cw, cy + 7, dcol, 8, 'right');
-    this.txt(row.v.toFixed(a ? 2 : 1) + (a ? '°' : 'mm'), cx, cy + 20, P.txt, 12.5, 'left', true);
-  }
+  return { cols: 2, cells: cells };
 };
 
 /* ----------------------------------------------------------------- paint */
@@ -1436,14 +1377,15 @@ P.txt = function (s, x, y, col, size, align, weight) {
 
 /* ----------------------------------------------------------------- state */
 
-P.clampRel = function (r) { return clamp(r, this.REL_DROP, this.REL_BUMP); };
+/** Front travel is clamped to the factory stroke band, which is also the travel bar's range. */
+P.clampRel = function (r) { return clamp(r, this.STOCK[0], this.STOCK[1]); };
 
 P.setTheta = function (th) {
   this.th = clamp(th, this.LO_TH, this.HI_TH);
   this.draw();
 };
 
-/** Command a wheel height above factory; the rail only spans heights the loop closes on. */
+/** Command a wheel height relative to the factory static height. */
 P.setRel = function (rel) {
   var s = this.poseAtRel(this.clampRel(rel));
   if (s) this.th = s.theta;
@@ -1456,33 +1398,57 @@ P.cancelGlide = function () {
   this.glideId = 0;
 };
 
-/** Presets jump with a short eased run, so the mechanism reads as moving rather than teleporting. */
-P.glideTo = function (rel, onFrame) {
-  var s = this.poseAtRel(this.clampRel(rel));
-  if (!s) { this.setRel(rel); return; }
+/** 减振改装的高度档位：车轮相对簧上质量整体升降，静态位置 staticRel = −英寸×25.4。 */
+P.setHeight = function (inch) {
+  var v = clamp(Number(inch) || 0, HEIGHT_INCH[0], HEIGHT_INCH[HEIGHT_INCH.length - 1]);
+  var best = HEIGHT_INCH[0], bd = 1e9, i;
+  for (i = 0; i < HEIGHT_INCH.length; i++) {
+    var dd = Math.abs(HEIGHT_INCH[i] - v);
+    if (dd < bd) { bd = dd; best = HEIGHT_INCH[i]; }
+  }
+  this.heightInch = best;
+  this.staticRel = -best * 25.4;
   this.cancelGlide();
-  var self = this, from = this.th, to = s.theta, t0 = this.o.now();
-  (function step(n) {
-    var k = Math.min(1, (n - t0) / 260), e = 1 - Math.pow(1 - k, 3);
-    self.th = from + (to - from) * e;
-    self.draw();
-    if (onFrame) onFrame(k);
-    if (k < 1) self.glideId = self.o.raf(step);
-  })(t0);
+  if (this.susp === 'rear') {
+    this.tL = this.clampT(this.staticRel);
+    this.tR = this.tL;
+  } else {
+    var s = this.poseAtRel(this.clampRel(this.staticRel));
+    if (s) this.th = s.theta;
+  }
+  if (this.W && this.H) this.draw();
+  return this.heightInch;
 };
 
-/** Rear presets: both wheels glide to the marked ride height together. */
-P.glideRear = function (tL, tR, onFrame) {
-  tL = this.clampT(tL); tR = this.clampT(tR);
+/** 当前是否有改装（高度或可调安装点偏离原厂）。 */
+P.hasMod = function () {
+  return Math.abs(this.staticRel) > 1e-6 || this.adjShifted();
+};
+
+/** 切换舞台标注（charts 当前图表的 key），立即重画。 */
+P.setMark = function (key) {
+  this.mark = key || null;
+  if (this.W && this.H) this.draw();
+  return this.mark || this.defaultMark();
+};
+
+P.travelRange = function () { return this.susp === 'rear' ? this.RSTOCK : this.STOCK; };
+P.travelValue = function () {
+  if (this.susp === 'rear') return (this.tL + this.tR) / 2;
+  return this.rel();
+};
+/** 行程条拖动：前悬直接设轮心行程；后悬整体移动并保留左右高差。 */
+P.setTravel = function (v) {
+  if (!isFinite(v)) return;
   this.cancelGlide();
-  var self = this, a0 = this.tL, b0 = this.tR, t0 = this.o.now();
-  (function step(n) {
-    var k = Math.min(1, (n - t0) / 260), e = 1 - Math.pow(1 - k, 3);
-    self.tL = a0 + (tL - a0) * e; self.tR = b0 + (tR - b0) * e;
-    self.draw();
-    if (onFrame) onFrame(k);
-    if (k < 1) self.glideId = self.o.raf(step);
-  })(t0);
+  if (this.susp === 'rear') {
+    var r = this.RSTOCK, m = clamp(v, r[0], r[1]), d = this.tL - this.tR;
+    this.tL = this.clampT(m + d / 2);
+    this.tR = this.clampT(m - d / 2);
+    this.draw();
+    return;
+  }
+  this.setRel(v);
 };
 
 P.setView = function (v) {
@@ -1499,30 +1465,12 @@ P.setSusp = function (a) {
   this.cancelGlide();
   this._drag = null; this.dragging = false;
   this.susp = a;
+  this._seek();
   if (this.W && this.H) { this.fit(); this.draw(); }
   return true;
 };
 
 /* ----------------------------------------------------------------- touch */
-
-/** Which ride-height pill, if any, is under (x, y) - measured from the canvas' top-left. */
-P.presetAt = function (x, y) {
-  var b = this._pills || [], i;
-  for (i = 0; i < b.length; i++) {
-    if (x >= b[i].tx && x <= b[i].tx + b[i].tw && y >= b[i].ty && y <= b[i].ty + b[i].th) return b[i].i;
-  }
-  return -1;
-};
-
-/** Rear has two pill columns; returns {side, i} or null. */
-P.rearPresetAt = function (x, y) {
-  var rp = this._rpills || { L: [], R: [] }, sides = ['L', 'R'], si, i, b;
-  for (si = 0; si < 2; si++) for (i = 0; i < rp[sides[si]].length; i++) {
-    b = rp[sides[si]][i];
-    if (x >= b.tx && x <= b.tx + b.tw && y >= b.ty && y <= b.ty + b.th) return { side: sides[si], i: b.i };
-  }
-  return null;
-};
 
 /** 轮胎在屏幕上的投影圆：轮心（胎面中面）投影，半径是毫米半径乘相机比例尺（正交投影）。 */
 P.wheelCircle = function () {
@@ -1550,69 +1498,39 @@ P.rearWheelAt = function (x, y) {
   return dLx * dLx + dLy * dLy <= r2 || dRx * dRx + dRy * dRy <= r2;
 };
 
-/** 'rail' on the rail column, 'wheel' only when the finger lands on the wheel, null otherwise. */
+/** 前悬只认车轮：按在轮胎投影圆附近才进入拖曳，否则返回 null。 */
 P.beginDrag = function (x, y) {
   this.cancelGlide();
   if (this.susp === 'rear') return this.rearDown(x, y);
-  var g = this.railGeom();
-  if (x > this.RAIL) {
-    if (!this.wheelAt(x, y)) { this._drag = null; this.dragging = false; return null; }
-    this.dragging = true;
-    this._drag = { mode: 'wheel', x: x, y: y, rel0: this.rel(), g: g };
-    this.draw();
-    return 'wheel';
-  }
+  if (!this.wheelAt(x, y)) { this._drag = null; this.dragging = false; return null; }
   this.dragging = true;
-  this._drag = { mode: 'rail', x: x, y: y, rel0: this.rel(), g: g };
-  /* Grabbing the thumb keeps the offset under the finger; pressing bare track jumps. */
-  this._drag.grab = Math.abs(y - this.relY(g, this.rel())) <= THUMB_R + 8;
-  if (!this._drag.grab) this.setRel(this.yToRel(g, y));
-  return 'rail';
+  this._drag = { mode: 'wheel', x: x, y: y, rel0: this.rel(), g: this.railGeom() };
+  this.draw();
+  return 'wheel';
 };
 
 P.rearDown = function (x, y) {
-  var mode = 'wheel', side = null;
-  if (x <= REAR_RAIL) { mode = 'rail'; side = 'L'; }
-  else if (x >= this.W - REAR_RAIL) { mode = 'rail'; side = 'R'; }
-  else if (!this.rearWheelAt(x, y)) {
+  if (!this.rearWheelAt(x, y)) {
     this._drag = null; this.dragging = false; return null;
   }
   this.dragging = true;
-  this._drag = { susp: 'rear', mode: mode, side: side, x: x, y: y, tL: this.tL, tR: this.tR };
-  if (mode === 'rail') {
-    var g = this.rearRailGeom(side), cur = side === 'L' ? this.tL : this.tR;
-    this._drag.g = g;
-    this._drag.grab = Math.abs(y - this.rrelY(g, cur)) <= THUMB_R + 8;
-    this._drag.t0 = cur;
-    if (!this._drag.grab) this.setRearRail(side, this.ryToRel(g, y));
-    else this.draw();
-  } else {
-    this.draw();
-  }
-  return mode;
+  this._drag = { susp: 'rear', mode: 'wheel', x: x, y: y, tL: this.tL, tR: this.tR };
+  this.draw();
+  return 'wheel';
 };
 
 P.moveDrag = function (x, y) {
   var d = this._drag;
   if (!d) return null;
   if (d.susp === 'rear') {
-    if (d.mode === 'rail') {
-      this.setRearRail(d.side, d.grab ? d.t0 + (d.y - y) / d.g.pmm : this.ryToRel(d.g, y));
-    } else {
-      var dd = (d.y - y) / this.cam.px;
-      this.setRear(d.tL + dd, d.tR + dd);
-    }
+    var dd = (d.y - y) / this.cam.px;
+    this.setRear(d.tL + dd, d.tR + dd);
     return d.mode;
   }
-  if (d.mode === 'rail') {
-    if (d.grab) this.setRel(d.rel0 + (d.y - y) / d.g.pmm);
-    else this.setRel(this.yToRel(d.g, y));
-  } else {
-    /* 轮心拖曳与滑轨共用整张画布的毫米比例尺：相机投影只有约 0.2 px/mm，按 cam.px 换算
-       一划手就会跨完 300 mm 行程；用 d.g.pmm 才能精细调节。 */
-    this.setRel(d.rel0 + (d.y - y) / d.g.pmm);
-  }
-  return d.mode;
+  /* 相机投影只有约 0.1~0.3 px/mm，按 cam.px 换算一划手就会跨完整个行程；用 d.g.pmm（整段
+     原厂行程映射画布高度）才能精细调节。 */
+  this.setRel(d.rel0 + (d.y - y) / d.g.pmm);
+  return 'wheel';
 };
 
 /** Releasing paints at full precision again. The up-event carries its own coordinates, and a
@@ -1640,3 +1558,5 @@ P.zoomBy = function (f) {
 P.dispose = function () { this.cancelGlide(); };
 
 module.exports = Stage;
+Stage.HEIGHT_INCH = HEIGHT_INCH;
+Stage.stockShift = stockShift;
